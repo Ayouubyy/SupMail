@@ -1,0 +1,197 @@
+/* test_cli.c — interface en ligne de commande. */
+#include "mini_test.h"
+#include "outils_test.h"
+#include "cli/cli.h"
+#include "util/erreurs.h"
+#include "util/journal.h"
+#include "util/plateforme.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Lance la CLI et capture ses deux sorties dans des fichiers temporaires. */
+typedef struct {
+    int   code;
+    char *sortie;
+    char *erreurs;
+} Resultat;
+
+static char *relire(FILE *f)
+{
+    fflush(f);
+    long n = ftell(f);
+    char *s = malloc((size_t)(n < 0 ? 0 : n) + 1);
+    rewind(f);
+    size_t lu = n > 0 ? fread(s, 1, (size_t)n, f) : 0;
+    s[lu] = '\0';
+    fclose(f);
+    return s;
+}
+
+static Resultat lancer(int argc, const char **argv)
+{
+    char *d = mt_dossier_temp("capture");
+    char *cs = pf_joindre(d, "sortie.txt");
+    char *ce = pf_joindre(d, "erreurs.txt");
+    FILE *s = pf_fopen(cs, "w+b");
+    FILE *e = pf_fopen(ce, "w+b");
+    Resultat r;
+    journal_silencieux(1);
+    r.code = cli_executer(argc, (char **)argv, s, e);
+    r.sortie = relire(s);
+    r.erreurs = relire(e);
+    free(cs);
+    free(ce);
+    free(d);
+    return r;
+}
+
+static void liberer(Resultat *r)
+{
+    free(r->sortie);
+    free(r->erreurs);
+}
+
+static size_t compter_lignes_commencant_par(const char *texte, const char *debut)
+{
+    size_t n = 0;
+    size_t lg = strlen(debut);
+    for (const char *p = texte; *p != '\0';) {
+        if (strncmp(p, debut, lg) == 0)
+            n++;
+        const char *lf = strchr(p, '\n');
+        if (lf == NULL)
+            break;
+        p = lf + 1;
+    }
+    return n;
+}
+
+static void test_cli_sans_commande(void)
+{
+    const char *argv[] = { "supmail" };
+    Resultat r = lancer(1, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    VERIFIER(strstr(r.erreurs, "surveiller") != NULL);
+    VERIFIER(strstr(r.erreurs, "importer") != NULL);
+    liberer(&r);
+
+    const char *argv2[] = { "supmail", "inconnue" };
+    r = lancer(2, argv2);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+}
+
+static void test_cli_analyser(void)
+{
+    const char *argv[] = { "supmail", "analyser", "tests/fixtures/02-latin1-qp.eml" };
+    Resultat r = lancer(3, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "objet: R\xC3\xA9union du club\n") != NULL);
+    VERIFIER(strstr(r.sortie, "entetes: ") != NULL);
+    liberer(&r);
+
+    const char *argv2[] = { "supmail", "analyser", "tests/fixtures/absent.eml" };
+    r = lancer(3, argv2);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strncmp(r.erreurs, "Erreur : ", 9) == 0);
+    liberer(&r);
+}
+
+/* Importe les fixtures dans un dossier de données neuf ; renvoie ce dossier (à libérer). */
+static char *importer_fixtures(Resultat *r)
+{
+    char *d = mt_dossier_temp("cli");
+    const char *argv[] = { "supmail", "--donnees", d, "importer", "tests/fixtures" };
+    *r = lancer(5, argv);
+    return d;
+}
+
+static void test_cli_importer_puis_lister(void)
+{
+    Resultat r;
+    char *d = importer_fixtures(&r);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "16 fichier(s) copi\xC3\xA9(s)") != NULL);
+    VERIFIER(strstr(r.sortie, "1 en quarantaine") != NULL);
+    VERIFIER(strstr(r.sortie, "1 doublon(s)") != NULL);
+    liberer(&r);
+
+    const char *argv[] = { "supmail", "--donnees", d, "lister", "-n", "100" };
+    r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "#"), 15);
+    size_t recus = 0, quarantaines = 0;
+    for (const char *p = r.sortie; (p = strstr(p, "[recu]")) != NULL; p++)
+        recus++;
+    for (const char *p = r.sortie; (p = strstr(p, "[quarantaine]")) != NULL; p++)
+        quarantaines++;
+    VERIFIER_EGAL_ENTIER(recus, 14);
+    VERIFIER_EGAL_ENTIER(quarantaines, 1);
+    liberer(&r);
+    free(d);
+}
+
+static void test_cli_afficher(void)
+{
+    Resultat r;
+    char *d = importer_fixtures(&r);
+    liberer(&r);
+    const char *argv[] = { "supmail", "--donnees", d, "lister", "-n", "100" };
+    r = lancer(6, argv);
+    /* Identifiant de la ligne « Emploi du temps » (fixture 04). */
+    const char *ligne = strstr(r.sortie, "Emploi du temps");
+    while (ligne != NULL && ligne > r.sortie && ligne[-1] != '\n')
+        ligne--;
+    char id[16] = "0";
+    if (ligne != NULL && ligne[0] == '#')
+        sscanf(ligne + 1, "%15[0-9]", id);
+    liberer(&r);
+
+    const char *argv2[] = { "supmail", "--donnees", d, "afficher", id };
+    r = lancer(5, argv2);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "  - emploi.pdf (application/pdf, 15 octets) [non_analyse]") != NULL);
+    VERIFIER(strstr(r.sortie, "Objet : Emploi du temps") != NULL);
+    VERIFIER(strstr(r.sortie, "Extrait :") != NULL);
+    liberer(&r);
+    free(d);
+}
+
+static void test_cli_afficher_introuvable(void)
+{
+    char *d = mt_dossier_temp("cli_introuvable");
+    const char *argv[] = { "supmail", "--donnees", d, "afficher", "9999" };
+    Resultat r = lancer(5, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : e-mail 9999 introuvable.\n");
+    liberer(&r);
+    free(d);
+}
+
+static void test_cli_surveiller_deja_en_cours(void)
+{
+    char *d = mt_dossier_temp("cli_verrou");
+    char *verrou = pf_joindre(d, "supmail.lock");
+    Verrou *v = NULL;
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(verrou, &v), SM_OK);
+    const char *argv[] = { "supmail", "--donnees", d, "surveiller" };
+    Resultat r = lancer(4, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : une surveillance est d\xC3\xA9j\xC3\xA0 en cours.\n");
+    pf_verrou_rendre(v);
+    liberer(&r);
+    free(verrou);
+    free(d);
+}
+
+void suite_cli(void)
+{
+    LANCER(test_cli_sans_commande);
+    LANCER(test_cli_analyser);
+    LANCER(test_cli_importer_puis_lister);
+    LANCER(test_cli_afficher);
+    LANCER(test_cli_afficher_introuvable);
+    LANCER(test_cli_surveiller_deja_en_cours);
+}

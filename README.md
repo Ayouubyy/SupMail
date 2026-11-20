@@ -1,0 +1,93 @@
+# SupMail — trieur intelligent d'e-mails Outlook (phase 1 : fondations)
+
+SupMail trie localement les e-mails Outlook d'un étudiant de SUP'COM, en C, sans connexion réseau
+ni mot de passe. Le cahier des charges complet est dans [docs/cahier-des-charges.pdf](docs/cahier-des-charges.pdf).
+
+**Ce que fait la phase 1** (semaines 1–2 du planning) :
+
+- une macro VBA, dans Outlook classique, enregistre chaque e-mail reçu au format `.eml` dans un dossier de dépôt (F1) ;
+- le programme C surveille ce dossier et traite chaque fichier une seule fois, sans jamais perdre un e-mail (F2) ;
+- il décode en-têtes, corps texte et HTML, base64, quoted-printable, jeux de caractères et pièces jointes (F3) ;
+- un import manuel traite un dossier de fichiers `.eml` (F4) ;
+- tout est enregistré dans une base SQLite locale.
+
+Les couches de sécurité, le classement, l'IA locale, le calendrier et le tableau de bord arrivent dans les phases suivantes.
+
+## Installation (Windows)
+
+1. Installer MSYS2 : `winget install --id MSYS2.MSYS2 -e`
+2. Ouvrir le terminal **MSYS2 UCRT64** et installer le compilateur :
+   ```
+   pacman -S --needed mingw-w64-ucrt-x86_64-gcc make
+   ```
+3. Dans ce terminal, aller dans le dossier du projet et compiler :
+   ```
+   make          # construit build/supmail.exe
+   make test     # lance les tests unitaires
+   ```
+
+SQLite est fourni dans `third_party/sqlite/` (version dans `VERSION`) : rien d'autre à installer.
+
+### Vérifications mémoire (Linux)
+
+Valgrind et AddressSanitizer ne fonctionnent pas avec MinGW. `make test-linux` lance les tests dans un
+conteneur Debian (Docker Desktop doit être démarré et `docker` accessible depuis le terminal MSYS2) :
+d'abord compilés avec ASan/UBSan, puis sous Valgrind. Sous Linux directement : `make asan` et `make valgrind`.
+
+## Utilisation
+
+```
+supmail [--donnees DOSSIER] <commande> [arguments]
+```
+
+| Commande | Rôle |
+|---|---|
+| `surveiller [--conserver]` | Traite le dossier de dépôt toutes les secondes, jusqu'à Ctrl+C. `--conserver` range les fichiers traités dans `traites/` au lieu de les supprimer (utile pendant le développement). |
+| `importer <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite. Les fichiers d'origine ne sont pas modifiés. |
+| `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut). |
+| `afficher <id>` | Affiche un e-mail enregistré, ses pièces jointes et ses alertes. |
+| `analyser <fichier.eml>` | Analyse un fichier sans rien enregistrer (pratique pour comprendre la structure MIME). |
+
+Exemple :
+
+```
+build/supmail.exe importer tests/fixtures
+build/supmail.exe lister
+build/supmail.exe afficher 4
+```
+
+### Où sont les données ?
+
+Tout est dans un seul dossier : `--donnees`, sinon la variable `SUPMAIL_DONNEES`, sinon
+`%LOCALAPPDATA%\SupMail` (Windows) ou `~/.local/share/supmail` (Linux).
+
+```
+depot/         dossier de dépôt (écrit par la macro et par « importer »)
+quarantaine/   fichiers refusés (illisibles, trop gros…), jamais supprimés
+traites/       fichiers traités, seulement avec --conserver
+journal/       supmail.log (programme) et capture.log (macro)
+supmail.db     base SQLite
+```
+
+Un fichier ne quitte `depot/` qu'une fois ses données enregistrées, ou s'il s'agit d'un doublon.
+En cas d'erreur (base occupée, disque plein), il reste en place et est réessayé de plus en plus
+rarement, puis immédiatement au redémarrage.
+
+## Capture dans Outlook
+
+Voir [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) pour installer la macro dans Outlook classique.
+
+## Organisation du code
+
+```
+capture/      macro VBA et guide d'activation
+src/util/     arène, tampons, SHA-256, UTF-8, dates, couche plateforme, journal
+src/mime/     en-têtes, RFC 2047/2231, base64, quoted-printable, jeux de caractères, arbre MIME, HTML → texte
+src/intake/   empreinte, traitement d'un fichier, surveillance du dépôt, import
+src/storage/  interface de stockage et implémentation SQLite
+src/cli/      commandes
+tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), conteneur Linux
+docs/         cahier des charges, conception, plan
+```
+
+Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md).

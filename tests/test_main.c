@@ -21,6 +21,7 @@ void suite_empreinte(void);
 void suite_stockage(void);
 void suite_traitement(void);
 void suite_surveillance(void);
+void suite_cli(void);
 
 int main(int argc, char **argv)
 {
@@ -44,6 +45,7 @@ int main(int argc, char **argv)
     suite_stockage();
     suite_traitement();
     suite_surveillance();
+    suite_cli();
 
     return mt_resume();
 }
