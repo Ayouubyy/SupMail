@@ -1,0 +1,37 @@
+/*
+ * traitement.h — traitement d'un fichier .eml déposé dans depot/.
+ *
+ * Règle d'or (cahier des charges §11, fiabilité) : un fichier ne quitte
+ * depot/ qu'après l'enregistrement de ses données, ou s'il est un doublon
+ * confirmé. Sinon il reste dans depot/ (pour être retraité) ou part dans
+ * quarantaine/. Il n'est jamais supprimé dans un autre cas.
+ */
+#ifndef SUPMAIL_TRAITEMENT_H
+#define SUPMAIL_TRAITEMENT_H
+
+#include <stdint.h>
+
+#include "storage/stockage.h"
+
+#define SM_TAILLE_MAX_EMAIL (25u * 1024u * 1024u)   /* 25 Mo (cahier des charges §7.1) */
+
+typedef struct {
+    const char *dossier_donnees;   /* contient depot/, quarantaine/, traites/, journal/ */
+    Stockage   *stockage;
+    int         conserver;         /* 1 : déplacer les fichiers traités dans traites/ au lieu de les supprimer */
+    uint64_t    taille_max;
+    int64_t     age_min_s;         /* un fichier plus récent est laissé pour la passe suivante */
+} ContexteIntake;
+
+/* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0. */
+void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stockage *s);
+
+/* Crée depot/, quarantaine/, traites/ et journal/ dans le dossier de données. */
+int intake_preparer_dossiers(const char *dossier_donnees);
+
+typedef enum { RES_ENREGISTRE, RES_DOUBLON, RES_QUARANTAINE, RES_REESSAYER } ResultatTraitement;
+
+/* Traite depot/<nom> (étapes et cas d'échec : conception §7.2 et §8). */
+ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom);
+
+#endif

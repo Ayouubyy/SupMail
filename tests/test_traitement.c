@@ -1,0 +1,263 @@
+/* test_traitement.c — traitement d'un fichier du dépôt (enregistrement, doublon, quarantaine, reprise). */
+#include "mini_test.h"
+#include "outils_test.h"
+#include "intake/traitement.h"
+#include "storage/stockage.h"
+#include "util/arene.h"
+#include "util/chaine.h"
+#include "util/erreurs.h"
+#include "util/journal.h"
+#include "util/plateforme.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* Dossier de données neuf, avec sa base ouverte. */
+typedef struct {
+    char          *dossier;
+    char          *bd;
+    Stockage      *stockage;
+    ContexteIntake ctx;
+} Banc;
+
+static void banc_ouvrir(Banc *b, const char *nom)
+{
+    journal_silencieux(1);
+    b->dossier = mt_dossier_temp(nom);
+    VERIFIER_EGAL_ENTIER(intake_preparer_dossiers(b->dossier), SM_OK);
+    b->bd = pf_joindre(b->dossier, "supmail.db");
+    b->stockage = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&b->stockage, b->bd), SM_OK);
+    intake_contexte_defaut(&b->ctx, b->dossier, b->stockage);
+}
+
+static void banc_fermer(Banc *b)
+{
+    stockage_fermer(b->stockage);
+    free(b->bd);
+    free(b->dossier);
+}
+
+/* Chemin <dossier>/<sous>/<nom> (à libérer). */
+static char *chemin3(const char *dossier, const char *sous, const char *nom)
+{
+    char *d = pf_joindre(dossier, sous);
+    char *r = pf_joindre(d, nom);
+    free(d);
+    return r;
+}
+
+static void deposer_fixture(Banc *b, const char *fixture, const char *nom)
+{
+    char *src = mt_chemin_fixture(fixture);
+    char *dst = chemin3(b->dossier, "depot", nom);
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(src, dst), SM_OK);
+    free(src);
+    free(dst);
+}
+
+static int present(Banc *b, const char *sous, const char *nom)
+{
+    char *c = chemin3(b->dossier, sous, nom);
+    int r = pf_existe(c);
+    free(c);
+    return r;
+}
+
+/* Fiche du dernier e-mail enregistré (dans l'arène a), NULL s'il n'y en a pas. */
+static FicheEmail *dernier(Banc *b, Arene *a, size_t *nb_total)
+{
+    ResumeEmail *r = NULL;
+    size_t nb = 0;
+    stockage_lister(b->stockage, 100, a, &r, &nb);
+    if (nb_total != NULL)
+        *nb_total = nb;
+    if (nb == 0)
+        return NULL;
+    FicheEmail *f = NULL;
+    stockage_obtenir(b->stockage, r[0].id, a, &f);
+    return f;
+}
+
+static void test_traitement_enregistre(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_enregistre");
+    deposer_fixture(&b, "04-pieces-jointes.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    FicheEmail *f = dernier(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    if (f != NULL) {
+        VERIFIER_EGAL_TEXTE(f->statut, "recu");
+        VERIFIER_EGAL_ENTIER(f->nb_pieces, 2);
+        VERIFIER_EGAL_TEXTE(f->message_id, "f04@supcom.tn");
+        VERIFIER_EGAL_TEXTE(f->objet, "Emploi du temps");
+        VERIFIER_EGAL_ENTIER(f->empreinte[0] != '\0', 1);
+    }
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+static void test_traitement_conserver(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_conserver");
+    b.ctx.conserver = 1;
+    deposer_fixture(&b, "01-texte-simple.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    VERIFIER(present(&b, "traites", "a.eml"));
+    banc_fermer(&b);
+}
+
+static void test_traitement_doublon(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_doublon");
+    deposer_fixture(&b, "04-pieces-jointes.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    deposer_fixture(&b, "04-pieces-jointes.eml", "b.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_DOUBLON);
+    VERIFIER(!present(&b, "depot", "b.eml"));
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    dernier(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+static void test_traitement_macro_puis_owa(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_macro_owa");
+    deposer_fixture(&b, "07-capture-macro-mail.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    deposer_fixture(&b, "16-owa-meme-message.eml", "b.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_DOUBLON);
+    banc_fermer(&b);
+}
+
+static void test_traitement_trop_gros(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_trop_gros");
+    b.ctx.taille_max = 100;
+    deposer_fixture(&b, "04-pieces-jointes.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_QUARANTAINE);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    VERIFIER(present(&b, "quarantaine", "a.eml"));
+    Arene *a = arene_creer(0);
+    FicheEmail *f = dernier(&b, a, NULL);
+    VERIFIER(f != NULL);
+    if (f != NULL) {
+        VERIFIER_EGAL_TEXTE(f->statut, "quarantaine");
+        VERIFIER_EGAL_ENTIER(f->nb_alertes, 1);
+        if (f->nb_alertes == 1) {
+            VERIFIER_EGAL_TEXTE(f->alertes[0].couche, "intake");
+            VERIFIER_EGAL_TEXTE(f->alertes[0].regle, "taille_email");
+            VERIFIER_EGAL_TEXTE(f->alertes[0].gravite, "moyenne");
+        }
+    }
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+static void test_traitement_mal_forme(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_mal_forme");
+    deposer_fixture(&b, "13-pas-d-entetes.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_QUARANTAINE);
+    VERIFIER(present(&b, "quarantaine", "a.eml"));
+    Arene *a = arene_creer(0);
+    FicheEmail *f = dernier(&b, a, NULL);
+    if (f != NULL && f->nb_alertes == 1)
+        VERIFIER_EGAL_TEXTE(f->alertes[0].regle, "eml_mal_forme");
+    else
+        VERIFIER(0 && "alerte eml_mal_forme absente");
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+static void test_traitement_trop_profond(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_trop_profond");
+    Chaine c;
+    chaine_init(&c);
+    mt_message_imbrique(11, &c);
+    char *chemin = chemin3(b.dossier, "depot", "a.eml");
+    pf_ecrire_fichier(chemin, c.donnees, c.taille);
+    free(chemin);
+    chaine_liberer(&c);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_QUARANTAINE);
+    Arene *a = arene_creer(0);
+    FicheEmail *f = dernier(&b, a, NULL);
+    if (f != NULL) {
+        VERIFIER_EGAL_TEXTE(f->objet, "Imbrique");
+        VERIFIER_EGAL_TEXTE(f->statut, "quarantaine");
+        if (f->nb_alertes == 1) {
+            VERIFIER_EGAL_TEXTE(f->alertes[0].regle, "mime_trop_profond");
+            VERIFIER_EGAL_TEXTE(f->alertes[0].gravite, "haute");
+        }
+    }
+    VERIFIER(f != NULL && f->nb_alertes == 1);
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+static void test_traitement_bd_verrouillee(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_bd_verrou");
+    stockage_definir_delai_attente(b.stockage, 50);
+    deposer_fixture(&b, "01-texte-simple.eml", "a.eml");
+    sqlite3 *autre = mt_bd_verrouiller(b.bd);
+    VERIFIER(autre != NULL);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_REESSAYER);
+    VERIFIER(present(&b, "depot", "a.eml"));
+    mt_bd_liberer(autre);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    banc_fermer(&b);
+}
+
+static void test_traitement_extrait_et_date(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_extrait");
+    deposer_fixture(&b, "06-image-en-ligne.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    Arene *a = arene_creer(0);
+    FicheEmail *f = dernier(&b, a, NULL);
+    if (f != NULL) {
+        VERIFIER(f->extrait[0] != '\0');
+        VERIFIER(strchr(f->extrait, '<') == NULL);
+    }
+    deposer_fixture(&b, "01-texte-simple.eml", "b.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_ENREGISTRE);
+    f = dernier(&b, a, NULL);
+    if (f != NULL) {
+        int64_t ecart = pf_maintenant() - f->date_reception;
+        VERIFIER(ecart >= 0 && ecart <= 5);
+    }
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+void suite_traitement(void)
+{
+    LANCER(test_traitement_enregistre);
+    LANCER(test_traitement_conserver);
+    LANCER(test_traitement_doublon);
+    LANCER(test_traitement_macro_puis_owa);
+    LANCER(test_traitement_trop_gros);
+    LANCER(test_traitement_mal_forme);
+    LANCER(test_traitement_trop_profond);
+    LANCER(test_traitement_bd_verrouillee);
+    LANCER(test_traitement_extrait_et_date);
+}
