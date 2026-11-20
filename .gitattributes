@@ -1,0 +1,8 @@
+# Les fixtures gardent leurs octets exacts (CRLF ou LF selon le cas).
+tests/fixtures/** -text
+# L'import VBA d'Outlook attend des fins de ligne CRLF.
+*.bas text eol=crlf
+*.c text eol=lf
+*.h text eol=lf
+Makefile text eol=lf
+tests/docker/* text eol=lf

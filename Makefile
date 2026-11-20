@@ -1,0 +1,90 @@
+# SupMail — Makefile (Windows avec MSYS2 UCRT64, et Linux)
+#
+#   make              construit build/supmail(.exe)
+#   make test         construit et lance les tests (make test F=prefixe pour en filtrer)
+#   make test-linux   lance les tests sous ASan/UBSan puis Valgrind dans un conteneur Docker
+#   make asan         (Linux) tests compilés avec AddressSanitizer et UBSan
+#   make valgrind     (Linux) tests sous Valgrind
+#   make clean        supprime le dossier de construction
+
+BUILD ?= build
+CC = gcc
+
+CFLAGS_BASE = -std=c11 -Wall -Wextra -Wpedantic -O2 -g -Isrc -Ithird_party/sqlite -MMD -MP
+CFLAGS ?= $(CFLAGS_BASE) -Werror
+SQLITE_FLAGS ?= -std=c11 -O2 -g -w -MMD -MP -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+                -DSQLITE_DQS=0 -DSQLITE_DEFAULT_FOREIGN_KEYS=1
+LDFLAGS ?=
+
+ifeq ($(OS),Windows_NT)
+  EXE = .exe
+  PF_AUTRE = src/util/plateforme_posix.c
+  LDLIBS = -lbcrypt
+else
+  EXE =
+  PF_AUTRE = src/util/plateforme_win.c
+  LDLIBS = -lm
+endif
+
+SRC        = $(filter-out $(PF_AUTRE),$(wildcard src/*/*.c))
+TESTS_SRC  = $(wildcard tests/*.c)
+SQLITE_SRC = $(wildcard third_party/sqlite/sqlite3.c)
+
+OBJ        = $(SRC:%.c=$(BUILD)/obj/%.o)
+TESTS_OBJ  = $(TESTS_SRC:%.c=$(BUILD)/obj/%.o)
+SQLITE_OBJ = $(SQLITE_SRC:%.c=$(BUILD)/obj/%.o)
+MAIN_OBJ   = $(BUILD)/obj/src/main.o
+
+PROGRAMME  = $(BUILD)/supmail$(EXE)
+BIN_TESTS  = $(BUILD)/tests$(EXE)
+
+ASAN_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
+
+.PHONY: all test tests-bin asan valgrind test-linux clean
+
+all: $(PROGRAMME)
+
+$(PROGRAMME): $(MAIN_OBJ) $(OBJ) $(SQLITE_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BIN_TESTS): $(TESTS_OBJ) $(OBJ) $(SQLITE_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+tests-bin: $(BIN_TESTS)
+
+$(BUILD)/obj/third_party/%.o: third_party/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(SQLITE_FLAGS) -c -o $@ $<
+
+$(BUILD)/obj/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+test: $(BIN_TESTS)
+	rm -rf $(BUILD)/tmp
+	SUPMAIL_TMP=$(BUILD)/tmp ./$(BIN_TESTS) $(F)
+
+asan:
+	$(MAKE) BUILD=$(BUILD)/asan CFLAGS="$(CFLAGS_BASE) -Werror $(ASAN_FLAGS)" \
+	        SQLITE_FLAGS="$(SQLITE_FLAGS) $(ASAN_FLAGS)" LDFLAGS="$(ASAN_FLAGS)" tests-bin
+	rm -rf $(BUILD)/asan/tmp
+	SUPMAIL_TMP=$(BUILD)/asan/tmp \
+	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	./$(BUILD)/asan/tests$(EXE) $(F)
+
+valgrind: $(BIN_TESTS)
+	rm -rf $(BUILD)/tmp
+	SUPMAIL_TMP=$(BUILD)/tmp SUPMAIL_STRESS=200 \
+	valgrind --leak-check=full --error-exitcode=1 ./$(BIN_TESTS) $(F)
+
+# Lancé depuis MSYS2 : MSYS2_ARG_CONV_EXCL empêche MSYS de réécrire /src en chemin Windows.
+test-linux:
+	docker build -t supmail-test tests/docker
+	MSYS2_ARG_CONV_EXCL='*' docker run --rm -v "$(shell cygpath -m '$(CURDIR)'):/src" -w /src \
+	        supmail-test make BUILD=build-linux asan valgrind
+
+clean:
+	rm -rf $(BUILD)
+
+-include $(OBJ:.o=.d) $(TESTS_OBJ:.o=.d) $(SQLITE_OBJ:.o=.d) $(MAIN_OBJ:.o=.d)
