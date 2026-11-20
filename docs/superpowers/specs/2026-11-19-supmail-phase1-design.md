@@ -1,0 +1,454 @@
+# SupMail — Phase 1 (Fondations) design
+
+Date: 2026-11-19
+Source: *Cahier des charges — Trieur intelligent d'e-mails Outlook pour étudiants SUP'COM* (Nov 10, 2026), referred to below as "the spec". Section numbers like §7.1 point into it.
+
+Items marked **(call)** are decisions made while designing, not taken from the spec. They can be overridden.
+
+---
+
+## 1. Intent
+
+SupMail sorts a SUP'COM student's Outlook mail locally, in C, with no network and no credentials. Phase 1 is weeks 1–2 of the spec's plan (§14.1): get every incoming email out of Outlook, parse it correctly, and store it reliably. Every later phase (security layers, rules classifier, AI agents, calendar, dashboard) reads what Phase 1 produces, so this phase has to be solid on three things:
+
+- **Never lose an email** (§11 Fiabilité): a file leaves the drop folder only after its data is safely committed.
+- **Never crash on hostile input** (§11 Robustesse): the parser treats every byte as untrusted and has hard limits.
+- **Never write to Outlook** (§7.7): the macro only reads.
+
+It's also a first-year project the team must defend at the soutenance (§3 objectifs pédagogiques), so the code has to be readable: one module per concern, French identifiers and comments, small functions, tests that show how each piece behaves.
+
+## 2. Scope
+
+### Goals (Phase 1)
+
+| ID | What | Spec |
+|----|------|------|
+| G1 | VBA macro that captures every new email (and meeting invitation) as a `.eml` in the drop folder | F1 |
+| G2 | C watcher that processes each new `.eml` exactly once, with deduplication | F2 |
+| G3 | MIME parser: headers, text and HTML bodies, base64 / quoted-printable, charsets, attachment list | F3 |
+| G4 | Manual import of a folder of `.eml` files | F4 |
+| G5 | Local SQLite storage for emails, attachment metadata and alerts | §9 |
+| G6 | Build for Windows (MinGW-w64) and Linux, zero warnings; unit tests; memory checks on Linux | §11, §12 |
+| G7 | A small command-line tool to inspect what was captured (the dashboard comes in week 5) | — **(call)** |
+
+### Non-goals (later phases)
+
+- Security layers §7.1–7.6: gate policies (20 attachments, 20 MB per attachment, 50/min rate limit, required headers), ZIP firewall, magic bytes, macro detection, hidden-text removal, injection detection, sender verification, PII masking, output guard. Phase 1 only has the limits a parser needs to stay safe (§7.4 below).
+- Rules classifier, AI client and agents, `.ics` parsing, calendar, dashboard, learning from corrections.
+- Catching up on emails that arrived while Outlook was closed (§10 lists the workaround).
+
+### Anti-goals (failure even if it "works")
+
+- An email file deleted before its data is committed, or deleted after a failure.
+- Any crash, hang or unbounded memory use on a malformed or oversized `.eml`.
+- The macro modifying, moving, flagging or saving any Outlook item, or showing a blocking dialog.
+- Personal data in log files (subjects, bodies, addresses). Logs hold file names, ids and error codes only. This anticipates §7.5.
+- Any outbound network traffic.
+
+## 3. Constraints
+
+- C11, GCC via MinGW-w64 + `make` on Windows 10/11; must also build on Linux (§12).
+- `-Wall -Wextra` with no warnings (§11). **(call)** Add `-Wpedantic` and build our own code with `-Werror`.
+- Classic Outlook only (Microsoft 365 / Office 2019+). The dev PC has both classic Outlook (`OUTLOOK.EXE`) and the new Outlook (`olk.exe`); only classic runs VBA.
+- Libraries need the supervisor's approval (§12). Phase 1 uses only SQLite. Everything else in the spec's "à écrire soi-même" list that Phase 1 touches (MIME, base64, QP) is written by hand.
+- Valgrind and AddressSanitizer don't work with MinGW on Windows. Memory checks run in a Linux Docker container (Docker Desktop is installed on the dev PC).
+
+## 4. Approaches considered (capture format)
+
+Classic Outlook can't save an email as `.eml`: `MailItem.SaveAs` only offers `.msg`, `.txt`, `.rtf`, `.html`, `.mht`, `.doc`, templates and vCard/iCal.
+
+1. **The macro rebuilds a `.eml` (chosen).** It reads the email's original internet headers from the item (MAPI property `PR_TRANSPORT_MESSAGE_HEADERS`, the same text Outlook shows under *Message options*), then writes the text body, HTML body and attachments as new MIME parts. The C program reads only standard `.eml`, so manual imports (F4) of files exported from Outlook Web or Thunderbird use the same parser, and test emails are hand-written text files. Cost: ~150 lines of VBA, and the body isn't byte-identical to the original (Outlook has already decoded it; attachments are byte-identical).
+2. **Save `.msg` and parse it in C.** One line of VBA, but `.msg` is an OLE compound file with MAPI property streams: a second, harder binary parser on top of MIME, and F4 would still need the `.eml` parser.
+3. **One folder per email** (headers.txt, body.html, attachments/). Simplest VBA, but an invented format, and F4 would still need an `.eml` parser.
+
+Picked by the user: **1**, because it matches F1/F3/F4 and keeps a single input format.
+
+## 5. Architecture
+
+```
+Classic Outlook
+  └─ VBA macro (NewMailEx event, or "Exporter la sélection")
+       └─ writes depot/YYYYMMDD-HHMMSS-xxxxxxxx.eml.tmp, then renames it to .eml
+
+supmail surveiller          (supmail importer <dir> copies files into depot/)
+  └─ intake: every second, list depot/*.eml in name order; for each file:
+       ├─ size > 25 MB?          → quarantine
+       ├─ mime: parse            → Email (headers, text, HTML, attachments)
+       │    structural failure   → quarantine
+       ├─ fingerprint (SHA-256 over normalized fields)
+       ├─ storage: already seen? → duplicate, file removed
+       ├─ [Phase 2: security layers plug in here]
+       └─ storage: one transaction (emails + pieces_jointes)
+            committed            → file removed (or moved to traites/ with --conserver)
+            failed               → file stays in depot/, retried later
+```
+
+### Data folder
+
+One folder holds everything (§9). **(call)** Default `%LOCALAPPDATA%\SupMail\` on Windows, `$XDG_DATA_HOME/supmail` (or `~/.local/share/supmail`) on Linux. Override with `--donnees <dir>` or the `SUPMAIL_DONNEES` environment variable. The macro has the same default as a constant at the top of the module.
+
+```
+SupMail/
+  depot/          drop folder, written by the macro and by `importer`
+  quarantaine/    files rejected by intake, kept whole, never deleted
+  traites/        processed files, only when run with --conserver (development)
+  journal/        supmail.log (C program), capture.log (macro)
+  supmail.db      SQLite database
+  supmail.lock    held by the process that is processing depot/
+```
+
+### Repository layout
+
+Follows §12, plus `src/util` and `third_party` **(call)**:
+
+```
+capture/            SupMailCapture.bas, ThisOutlookSession.txt, GUIDE_ACTIVATION.md
+src/main.c          command-line entry point
+src/util/           arena, sha256, plateforme (files, paths, time), journal (logging), chaine (byte buffers)
+src/intake/         surveillance du dépôt, traitement d'un fichier, import
+src/mime/           en-têtes, adresses, dates, RFC 2047/2231, base64, QP, jeux de caractères, arbre MIME, HTML→texte
+src/storage/        stockage.h (interface) + stockage_sqlite.c
+src/security/ src/agents/ src/ai_client/ src/web/   (empty until later phases)
+third_party/sqlite/ sqlite3.c, sqlite3.h (amalgamation, vendored)
+tests/              mini_test.h, test_*.c, fixtures/*.eml, docker/Dockerfile
+docs/               cahier des charges, this design, later the technical report
+Makefile
+```
+
+## 6. The capture macro (`capture/`)
+
+**Hook.** `Application_NewMailEx(EntryIDCollection)` in `ThisOutlookSession` (the only place Outlook events can live). It splits the comma-separated EntryIDs and calls `SupMail_Capturer(item)` from the `SupMailCapture` module. A second public macro, `SupMail_ExporterSelection`, exports the currently selected emails. It's used for history, for emails missed while Outlook was closed, and for testing without waiting for new mail **(call)**.
+
+**Item types.** `MailItem` and `MeetingItem` are captured. Everything else (read receipts, delivery reports, tasks) is skipped with a log line. For a `MeetingItem`, Outlook has already turned the invitation into an item, so there's no `.ics` attachment. The macro calls `GetAssociatedAppointment(False)` and saves it as iCalendar (`olICal`) to a temp file, then attaches it as `invitation.ics` (`text/calendar; method=REQUEST`). This gives the week-5 `.ics` parser (F10) real input **(call)**. The `False` argument means nothing is added to the calendar.
+
+**Headers.**
+- If `PR_TRANSPORT_MESSAGE_HEADERS` (`http://schemas.microsoft.com/mapi/proptag/0x007D001F`) is present: copy it, minus `MIME-Version`, `Content-Type` and `Content-Transfer-Encoding` (and their continuation lines). The macro re-encodes the body, so those no longer apply. The original `Content-Type` value is kept as `X-SupMail-Type-Origine`.
+- If absent (common for messages sent inside the same Exchange organization): synthesize `From`, `To`, `Cc`, `Subject`, `Date`, `Message-ID` from item properties. Exchange senders are resolved to SMTP via `Sender.GetExchangeUser().PrimarySmtpAddress`, and `Message-ID` comes from `PR_INTERNET_MESSAGE_ID` (`0x1035001F`). Add `X-SupMail-Entetes: synthetiques`. Phase 2 sender checks must read this as "no SPF/DKIM information", not as a failure.
+- Always add `MIME-Version: 1.0`, `X-SupMail-Capture: 1` (format version), `X-SupMail-Type: mail|reunion`, `X-SupMail-Recu: <ReceivedTime in UTC, RFC 5322>`. Use `PropertyAccessor.LocalTimeToUTC`, with English day and month names hard-coded, because `Format()` is locale-dependent and would give "jeu., 19 nov.".
+
+**Body.** `multipart/mixed` with a random boundary `=_SupMail_<16 hex>`:
+1. `multipart/alternative` containing `text/plain; charset=utf-8` (`item.Body`) and, unless the item is plain text, `text/html; charset=utf-8` (`item.HTMLBody`). Both are base64.
+2. One part per attachment, base64, with:
+   - **Type:** `Content-Type` from `PR_ATTACH_MIME_TAG` (`0x370E001F`), else `application/octet-stream`. This is only the *declared* type; the real type is checked by magic bytes in Phase 2.
+   - **Name:** `Content-Disposition: attachment` (or `inline` when the attachment has a Content-ID), with `filename="…"`. Non-ASCII names use an RFC 2047 `=?UTF-8?B?…?=` encoded-word.
+   - **Content-ID:** from `PR_ATTACH_CONTENT_ID` (`0x3712001F`) when present.
+   - **How it's read:** `Attachment.SaveAsFile` to `%TEMP%\SupMail\`, read back with `ADODB.Stream` (binary), base64 via `MSXML2.DOMDocument.6.0` (`dataType = "bin.base64"`), then the temp file is deleted.
+   - **Not exported:** OLE objects, by-reference attachments, and attachments over 25 MB get no part. Instead a header `X-SupMail-PJ-Ignoree: <name>; raison=<type|taille>` is added, so Phase 2 can flag them **(call)**. Without the size limit, a huge attachment would freeze Outlook while VBA encodes it.
+3. `invitation.ics` for meeting items (above).
+
+**Writing.** Use `ADODB.Stream` in text mode with `Charset = "utf-8"`, written chunk by chunk (never build the whole file as one VBA string: concatenation is quadratic). Then strip the 3-byte BOM by copying from position 3 into a binary stream, and save as `<name>.eml.tmp`. Rename to `<name>.eml` with `Name … As …`. Line endings are CRLF. File name: `YYYYMMDD-HHMMSS-<8 random hex>.eml`.
+
+**Errors.** Each item is wrapped in `On Error GoTo`. Failures go to `journal\capture.log` as date, error number, description and the item type, never the subject or sender. There are no `MsgBox` calls and no `item.Save`. If a `.tmp` file was started, it's deleted.
+
+**Activation guide** (`GUIDE_ACTIVATION.md`, in French): import the `.bas` file, paste the `ThisOutlookSession` snippet, sign the project with a SelfCert certificate, set Trust Center to *Notifications for digitally signed macros*, restart Outlook, send yourself a test email, check `depot\`.
+
+## 7. The C program
+
+### 7.1 Command line (`src/main.c`) **(call)**
+
+All messages are in French.
+
+| Command | Does |
+|---|---|
+| `supmail surveiller [--conserver]` | Takes the lock, processes `depot/` every second until Ctrl+C (finishes the current file, then exits cleanly). |
+| `supmail importer <dossier>` | Copies every `*.eml` in that folder (not recursive) into `depot/` (`.tmp` then rename), under a fresh name in the macro's format so names never collide. If no watcher holds the lock, it runs one processing pass itself. Source files are never modified. |
+| `supmail lister [-n N]` | Last N stored emails: id, date, sender, subject, status, number of attachments. |
+| `supmail afficher <id>` | One stored email with its attachments and alerts. |
+| `supmail analyser <fichier.eml>` | Parses one file and prints its structure (headers, MIME tree, bodies, attachments, warnings) without storing anything. A learning and debugging tool. |
+
+Global option: `--donnees <dir>`. Exit code 0 on success, non-zero on error.
+
+### 7.2 Intake (`src/intake/`)
+
+- **Single processor.** Only the process holding `supmail.lock` reads `depot/`: an exclusive `CreateFileW` share mode on Windows, `flock` on Linux. `importer` with a running watcher only copies the files in.
+- **Listing.** `*.eml` only. `.tmp` files are skipped; a `.tmp` older than one hour gets a warning in the log and is left alone. Files are processed in name order, which is arrival order for macro files.
+- **Per file**, in this order (the table in §8 says what happens on each failure):
+  1. Size check: more than 25 MB → quarantine (`intake / taille_email`). The file is not read into memory.
+  2. Read the whole file into memory.
+  3. Parse (`mime_analyser`). A structural failure → quarantine (`intake / eml_mal_forme` or `intake / mime_trop_profond`).
+  4. Compute the fingerprint (§7.5).
+  5. `stockage_existe(message_id, empreinte)` → duplicate: remove the file, log `doublon`.
+  6. Phase 2 stage hook (currently does nothing).
+  7. `stockage_enregistrer` in one transaction with `statut = 'recu'`.
+  8. After the commit succeeds: remove the file, or move it to `traites/` with `--conserver`.
+- **Retry with backoff.** A file that fails for a non-parsing reason (database locked, disk full, I/O error) stays in `depot/`. It's skipped for an increasing number of cycles (1, 2, 4… up to 5 minutes), tracked in memory, so the log doesn't fill up. A restart retries it immediately.
+- **Quarantine.** The file is renamed into `quarantaine/` (same volume, so the move is atomic). The database gets an `emails` row with `statut = 'quarantaine'` (whatever fields were parsed; `empreinte` = SHA-256 of the raw file), plus one `alertes_securite` row. If the rename fails, the file stays in `depot/` and is never deleted.
+- **Statuses** (ASCII values in the database): `recu` (Phase 1: parsed and stored, not yet classified), `traite`, `a_verifier`, `quarantaine`. The last three are set by later phases, except intake's own quarantine.
+
+### 7.3 MIME parser (`src/mime/`)
+
+**Input.** A byte buffer and its length. It may contain NULs, use CRLF or bare LF line endings (both accepted), and is not assumed to be valid in any way.
+
+**Output.** An `Email` that owns an arena. Everything it points to lives in that arena, and one `email_liberer()` frees it all **(call)**: this makes the zero-leak requirement easy to meet and to prove.
+
+```c
+typedef struct {
+    char   *nom;            /* décodé (RFC 2231 / 2047), UTF-8, ou "sans_nom_N" */
+    char   *type_declare;   /* ex. "application/pdf", en minuscules */
+    char   *content_id;     /* NULL si absent */
+    int     en_ligne;       /* Content-Disposition: inline */
+    const unsigned char *donnees;  /* octets décodés (dans l'arène) */
+    size_t  taille;
+} PieceJointe;
+
+typedef struct {
+    Arene        *arene;
+    Entete       *entetes;  size_t nb_entetes;   /* en-têtes de premier niveau, dépliés, dans l'ordre */
+    char         *message_id;                    /* sans < >, "" si absent */
+    char         *de_nom, *de_adresse, *domaine; /* domaine en minuscules */
+    char         *objet;                         /* décodé, UTF-8 */
+    int64_t       date_envoi;                    /* UTC, 0 si inconnue */
+    int64_t       date_reception;                /* X-SupMail-Recu, sinon 0 (intake met l'heure courante) */
+    char         *texte;                         /* corps texte, UTF-8 */
+    char         *html;                          /* corps HTML, UTF-8, brut (nettoyage en phase 2) */
+    PieceJointe  *pieces;   size_t nb_pieces;
+    int           profondeur_max;
+    unsigned      avertissements;                /* champ de bits, voir ci-dessous */
+} Email;
+```
+
+**Warnings (bits).** `AV_SANS_MESSAGE_ID`, `AV_SANS_DATE`, `AV_DATE_INVALIDE`, `AV_CHARSET_INCONNU`, `AV_UTF8_INVALIDE`, `AV_FRONTIERE_NON_FERMEE`, `AV_BASE64_INVALIDE`, `AV_PLUSIEURS_FROM`, `AV_ENTETES_SYNTHETIQUES`, `AV_PJ_IGNOREE`. Warnings never reject an email; Phase 2 decides what they mean.
+
+**Rejections in Phase 1** (structural only) **(call)**:
+- no parsable header block (the first line isn't `Name: value`);
+- MIME nesting deeper than 10 levels (§7.1's threshold, needed anyway to bound recursion);
+- more than 500 parts, more than 1,000 header fields in one part, or an unfolded header line over 64 KB (limits that bound memory and time).
+
+Policy checks (required headers, 20 attachments, 20 MB per attachment) belong to the Phase 2 gate.
+
+**Pieces, one file each:**
+- **Headers.** Unfold continuation lines; split on the first `:`; names are case-insensitive; repeated fields are kept in order (`Received`, `Authentication-Results`). Raw UTF-8 in headers is accepted.
+- **RFC 2047 encoded-words** in `Subject`, display names and filenames: `=?charset?B|Q?…?=`, with `_` meaning space in Q, and whitespace between adjacent encoded-words dropped. A malformed encoded-word is left as literal text.
+- **Content-Type / Content-Disposition parameters.** Quoted strings and backslash escapes; RFC 2231 `param*=utf-8''%C3%A9…` and continuations `param*0*=`, `param*1=`. For an attachment name, prefer `filename` over `name`.
+- **Addresses.** `From` gives display name + address. Handle `"Nom, Prénom" <a@b>`, bare `a@b`, `a@b (comment)`, and escaped quotes. Lowercase the domain. More than one address → take the first, set `AV_PLUSIEURS_FROM`.
+- **Dates.** RFC 5322 plus the obsolete forms: optional weekday, 2-digit years, named zones (`GMT`, `UT`, `EST`…), missing seconds, trailing comments `(CET)`. Convert to UTC with our own days-from-civil function, since Windows has no `timegm`.
+- **Transfer decoding.**
+  - base64: skip whitespace and invalid characters (set `AV_BASE64_INVALIDE`) and tolerate missing padding.
+  - quoted-printable: soft line breaks `=\r\n` / `=\n`, `=XX` in either case, and invalid sequences passed through literally.
+  - `7bit`, `8bit`, `binary` and unknown encodings: passed through as-is.
+  - Decoded size is never larger than the input.
+- **Charsets → UTF-8.** Built-in tables for `utf-8` (validated, invalid sequences → U+FFFD), `us-ascii`, `iso-8859-1`, `windows-1252`, `iso-8859-15`. Labels are matched case-insensitively with common aliases (`latin1`, `cp1252`, `utf8`). Anything else: bytes go through UTF-8 validation with U+FFFD, and `AV_CHARSET_INCONNU` is set. Macro output is always UTF-8, so this mainly affects F4 imports.
+- **MIME tree.** Iterative or recursive with an explicit depth counter. Find the boundaries for each multipart, ignore the preamble and epilogue, and tolerate a missing closing boundary (`AV_FRONTIERE_NON_FERMEE`). `message/rfc822` parts are treated as an attachment named `message.eml` and not parsed further in Phase 1 **(call)**. Body selection: the first `text/plain` and the first `text/html` that aren't `Content-Disposition: attachment`. Every other leaf part is a `PieceJointe`.
+- **HTML → text** (`html_vers_texte`), used for the stored extract when there's no text body **(call)**:
+  - drop tags and comments, plus the contents of `<script>`, `<style>` and `<head>`;
+  - turn `<br>`, `</p>`, `</div>`, `</tr>`, `<li>` into line breaks;
+  - decode numeric entities and the common named ones, including French letters, `«»` and `€`;
+  - collapse whitespace.
+
+  Hidden-text detection (`display:none`, zero font size, background-colored text) stays in Phase 2 (§7.3 of the spec) and builds on this function.
+
+### 7.4 Storage (`src/storage/`)
+
+`stockage.h` is the only interface the rest of the program sees. The rest of the code never includes `sqlite3.h`, so switching to binary files (the spec's fallback if the supervisor refuses libraries) means rewriting one `.c` file.
+
+```c
+int  stockage_ouvrir(Stockage **s, const char *chemin_bd);
+void stockage_fermer(Stockage *s);
+int  stockage_existe(Stockage *s, const char *message_id, const char *empreinte, int *existe);
+int  stockage_enregistrer(Stockage *s, const Email *e, const char *empreinte,
+                          const char *statut, const Alerte *alertes, size_t nb_alertes,
+                          int64_t *id_email);
+int  stockage_lister(Stockage *s, int n, ResumeEmail **res, size_t *nb);  /* + liberation */
+int  stockage_obtenir(Stockage *s, int64_t id, FicheEmail **fiche);       /* + liberation */
+```
+
+**Connection settings.** WAL journal mode, `busy_timeout` of 5 s, `foreign_keys = ON`, all statements prepared with bound parameters (never building SQL with string formatting). `PRAGMA user_version = 1` marks the schema version so later phases can migrate.
+
+**Schema v1.** Only Phase 1's tables. Later phases add `classifications`, `evenements`, `regles`, `corrections` and `cache_ia` as migrations **(call)**.
+
+```sql
+CREATE TABLE emails (
+  id             INTEGER PRIMARY KEY,
+  message_id     TEXT    NOT NULL DEFAULT '',   -- '' when absent (NULLs would defeat UNIQUE)
+  empreinte      TEXT    NOT NULL,              -- 64 hex chars
+  expediteur     TEXT,                          -- address
+  expediteur_nom TEXT,                          -- display name (needed by Phase 2 sender checks)
+  domaine        TEXT,
+  objet          TEXT,
+  date_envoi     INTEGER,                       -- UTC seconds
+  date_reception INTEGER NOT NULL,              -- UTC seconds
+  extrait        TEXT,                          -- first 1,500 characters (code points)
+  avertissements INTEGER NOT NULL DEFAULT 0,
+  statut         TEXT    NOT NULL CHECK (statut IN ('recu','traite','a_verifier','quarantaine')),
+  cree_le        INTEGER NOT NULL,
+  UNIQUE (message_id, empreinte)
+);
+CREATE TABLE pieces_jointes (
+  id           INTEGER PRIMARY KEY,
+  email_id     INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
+  nom          TEXT NOT NULL,
+  type_declare TEXT,
+  type_reel    TEXT,                            -- Phase 2 (magic bytes)
+  taille       INTEGER NOT NULL,
+  verdict      TEXT NOT NULL DEFAULT 'non_analyse',
+  raison_rejet TEXT
+);
+CREATE TABLE alertes_securite (
+  id       INTEGER PRIMARY KEY,
+  email_id INTEGER REFERENCES emails(id) ON DELETE CASCADE,
+  couche   TEXT NOT NULL,                       -- 'intake' in Phase 1
+  regle    TEXT NOT NULL,                       -- e.g. 'eml_mal_forme'
+  gravite  TEXT NOT NULL CHECK (gravite IN ('basse','moyenne','haute')),
+  detail   TEXT,
+  date     INTEGER NOT NULL
+);
+```
+
+**The extract.** The text body, or `html_vers_texte(html)` when there's no text body, cut to 1,500 code points without splitting a UTF-8 sequence. It's stored **unmasked** in Phase 1. When the masking layer (§7.5 of the spec) lands, it runs before storage, and development databases are wiped or re-masked. Attachment bytes are not stored, only their metadata. The decoded bytes stay in memory during the pass, ready for the Phase 2 attachment firewall.
+
+### 7.5 Fingerprint (`empreinte`)
+
+**(call)** SHA-256 (written in `src/util/sha256.c`, checked against the NIST test vectors) over a normalized text:
+
+```
+"supmail-empreinte-v1\n"
+lowercase(message_id) "\n"
+trimmed raw Date header "\n"
+lowercase(sender address) "\n"
+decoded subject "\n"
+for each attachment, sorted by name: name "\t" decoded size "\n"
+```
+
+**Why not hash the raw file?** The macro's boundary is random, so exporting the same email twice gives different bytes. And an `.eml` from Outlook Web and the macro's copy of the same email differ everywhere except these fields.
+
+**Trade-off.** Two emails that share all of these fields but have different bodies count as one. In normal mail that only happens with a forged Message-ID, and Phase 2's sender checks are where forgery is caught.
+
+The unique key is `(message_id, empreinte)`, as in F2.
+
+### 7.6 Utilities (`src/util/`)
+
+- **`arena`.** Chained blocks. Exposes `arene_alloc`, `arene_strdup`, `arene_strndup` and `arene_liberer`. Every size calculation is checked for overflow.
+- **`chaine`.** A growable byte buffer with checked appends.
+- **`plateforme`.** `plateforme_win.c` / `plateforme_posix.c`: list a directory, read a whole file with a size cap, atomic rename, `mkdir -p`, delete, file lock, sleep, current UTC time, data-folder default. Every path in the program is UTF-8. On Windows the wrapper converts to UTF-16 and calls the `W` APIs (`_wfopen`, `FindFirstFileW`, `MoveFileExW`), so file names with accents work in F4 imports **(call)**.
+- **`journal`.** Levels `INFO`, `AVERT`, `ERREUR`, written to stderr and `journal/supmail.log`. The API takes a format string, and by convention callers never pass subjects, bodies or addresses (only ids, file names and error codes).
+
+## 8. Failure handling
+
+| Situation | File | Database |
+|---|---|---|
+| Parsed and committed | removed (`traites/` with `--conserver`) | `emails` (`recu`) + `pieces_jointes` |
+| Same `(message_id, empreinte)` already stored | removed | unchanged; log `doublon` |
+| Larger than 25 MB | → `quarantaine/` | `emails` (`quarantaine`) + alert `taille_email` |
+| Structural parse failure | → `quarantaine/` | `emails` (`quarantaine`) + alert `eml_mal_forme` / `mime_trop_profond` |
+| Database error, disk full, I/O error | stays in `depot/`, retried with backoff | transaction rolled back |
+| Crash between commit and removal | stays in `depot/` | next pass sees it as a duplicate and removes it |
+| Rename to `quarantaine/` fails | stays in `depot/` | not written; retried |
+| `.tmp` file (macro still writing, or macro crashed) | untouched; warning after 1 h | — |
+
+The program never deletes a file in any other situation.
+
+## 9. Build and toolchain
+
+- **Windows.** MSYS2, UCRT64 environment: `mingw-w64-ucrt-x86_64-gcc` and `make`. Build from the UCRT64 shell. The output is `build/supmail.exe`. No DLLs are needed, since SQLite is compiled in.
+- **Linux.** `tests/docker/Dockerfile` builds a `debian:bookworm-slim` image with gcc, make, valgrind and libc6-dbg. `make test-linux` builds the image and runs, inside it:
+  - the tests compiled with `-fsanitize=address,undefined`;
+  - the plain test binary under `valgrind --leak-check=full --error-exitcode=1`.
+- **Makefile targets.**
+  - `all`: the program.
+  - `test`: build and run the unit tests.
+  - `test-linux`: the Docker run above.
+  - `asan`, `valgrind`: the same checks when you're already on Linux.
+  - `clean`.
+- **Flags.**
+  - Our code: `-std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -g`.
+  - `sqlite3.c`: compiled separately without `-Werror`, with `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_FOREIGN_KEYS=1`.
+- **SQLite.** The current amalgamation from sqlite.org, vendored in `third_party/sqlite/`, with its version recorded in `third_party/sqlite/VERSION`.
+
+Installing MSYS2, pulling the Debian image and downloading SQLite all need the user's go-ahead at implementation time.
+
+## 10. Known limits of Phase 1
+
+- **Emails that arrive while Outlook is closed may not trigger `NewMailEx`.** The workaround is the *Exporter la sélection* macro, or F4. A startup catch-up (export Inbox items newer than the last capture) is a candidate for later.
+- **The rebuilt `.eml` isn't the original MIME.** Original transfer encodings, the original body structure and S/MIME signatures are lost; attachments are byte-identical. Encrypted emails whose body Outlook can't read get headers only, plus `X-SupMail-Corps: indisponible`.
+- **Messages sent inside the same Exchange organization may have no internet headers.** They get synthetic headers (flagged).
+- **Charsets outside the five built-in tables decode with replacement characters.**
+- **Extracts are stored unmasked until the §7.5 masking layer lands.**
+
+## 11. Testing and acceptance
+
+**Test framework.** `tests/mini_test.h`, written in-house. It provides macros like `TEST(nom)`, `VERIFIER(cond)` and `VERIFIER_EGAL_TEXTE(a, b)`, a registry of tests, and a pass/fail summary. No third-party test library is needed.
+
+**Unit tests** (one `test_*.c` per module):
+- base64 and QP: RFC test vectors and malformed input;
+- RFC 2047 and RFC 2231: single, adjacent, continuation and malformed cases;
+- charsets: each table, invalid UTF-8;
+- header unfolding, address parsing and date parsing, including obsolete forms and invalid dates;
+- SHA-256 against the NIST vectors;
+- arena overflow checks;
+- storage, on a temporary database file: insert, duplicate, list, fetch, rollback on error;
+- intake end to end, on a temporary data folder: drop → stored → file removed; duplicate; quarantine for size and for malformed input; database made unwritable → file stays, then is processed once it's writable again; `.tmp` ignored; `importer` leaves its sources untouched.
+
+**Fixtures** (`tests/fixtures/`, hand-written, no real personal data), at least these 15:
+1. plain ASCII;
+2. French subject in Q-encoding, Latin-1 QP body;
+3. `multipart/alternative`;
+4. `multipart/mixed` with a small PDF and a PNG;
+5. RFC 2231 long accented filename;
+6. inline image with Content-ID;
+7. the exact macro output format (mail);
+8. the exact macro output format (meeting, with `invitation.ics`);
+9. synthetic-headers variant;
+10. LF-only line endings;
+11. no Message-ID;
+12. missing closing boundary;
+13. nesting of 11 levels (rejected);
+14. no header block (rejected);
+15. truncated base64.
+
+Each file has an `.attendu` file next to it with the expected key fields, and the test compares them.
+
+**Robustness stress.** For every fixture, parse:
+- every truncation at 64-byte steps;
+- 2,000 random byte mutations (fixed seed).
+
+Every run must return without crashing, and the arena must free cleanly. Run under ASan, UBSan and Valgrind in `test-linux`.
+
+**Phase 1 is done when:**
+1. `make` builds with zero warnings on Windows (MSYS2 UCRT64) and in the Linux container.
+2. `make test` passes on Windows. `make test-linux` passes, with ASan/UBSan clean and Valgrind reporting no errors and no leaks.
+3. All fixtures match their `.attendu`, and the stress test reports no crash.
+4. With `supmail surveiller` running, a file dropped into `depot/` is stored with `statut = 'recu'` and removed within about 2 seconds, and every row of the §8 table behaves as described.
+5. `supmail importer tests/fixtures` imports the valid fixtures, quarantines the invalid ones, and leaves the source folder unchanged.
+6. **On the user's classic Outlook:** with the macro activated per the guide, four emails sent to yourself each produce a `.eml` in `depot/`, and `supmail analyser` shows the right sender, decoded subject, body and attachments. The four are: plain text, accented subject, PDF attachment, meeting invitation. This step is manual, done by the user. Claude can drive it with permission. One anonymized capture is then added to the fixtures.
+
+## 12. Where later phases plug in
+
+- **Phase 2 (security, weeks 3–4):**
+  - a `securite_analyser(const Email *, Rapport *)` stage at intake step 6. It can set `statut = 'quarantaine'` and add `Alerte`s, which `stockage_enregistrer` already accepts.
+  - the attachment firewall reads `PieceJointe.donnees` in memory;
+  - sender checks read the repeated `Authentication-Results` headers, `de_nom` and `X-SupMail-Entetes`;
+  - the gate turns `X-SupMail-PJ-Ignoree` into a policy decision.
+- **Week 5:**
+  - the rules classifier adds `classifications` (a migration to schema v2);
+  - the `.ics` parser reads `invitation.ics` parts;
+  - the mongoose dashboard reads through `stockage.h`.
+- **Weeks 6–7:** masking runs before storage; `html_vers_texte` gains hidden-text removal.
+
+## 13. Left to the builder
+
+- Exact function and error-code names inside modules, beyond the public headers above.
+- Internal struct layouts not shown here.
+- Named-entity table coverage.
+- Backoff constants.
+- CLI output formatting.
+- Test framework internals.
+- Adding charset tables (likely `windows-1256` for Arabic) if the real test corpus needs them.
+- VBA helper structure.
+
+## 14. Calls made in this design (for review)
+
+1. A command-line tool (`surveiller`, `importer`, `lister`, `afficher`, `analyser`) as the Phase 1 interface.
+2. The macro also captures meeting invitations and attaches `invitation.ics`, and offers *Exporter la sélection*.
+3. The macro skips attachments over 25 MB (recorded in a header) so Outlook doesn't freeze.
+4. Synthetic headers, flagged, when Outlook has no internet headers.
+5. Data folder `%LOCALAPPDATA%\SupMail\` (`--donnees` to override); `--conserver` to keep processed files during development.
+6. Fingerprint = SHA-256 over normalized key fields, not the raw file.
+7. Phase 1 rejects only what the parser can't handle (no header block, depth > 10, size > 25 MB, part and header limits). Policy rejections wait for Phase 2.
+8. One arena per email.
+9. UTF-8 paths with Windows `W` APIs through a small platform layer.
+10. Schema v1 holds only Phase 1's tables, with `user_version` for later migrations. Added `expediteur_nom`, `date_envoi`, `avertissements` and `cree_le` to the spec's `emails` table.
+11. `message/rfc822` parts treated as attachments, not parsed.
+12. A basic HTML→text function now, which Phase 2 extends.
+13. `-Wpedantic -Werror` on our own code; memory checks in a Linux Docker container.
+14. Five built-in charset tables.
+15. Design doc in English; code identifiers, comments, CLI messages and the activation guide in French.
