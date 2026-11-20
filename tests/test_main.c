@@ -18,6 +18,7 @@ void suite_mime(void);
 void suite_fixtures(void);
 void suite_html(void);
 void suite_empreinte(void);
+void suite_stockage(void);
 
 int main(int argc, char **argv)
 {
@@ -38,6 +39,7 @@ int main(int argc, char **argv)
     suite_fixtures();
     suite_html();
     suite_empreinte();
+    suite_stockage();
 
     return mt_resume();
 }

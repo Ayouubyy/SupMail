@@ -18,4 +18,10 @@ Email *mt_charger_fixture(const char *nom, int *code);
 /* Chemin tests/fixtures/<nom> (à libérer avec free). */
 char *mt_chemin_fixture(const char *nom);
 
+/* Ouvre une 2e connexion SQLite sur chemin et y prend un verrou exclusif (BEGIN EXCLUSIVE),
+ * pour simuler une base occupée. mt_bd_liberer annule et ferme. */
+typedef struct sqlite3 sqlite3;
+sqlite3 *mt_bd_verrouiller(const char *chemin);
+void mt_bd_liberer(sqlite3 *bd);
+
 #endif

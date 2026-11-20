@@ -1,5 +1,6 @@
 /* outils_test.c — aides partagées par les tests (voir outils_test.h). */
 #include "outils_test.h"
+#include "sqlite3.h"
 #include "util/plateforme.h"
 
 #include <stdio.h>
@@ -19,6 +20,25 @@ char *mt_dossier_temp(const char *nom)
         exit(3);
     }
     return chemin;
+}
+
+sqlite3 *mt_bd_verrouiller(const char *chemin)
+{
+    sqlite3 *bd = NULL;
+    if (sqlite3_open(chemin, &bd) != SQLITE_OK
+        || sqlite3_exec(bd, "BEGIN EXCLUSIVE", NULL, NULL, NULL) != SQLITE_OK) {
+        sqlite3_close(bd);
+        return NULL;
+    }
+    return bd;
+}
+
+void mt_bd_liberer(sqlite3 *bd)
+{
+    if (bd == NULL)
+        return;
+    sqlite3_exec(bd, "ROLLBACK", NULL, NULL, NULL);
+    sqlite3_close(bd);
 }
 
 char *mt_chemin_fixture(const char *nom)
