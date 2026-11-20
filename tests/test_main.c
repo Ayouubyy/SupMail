@@ -13,6 +13,7 @@ void suite_decodage(void);
 void suite_charset(void);
 void suite_entetes(void);
 void suite_parametres(void);
+void suite_adresses_dates(void);
 
 int main(int argc, char **argv)
 {
@@ -28,6 +29,7 @@ int main(int argc, char **argv)
     suite_charset();
     suite_entetes();
     suite_parametres();
+    suite_adresses_dates();
 
     return mt_resume();
 }
