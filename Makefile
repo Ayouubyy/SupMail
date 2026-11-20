@@ -16,7 +16,9 @@ SQLITE_FLAGS ?= -std=c11 -O2 -g -w -MMD -MP -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_
                 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_FOREIGN_KEYS=1
 LDFLAGS ?=
 
-ifeq ($(OS),Windows_NT)
+# Windows : variable OS=Windows_NT, ou uname qui renvoie MINGW64_NT… / MSYS_NT… (shell MSYS2).
+UNAME := $(shell uname -s 2>/dev/null)
+ifneq (,$(findstring Windows_NT,$(OS))$(findstring MINGW,$(UNAME))$(findstring MSYS,$(UNAME)))
   EXE = .exe
   PF_AUTRE = src/util/plateforme_posix.c
   LDLIBS = -lbcrypt

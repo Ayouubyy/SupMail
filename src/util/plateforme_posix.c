@@ -1,0 +1,262 @@
+/* plateforme_posix.c — couche plateforme pour Linux et les autres systèmes POSIX. */
+#define _DEFAULT_SOURCE             /* flock, strcasecmp */
+#define _POSIX_C_SOURCE 200809L
+
+#include "util/plateforme.h"
+#include "util/erreurs.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static int finit_par(const char *nom, const char *suffixe)
+{
+    size_t n = strlen(nom), s = strlen(suffixe);
+    if (s > n)
+        return 0;
+    return strcasecmp(nom + n - s, suffixe) == 0;
+}
+
+static int comparer_noms(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+int pf_lister(const char *dossier, const char *suffixe, ListeFichiers *liste)
+{
+    liste->noms = NULL;
+    liste->nb = 0;
+    DIR *d = opendir(dossier);
+    if (d == NULL)
+        return errno == ENOENT ? SM_OK : SM_ERR_ES;
+
+    size_t capacite = 0;
+    int code = SM_OK;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!finit_par(e->d_name, suffixe))
+            continue;
+        char *chemin = pf_joindre(dossier, e->d_name);
+        struct stat st;
+        int ordinaire = chemin && stat(chemin, &st) == 0 && S_ISREG(st.st_mode);
+        free(chemin);
+        if (!ordinaire)
+            continue;
+        if (liste->nb == capacite) {
+            size_t nouvelle = capacite == 0 ? 16 : capacite * 2;
+            char **p = realloc(liste->noms, nouvelle * sizeof *p);
+            if (p == NULL) {
+                code = SM_ERR_MEMOIRE;
+                break;
+            }
+            liste->noms = p;
+            capacite = nouvelle;
+        }
+        liste->noms[liste->nb] = strdup(e->d_name);
+        if (liste->noms[liste->nb] == NULL) {
+            code = SM_ERR_MEMOIRE;
+            break;
+        }
+        liste->nb++;
+    }
+    closedir(d);
+
+    if (code != SM_OK) {
+        pf_liste_liberer(liste);
+        return code;
+    }
+    if (liste->nb > 1)
+        qsort(liste->noms, liste->nb, sizeof *liste->noms, comparer_noms);
+    return SM_OK;
+}
+
+void pf_liste_liberer(ListeFichiers *liste)
+{
+    for (size_t i = 0; i < liste->nb; i++)
+        free(liste->noms[i]);
+    free(liste->noms);
+    liste->noms = NULL;
+    liste->nb = 0;
+}
+
+FILE *pf_fopen(const char *chemin, const char *mode)
+{
+    return fopen(chemin, mode);
+}
+
+int pf_taille_fichier(const char *chemin, uint64_t *taille)
+{
+    struct stat st;
+    if (stat(chemin, &st) != 0 || !S_ISREG(st.st_mode))
+        return SM_ERR_ES;
+    *taille = (uint64_t)st.st_size;
+    return SM_OK;
+}
+
+int pf_age_fichier(const char *chemin, int64_t *secondes)
+{
+    struct stat st;
+    if (stat(chemin, &st) != 0)
+        return SM_ERR_ES;
+    *secondes = pf_maintenant() - (int64_t)st.st_mtime;
+    return SM_OK;
+}
+
+int pf_copier_fichier(const char *source, const char *dest)
+{
+    if (pf_existe(dest))
+        return SM_ERR_ES;
+    FILE *in = fopen(source, "rb");
+    if (in == NULL)
+        return SM_ERR_ES;
+    /* "wx" : échoue si le fichier existe (C11). */
+    FILE *out = fopen(dest, "wbx");
+    if (out == NULL) {
+        fclose(in);
+        return SM_ERR_ES;
+    }
+    char tampon[65536];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(tampon, 1, sizeof tampon, in)) > 0)
+        if (fwrite(tampon, 1, n, out) != n) {
+            ok = 0;
+            break;
+        }
+    if (ferror(in))
+        ok = 0;
+    fclose(in);
+    if (fclose(out) != 0)
+        ok = 0;
+    if (!ok)
+        remove(dest);
+    return ok ? SM_OK : SM_ERR_ES;
+}
+
+int pf_renommer(const char *ancien, const char *nouveau)
+{
+    if (pf_existe(nouveau))
+        return SM_ERR_ES;
+    return rename(ancien, nouveau) == 0 ? SM_OK : SM_ERR_ES;
+}
+
+int pf_supprimer(const char *chemin)
+{
+    if (unlink(chemin) == 0 || errno == ENOENT)
+        return SM_OK;
+    return SM_ERR_ES;
+}
+
+int pf_existe(const char *chemin)
+{
+    struct stat st;
+    return stat(chemin, &st) == 0;
+}
+
+int pf_creer_dossiers(const char *chemin)
+{
+    char *copie = strdup(chemin);
+    if (copie == NULL)
+        return SM_ERR_MEMOIRE;
+    int code = SM_OK;
+    size_t n = strlen(copie);
+    for (size_t i = 1; i <= n && code == SM_OK; i++) {
+        if (i < n && copie[i] != '/')
+            continue;
+        char sauve = copie[i];
+        copie[i] = '\0';
+        if (mkdir(copie, 0755) != 0 && errno != EEXIST)
+            code = SM_ERR_ES;
+        copie[i] = sauve;
+    }
+    free(copie);
+    return code;
+}
+
+int pf_dossier_donnees_defaut(char **chemin)
+{
+    *chemin = NULL;
+    const char *xdg = getenv("XDG_DATA_HOME");
+    if (xdg != NULL && xdg[0] != '\0') {
+        *chemin = pf_joindre(xdg, "supmail");
+        return *chemin ? SM_OK : SM_ERR_MEMOIRE;
+    }
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0')
+        return SM_ERR_INTROUVABLE;
+    *chemin = pf_joindre(home, ".local/share/supmail");
+    return *chemin ? SM_OK : SM_ERR_MEMOIRE;
+}
+
+void pf_dormir_ms(unsigned ms)
+{
+    struct timespec t = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {
+    }
+}
+
+uint32_t pf_aleatoire32(void)
+{
+    static uint32_t compteur = 0;
+    uint32_t r = 0;
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (f != NULL) {
+        size_t n = fread(&r, sizeof r, 1, f);
+        fclose(f);
+        if (n == 1)
+            return r;
+    }
+    return (uint32_t)pf_maintenant() ^ (uint32_t)getpid() ^ (++compteur * 2654435761u);
+}
+
+struct Verrou {
+    int fd;
+};
+
+int pf_verrou_prendre(const char *chemin, Verrou **verrou)
+{
+    *verrou = NULL;
+    int fd = open(chemin, O_RDWR | O_CREAT, 0644);
+    if (fd < 0)
+        return SM_ERR_ES;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        int erreur = errno;
+        close(fd);
+        return erreur == EWOULDBLOCK ? SM_ERR_VERROU : SM_ERR_ES;
+    }
+    Verrou *v = malloc(sizeof *v);
+    if (v == NULL) {
+        close(fd);
+        return SM_ERR_MEMOIRE;
+    }
+    v->fd = fd;
+    *verrou = v;
+    return SM_OK;
+}
+
+void pf_verrou_rendre(Verrou *verrou)
+{
+    if (verrou == NULL)
+        return;
+    flock(verrou->fd, LOCK_UN);
+    close(verrou->fd);
+    free(verrou);
+}
+
+void pf_console_utf8(void)
+{
+}
+
+int pf_arguments_utf8(int *argc, char ***argv)
+{
+    (void)argc;
+    (void)argv;
+    return SM_OK;
+}

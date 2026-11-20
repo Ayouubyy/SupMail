@@ -1,0 +1,331 @@
+/* plateforme_win.c — couche plateforme pour Windows (chemins UTF-8 → API Win32 « W »). */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <bcrypt.h>
+#include <shellapi.h>
+
+#include "util/plateforme.h"
+#include "util/erreurs.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+/* ---- Conversions UTF-8 <-> UTF-16 ---- */
+
+/* Chemin UTF-8 → UTF-16 (malloc), NULL si invalide ou mémoire insuffisante. */
+static wchar_t *large(const char *s)
+{
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
+    if (n <= 0)
+        return NULL;
+    wchar_t *w = malloc((size_t)n * sizeof(wchar_t));
+    if (w == NULL)
+        return NULL;
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n);
+    return w;
+}
+
+/* UTF-16 → UTF-8 (malloc). */
+static char *etroit(const wchar_t *w)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    if (n <= 0)
+        return NULL;
+    char *s = malloc((size_t)n);
+    if (s == NULL)
+        return NULL;
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL);
+    return s;
+}
+
+/* ---- Listes de fichiers ---- */
+
+static int finit_par(const char *nom, const char *suffixe)
+{
+    size_t n = strlen(nom), s = strlen(suffixe);
+    if (s > n)
+        return 0;
+    return _stricmp(nom + n - s, suffixe) == 0;
+}
+
+static int comparer_noms(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+int pf_lister(const char *dossier, const char *suffixe, ListeFichiers *liste)
+{
+    liste->noms = NULL;
+    liste->nb = 0;
+    char *motif = pf_joindre(dossier, "*");
+    wchar_t *wmotif = motif ? large(motif) : NULL;
+    free(motif);
+    if (wmotif == NULL)
+        return SM_ERR_MEMOIRE;
+
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(wmotif, &fd);
+    free(wmotif);
+    if (h == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_NOT_FOUND ? SM_OK : SM_ERR_ES;
+
+    size_t capacite = 0;
+    int code = SM_OK;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        char *nom = etroit(fd.cFileName);
+        if (nom == NULL) {
+            code = SM_ERR_MEMOIRE;
+            break;
+        }
+        if (!finit_par(nom, suffixe)) {
+            free(nom);
+            continue;
+        }
+        if (liste->nb == capacite) {
+            size_t nouvelle = capacite == 0 ? 16 : capacite * 2;
+            char **p = realloc(liste->noms, nouvelle * sizeof *p);
+            if (p == NULL) {
+                free(nom);
+                code = SM_ERR_MEMOIRE;
+                break;
+            }
+            liste->noms = p;
+            capacite = nouvelle;
+        }
+        liste->noms[liste->nb++] = nom;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+
+    if (code != SM_OK) {
+        pf_liste_liberer(liste);
+        return code;
+    }
+    if (liste->nb > 1)
+        qsort(liste->noms, liste->nb, sizeof *liste->noms, comparer_noms);
+    return SM_OK;
+}
+
+void pf_liste_liberer(ListeFichiers *liste)
+{
+    for (size_t i = 0; i < liste->nb; i++)
+        free(liste->noms[i]);
+    free(liste->noms);
+    liste->noms = NULL;
+    liste->nb = 0;
+}
+
+/* ---- Fichiers ---- */
+
+FILE *pf_fopen(const char *chemin, const char *mode)
+{
+    wchar_t *wchemin = large(chemin);
+    wchar_t *wmode = large(mode);
+    FILE *f = (wchemin && wmode) ? _wfopen(wchemin, wmode) : NULL;
+    free(wchemin);
+    free(wmode);
+    return f;
+}
+
+static int attributs(const char *chemin, WIN32_FILE_ATTRIBUTE_DATA *a)
+{
+    wchar_t *w = large(chemin);
+    if (w == NULL)
+        return 0;
+    BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, a);
+    free(w);
+    return ok != 0;
+}
+
+int pf_taille_fichier(const char *chemin, uint64_t *taille)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!attributs(chemin, &a) || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return SM_ERR_ES;
+    *taille = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+    return SM_OK;
+}
+
+int pf_age_fichier(const char *chemin, int64_t *secondes)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!attributs(chemin, &a))
+        return SM_ERR_ES;
+    /* FILETIME : intervalles de 100 ns depuis le 1601-01-01. */
+    uint64_t t = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    int64_t modif = (int64_t)((t - 116444736000000000ULL) / 10000000ULL);
+    *secondes = pf_maintenant() - modif;
+    return SM_OK;
+}
+
+int pf_copier_fichier(const char *source, const char *dest)
+{
+    wchar_t *ws = large(source), *wd = large(dest);
+    BOOL ok = ws && wd && CopyFileW(ws, wd, TRUE);
+    free(ws);
+    free(wd);
+    return ok ? SM_OK : SM_ERR_ES;
+}
+
+int pf_renommer(const char *ancien, const char *nouveau)
+{
+    wchar_t *wa = large(ancien), *wn = large(nouveau);
+    BOOL ok = wa && wn && MoveFileExW(wa, wn, 0);   /* sans REPLACE_EXISTING : échoue si nouveau existe */
+    free(wa);
+    free(wn);
+    return ok ? SM_OK : SM_ERR_ES;
+}
+
+int pf_supprimer(const char *chemin)
+{
+    wchar_t *w = large(chemin);
+    if (w == NULL)
+        return SM_ERR_MEMOIRE;
+    BOOL ok = DeleteFileW(w);
+    DWORD erreur = GetLastError();
+    free(w);
+    if (ok || erreur == ERROR_FILE_NOT_FOUND || erreur == ERROR_PATH_NOT_FOUND)
+        return SM_OK;
+    return SM_ERR_ES;
+}
+
+int pf_existe(const char *chemin)
+{
+    wchar_t *w = large(chemin);
+    if (w == NULL)
+        return 0;
+    DWORD a = GetFileAttributesW(w);
+    free(w);
+    return a != INVALID_FILE_ATTRIBUTES;
+}
+
+int pf_creer_dossiers(const char *chemin)
+{
+    char *copie = _strdup(chemin);
+    if (copie == NULL)
+        return SM_ERR_MEMOIRE;
+    int code = SM_OK;
+    size_t n = strlen(copie);
+    /* On crée chaque préfixe qui se termine juste avant un séparateur, puis le chemin entier. */
+    for (size_t i = 1; i <= n && code == SM_OK; i++) {
+        if (i < n && copie[i] != '/' && copie[i] != '\\')
+            continue;
+        char sauve = copie[i];
+        copie[i] = '\0';
+        size_t lg = strlen(copie);
+        int est_lecteur = lg == 2 && copie[1] == ':';   /* "C:" */
+        if (!est_lecteur && lg > 0) {
+            wchar_t *w = large(copie);
+            if (w == NULL) {
+                code = SM_ERR_MEMOIRE;
+            } else {
+                if (!CreateDirectoryW(w, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+                    code = SM_ERR_ES;
+                free(w);
+            }
+        }
+        copie[i] = sauve;
+    }
+    free(copie);
+    return code;
+}
+
+int pf_dossier_donnees_defaut(char **chemin)
+{
+    *chemin = NULL;
+    const wchar_t *w = _wgetenv(L"LOCALAPPDATA");
+    if (w == NULL || w[0] == L'\0')
+        return SM_ERR_INTROUVABLE;
+    char *base = etroit(w);
+    if (base == NULL)
+        return SM_ERR_MEMOIRE;
+    *chemin = pf_joindre(base, "SupMail");
+    free(base);
+    return *chemin ? SM_OK : SM_ERR_MEMOIRE;
+}
+
+/* ---- Divers ---- */
+
+void pf_dormir_ms(unsigned ms)
+{
+    Sleep(ms);
+}
+
+uint32_t pf_aleatoire32(void)
+{
+    static uint32_t compteur = 0;
+    uint32_t r = 0;
+    if (BCryptGenRandom(NULL, (PUCHAR)&r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0)
+        return r;
+    return (uint32_t)GetTickCount() ^ (uint32_t)pf_maintenant() ^ (++compteur * 2654435761u);
+}
+
+struct Verrou {
+    HANDLE h;
+};
+
+int pf_verrou_prendre(const char *chemin, Verrou **verrou)
+{
+    *verrou = NULL;
+    wchar_t *w = large(chemin);
+    if (w == NULL)
+        return SM_ERR_MEMOIRE;
+    /* Partage 0 : tant que ce handle est ouvert, aucun autre ne peut ouvrir le fichier. */
+    HANDLE h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD erreur = GetLastError();
+    free(w);
+    if (h == INVALID_HANDLE_VALUE)
+        return erreur == ERROR_SHARING_VIOLATION ? SM_ERR_VERROU : SM_ERR_ES;
+    Verrou *v = malloc(sizeof *v);
+    if (v == NULL) {
+        CloseHandle(h);
+        return SM_ERR_MEMOIRE;
+    }
+    v->h = h;
+    *verrou = v;
+    return SM_OK;
+}
+
+void pf_verrou_rendre(Verrou *verrou)
+{
+    if (verrou == NULL)
+        return;
+    CloseHandle(verrou->h);
+    free(verrou);
+}
+
+void pf_console_utf8(void)
+{
+    SetConsoleOutputCP(CP_UTF8);
+}
+
+int pf_arguments_utf8(int *argc, char ***argv)
+{
+    int n = 0;
+    wchar_t **wargv = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (wargv == NULL)
+        return SM_ERR_MEMOIRE;
+    /* Ce tableau vit jusqu'à la fin du programme, comme l'argv d'origine. */
+    char **nouveau = calloc((size_t)n + 1, sizeof *nouveau);
+    if (nouveau == NULL) {
+        LocalFree(wargv);
+        return SM_ERR_MEMOIRE;
+    }
+    for (int i = 0; i < n; i++) {
+        nouveau[i] = etroit(wargv[i]);
+        if (nouveau[i] == NULL) {
+            for (int j = 0; j < i; j++)
+                free(nouveau[j]);
+            free(nouveau);
+            LocalFree(wargv);
+            return SM_ERR_MEMOIRE;
+        }
+    }
+    LocalFree(wargv);
+    *argc = n;
+    *argv = nouveau;
+    return SM_OK;
+}

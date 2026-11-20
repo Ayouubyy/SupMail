@@ -1,0 +1,64 @@
+/*
+ * plateforme.h — tout ce qui dépend du système d'exploitation.
+ *
+ * Tous les chemins sont en UTF-8. Sous Windows, plateforme_win.c les
+ * convertit en UTF-16 et appelle les fonctions « W » de l'API Win32, ce qui
+ * fait marcher les noms accentués (« Téléchargements », « été 2026.eml »).
+ * Sous Linux, plateforme_posix.c utilise les appels POSIX.
+ * Sauf mention contraire, les fonctions renvoient un SmCode.
+ */
+#ifndef SUPMAIL_PLATEFORME_H
+#define SUPMAIL_PLATEFORME_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef struct {
+    char  **noms;
+    size_t  nb;
+} ListeFichiers;
+
+/* Fichiers ordinaires de dossier dont le nom finit par suffixe (casse ASCII ignorée).
+ * Noms seuls, triés par strcmp. À libérer avec pf_liste_liberer. */
+int  pf_lister(const char *dossier, const char *suffixe, ListeFichiers *liste);
+void pf_liste_liberer(ListeFichiers *liste);
+
+/* Ouvre un fichier (chemin UTF-8) comme fopen. */
+FILE *pf_fopen(const char *chemin, const char *mode);
+
+/* Lit tout le fichier dans un tampon malloc (suivi d'un NUL, non compté dans taille).
+ * SM_ERR_TAILLE sans rien lire si le fichier dépasse taille_max ; *donnees reste NULL. */
+int pf_lire_fichier(const char *chemin, uint64_t taille_max, unsigned char **donnees, size_t *taille);
+
+int pf_taille_fichier(const char *chemin, uint64_t *taille);
+int pf_age_fichier(const char *chemin, int64_t *secondes);   /* maintenant − dernière modification */
+int pf_ecrire_fichier(const char *chemin, const void *donnees, size_t n);   /* crée ou écrase */
+int pf_copier_fichier(const char *source, const char *dest);              /* SM_ERR_ES si dest existe */
+int pf_renommer(const char *ancien, const char *nouveau);   /* atomique sur un même volume ; SM_ERR_ES si nouveau existe */
+int pf_supprimer(const char *chemin);                       /* SM_OK si déjà absent */
+int pf_creer_dossiers(const char *chemin);                  /* comme mkdir -p */
+int pf_existe(const char *chemin);                          /* 1 ou 0 */
+
+/* a + séparateur natif + b (sans doubler le séparateur). malloc ; NULL si mémoire insuffisante. */
+char *pf_joindre(const char *a, const char *b);
+
+/* %LOCALAPPDATA%\SupMail, ou $XDG_DATA_HOME/supmail, ou ~/.local/share/supmail. malloc. */
+int pf_dossier_donnees_defaut(char **chemin);
+
+int64_t  pf_maintenant(void);           /* secondes UTC */
+void     pf_dormir_ms(unsigned ms);
+uint32_t pf_aleatoire32(void);          /* générateur du système, sinon heure + compteur */
+
+/* Verrou exclusif entre processus, posé sur un fichier. */
+typedef struct Verrou Verrou;
+int  pf_verrou_prendre(const char *chemin, Verrou **verrou);   /* SM_ERR_VERROU si déjà pris */
+void pf_verrou_rendre(Verrou *verrou);                          /* accepte NULL */
+
+/* Windows : la console affiche l'UTF-8. POSIX : rien. */
+void pf_console_utf8(void);
+
+/* Windows : reconstruit argv en UTF-8 depuis la ligne de commande Unicode. POSIX : rien. */
+int pf_arguments_utf8(int *argc, char ***argv);
+
+#endif

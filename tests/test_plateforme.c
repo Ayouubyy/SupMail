@@ -1,0 +1,218 @@
+/* test_plateforme.c — couche plateforme (fichiers, chemins UTF-8, verrou) et journal. */
+#include "mini_test.h"
+#include "outils_test.h"
+#include "util/erreurs.h"
+#include "util/journal.h"
+#include "util/plateforme.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* Écrit le texte s dans dossier/nom. */
+static void ecrire(const char *dossier, const char *nom, const char *s)
+{
+    char *chemin = pf_joindre(dossier, nom);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(chemin, s, strlen(s)), SM_OK);
+    free(chemin);
+}
+
+static void test_pf_ecrire_lire_lister(void)
+{
+    char *d = mt_dossier_temp("lister");
+    ecrire(d, "b.eml", "B");
+    ecrire(d, "a.eml", "contenu A");
+    ecrire(d, "c.tmp", "C");
+    ecrire(d, "d.EML", "D");
+    char *sous = pf_joindre(d, "sous.eml");   /* un dossier, pas un fichier : ignoré */
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(sous), SM_OK);
+
+    ListeFichiers l;
+    VERIFIER_EGAL_ENTIER(pf_lister(d, ".eml", &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 3);
+    if (l.nb == 3) {
+        VERIFIER_EGAL_TEXTE(l.noms[0], "a.eml");
+        VERIFIER_EGAL_TEXTE(l.noms[1], "b.eml");
+        VERIFIER_EGAL_TEXTE(l.noms[2], "d.EML");
+    }
+    pf_liste_liberer(&l);
+
+    char *a = pf_joindre(d, "a.eml");
+    unsigned char *donnees = NULL;
+    size_t taille = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(a, 1000, &donnees, &taille), SM_OK);
+    VERIFIER_EGAL_OCTETS(donnees, taille, "contenu A", 9);
+    VERIFIER(donnees != NULL && donnees[taille] == '\0');
+    uint64_t t64 = 0;
+    VERIFIER_EGAL_ENTIER(pf_taille_fichier(a, &t64), SM_OK);
+    VERIFIER_EGAL_ENTIER(t64, 9);
+    int64_t age = -1;
+    VERIFIER_EGAL_ENTIER(pf_age_fichier(a, &age), SM_OK);
+    VERIFIER(age >= 0 && age < 60);
+    VERIFIER(pf_existe(a));
+    free(donnees);
+    free(a);
+    free(sous);
+    free(d);
+}
+
+static void test_pf_lire_taille_max(void)
+{
+    char *d = mt_dossier_temp("taille_max");
+    char gros[2000];
+    memset(gros, 'x', sizeof gros);
+    char *chemin = pf_joindre(d, "gros.eml");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(chemin, gros, sizeof gros), SM_OK);
+    unsigned char *donnees = NULL;
+    size_t taille = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(chemin, 1000, &donnees, &taille), SM_ERR_TAILLE);
+    VERIFIER(donnees == NULL);
+    char *absent = pf_joindre(d, "absent.eml");
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(absent, 1000, &donnees, &taille), SM_ERR_ES);
+    free(absent);
+    free(chemin);
+    free(d);
+}
+
+static void test_pf_renommer_atomique(void)
+{
+    char *d = mt_dossier_temp("renommer");
+    ecrire(d, "src.eml", "source");
+    ecrire(d, "dst.eml", "destination");
+    char *src = pf_joindre(d, "src.eml");
+    char *dst = pf_joindre(d, "dst.eml");
+    char *neuf = pf_joindre(d, "neuf.eml");
+    VERIFIER_EGAL_ENTIER(pf_renommer(src, dst), SM_ERR_ES);
+    unsigned char *o = NULL;
+    size_t n = 0;
+    pf_lire_fichier(dst, 100, &o, &n);
+    VERIFIER_EGAL_OCTETS(o, n, "destination", 11);
+    free(o);
+    VERIFIER(pf_existe(src));
+    VERIFIER_EGAL_ENTIER(pf_renommer(src, neuf), SM_OK);
+    VERIFIER(!pf_existe(src));
+    VERIFIER(pf_existe(neuf));
+    free(src);
+    free(dst);
+    free(neuf);
+    free(d);
+}
+
+static void test_pf_supprimer_absent(void)
+{
+    char *d = mt_dossier_temp("supprimer");
+    char *f = pf_joindre(d, "x.eml");
+    VERIFIER_EGAL_ENTIER(pf_supprimer(f), SM_OK);
+    ecrire(d, "x.eml", "x");
+    VERIFIER_EGAL_ENTIER(pf_supprimer(f), SM_OK);
+    VERIFIER(!pf_existe(f));
+    free(f);
+    free(d);
+}
+
+/* Revue n°3 : chemins accentués et avec espaces (dossiers Windows du type « Téléchargements »). */
+static void test_pf_noms_accentues(void)
+{
+    char *d = mt_dossier_temp("accents");
+    char *ete = pf_joindre(d, "\xC3\xA9t\xC3\xA9 2026");                 /* "été 2026" */
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(ete), SM_OK);
+    ecrire(ete, "\xC3\x89preuve TP.eml", "Bonjour");                     /* "Épreuve TP.eml" */
+
+    ListeFichiers l;
+    VERIFIER_EGAL_ENTIER(pf_lister(ete, ".eml", &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 1);
+    if (l.nb == 1)
+        VERIFIER_EGAL_TEXTE(l.noms[0], "\xC3\x89preuve TP.eml");
+    pf_liste_liberer(&l);
+
+    char *f = pf_joindre(ete, "\xC3\x89preuve TP.eml");
+    char *copie = pf_joindre(ete, "copie \xC3\xA9.eml");
+    char *renomme = pf_joindre(ete, "renomm\xC3\xA9.eml");
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(f, 100, &o, &n), SM_OK);
+    VERIFIER_EGAL_OCTETS(o, n, "Bonjour", 7);
+    free(o);
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(f, copie), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(f, copie), SM_ERR_ES);   /* la destination existe */
+    VERIFIER_EGAL_ENTIER(pf_renommer(copie, renomme), SM_OK);
+    VERIFIER(pf_existe(renomme));
+    free(f);
+    free(copie);
+    free(renomme);
+    free(ete);
+    free(d);
+}
+
+static void test_pf_verrou_exclusif(void)
+{
+    char *d = mt_dossier_temp("verrou");
+    char *chemin = pf_joindre(d, "supmail.lock");
+    Verrou *v1 = NULL, *v2 = NULL, *v3 = NULL;
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v1), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v2), SM_ERR_VERROU);
+    VERIFIER(v2 == NULL);
+    pf_verrou_rendre(v1);
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v3), SM_OK);
+    pf_verrou_rendre(v3);
+    free(chemin);
+    free(d);
+}
+
+static void test_pf_divers(void)
+{
+    VERIFIER(pf_maintenant() > 1700000000);
+    uint32_t a = pf_aleatoire32(), b = pf_aleatoire32(), c = pf_aleatoire32();
+    VERIFIER(a != b || b != c);
+    char *defaut = NULL;
+    VERIFIER_EGAL_ENTIER(pf_dossier_donnees_defaut(&defaut), SM_OK);
+    VERIFIER(defaut != NULL && strlen(defaut) > 7);
+    free(defaut);
+    char *j = pf_joindre("a", "b");
+#if defined(_WIN32)
+    VERIFIER_EGAL_TEXTE(j, "a\\b");
+#else
+    VERIFIER_EGAL_TEXTE(j, "a/b");
+#endif
+    free(j);
+    j = pf_joindre("a/", "b");
+    VERIFIER_EGAL_TEXTE(j, "a/b");
+    free(j);
+}
+
+static void test_journal_format(void)
+{
+    char *d = mt_dossier_temp("journal");
+    char *chemin = pf_joindre(d, "supmail.log");
+    journal_silencieux(1);
+    VERIFIER_EGAL_ENTIER(journal_ouvrir(chemin), SM_OK);
+    journal_ecrire(J_AVERT, "fichier %s", "x.eml");
+    journal_fermer();
+    journal_silencieux(0);
+
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(chemin, 1000, &o, &n), SM_OK);
+    const char *attendu_fin = " AVERT fichier x.eml\n";
+    VERIFIER_EGAL_ENTIER(n, 20 + strlen(attendu_fin));
+    if (n == 20 + strlen(attendu_fin)) {
+        const char *s = (const char *)o;
+        VERIFIER(s[4] == '-' && s[7] == '-' && s[10] == 'T' && s[13] == ':' && s[16] == ':' && s[19] == 'Z');
+        VERIFIER(s[0] == '2' && s[1] >= '0' && s[1] <= '9');
+        VERIFIER_EGAL_TEXTE(s + 20, attendu_fin);
+    }
+    free(o);
+    free(chemin);
+    free(d);
+}
+
+void suite_plateforme(void)
+{
+    LANCER(test_pf_ecrire_lire_lister);
+    LANCER(test_pf_lire_taille_max);
+    LANCER(test_pf_renommer_atomique);
+    LANCER(test_pf_supprimer_absent);
+    LANCER(test_pf_noms_accentues);
+    LANCER(test_pf_verrou_exclusif);
+    LANCER(test_pf_divers);
+    LANCER(test_journal_format);
+}
