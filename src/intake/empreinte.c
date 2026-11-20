@@ -1,0 +1,87 @@
+/* empreinte.c — empreinte canonique d'un e-mail (voir empreinte.h). */
+#include "intake/empreinte.h"
+#include "util/erreurs.h"
+#include "util/sha256.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void ajouter(Sha256 *s, const char *texte)
+{
+    sha256_maj(s, texte, strlen(texte));
+}
+
+static void ajouter_minuscules(Sha256 *s, const char *texte)
+{
+    for (const char *p = texte; *p != '\0'; p++) {
+        char c = (char)tolower((unsigned char)*p);
+        sha256_maj(s, &c, 1);
+    }
+}
+
+/* Contexte du tri : qsort ne transmet pas de paramètre, on trie des pointeurs. */
+static int comparer_pieces(const void *a, const void *b)
+{
+    const PieceJointe *pa = *(const PieceJointe *const *)a;
+    const PieceJointe *pb = *(const PieceJointe *const *)b;
+    int c = strcmp(pa->nom, pb->nom);
+    if (c != 0)
+        return c;
+    return (pa->taille > pb->taille) - (pa->taille < pb->taille);
+}
+
+int empreinte_calculer(const Email *e, char hex[65])
+{
+    const PieceJointe **tri = NULL;
+    if (e->nb_pieces > 0) {
+        tri = malloc(e->nb_pieces * sizeof *tri);
+        if (tri == NULL)
+            return SM_ERR_MEMOIRE;
+        for (size_t i = 0; i < e->nb_pieces; i++)
+            tri[i] = &e->pieces[i];
+        qsort(tri, e->nb_pieces, sizeof *tri, comparer_pieces);
+    }
+
+    const char *date = entetes_trouver(&e->entetes, "Date");
+    Sha256 s;
+    sha256_init(&s);
+    ajouter(&s, "supmail-empreinte-v1\n");
+    ajouter_minuscules(&s, e->message_id ? e->message_id : "");
+    ajouter(&s, "\n");
+    ajouter(&s, date ? date : "");
+    ajouter(&s, "\n");
+    ajouter_minuscules(&s, e->de_adresse ? e->de_adresse : "");
+    ajouter(&s, "\n");
+    ajouter(&s, e->objet ? e->objet : "");
+    ajouter(&s, "\n");
+    for (size_t i = 0; i < e->nb_pieces; i++) {
+        char taille[32];
+        snprintf(taille, sizeof taille, "\t%llu\n", (unsigned long long)tri[i]->taille);
+        ajouter(&s, tri[i]->nom);
+        ajouter(&s, taille);
+    }
+    free(tri);
+
+    unsigned char condensat[32];
+    sha256_fin(&s, condensat);
+    octets_vers_hex(condensat, 32, hex);
+    return SM_OK;
+}
+
+void empreinte_brute(const unsigned char *donnees, size_t n, char hex[65])
+{
+    sha256_hex(donnees, n, hex);
+}
+
+void empreinte_trop_gros(const char *nom, uint64_t taille, char hex[65])
+{
+    char tampon[1024];
+    int n = snprintf(tampon, sizeof tampon, "trop-gros\n%s\n%llu", nom, (unsigned long long)taille);
+    if (n < 0)
+        n = 0;
+    if ((size_t)n >= sizeof tampon)
+        n = (int)sizeof tampon - 1;
+    sha256_hex(tampon, (size_t)n, hex);
+}

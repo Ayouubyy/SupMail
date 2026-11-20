@@ -11,4 +11,11 @@ char *mt_dossier_temp(const char *nom);
 #include "util/chaine.h"
 void mt_message_imbrique(int niveaux, Chaine *sortie);
 
+/* Analyse tests/fixtures/<nom> ; *code reçoit le code de mime_analyser. */
+#include "mime/email.h"
+Email *mt_charger_fixture(const char *nom, int *code);
+
+/* Chemin tests/fixtures/<nom> (à libérer avec free). */
+char *mt_chemin_fixture(const char *nom);
+
 #endif

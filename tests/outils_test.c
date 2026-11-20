@@ -21,6 +21,25 @@ char *mt_dossier_temp(const char *nom)
     return chemin;
 }
 
+char *mt_chemin_fixture(const char *nom)
+{
+    return pf_joindre("tests/fixtures", nom);
+}
+
+Email *mt_charger_fixture(const char *nom, int *code)
+{
+    char *chemin = mt_chemin_fixture(nom);
+    unsigned char *octets = NULL;
+    size_t taille = 0;
+    Email *e = NULL;
+    *code = pf_lire_fichier(chemin, 25u * 1024u * 1024u, &octets, &taille);
+    if (*code == 0)
+        *code = mime_analyser(octets, taille, &e);
+    free(octets);
+    free(chemin);
+    return e;
+}
+
 void mt_message_imbrique(int niveaux, Chaine *sortie)
 {
     chaine_ajouter_texte(sortie,
