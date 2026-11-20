@@ -6,6 +6,7 @@
 
 void suite_cadre(void);
 void suite_arene(void);
+void suite_sha256(void);
 
 int main(int argc, char **argv)
 {
@@ -14,6 +15,7 @@ int main(int argc, char **argv)
 
     suite_cadre();
     suite_arene();
+    suite_sha256();
 
     return mt_resume();
 }
