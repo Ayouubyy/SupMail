@@ -10,6 +10,7 @@ void suite_sha256(void);
 void suite_utf8_temps(void);
 void suite_plateforme(void);
 void suite_decodage(void);
+void suite_charset(void);
 
 int main(int argc, char **argv)
 {
@@ -22,6 +23,7 @@ int main(int argc, char **argv)
     suite_utf8_temps();
     suite_plateforme();
     suite_decodage();
+    suite_charset();
 
     return mt_resume();
 }
