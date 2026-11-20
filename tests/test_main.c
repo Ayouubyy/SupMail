@@ -9,6 +9,7 @@ void suite_arene(void);
 void suite_sha256(void);
 void suite_utf8_temps(void);
 void suite_plateforme(void);
+void suite_decodage(void);
 
 int main(int argc, char **argv)
 {
@@ -20,6 +21,7 @@ int main(int argc, char **argv)
     suite_sha256();
     suite_utf8_temps();
     suite_plateforme();
+    suite_decodage();
 
     return mt_resume();
 }
