@@ -20,3 +20,16 @@ char *mt_dossier_temp(const char *nom)
     }
     return chemin;
 }
+
+void mt_message_imbrique(int niveaux, Chaine *sortie)
+{
+    chaine_ajouter_texte(sortie,
+        "From: Test <imbrique@supcom.tn>\r\nSubject: Imbrique\r\n"
+        "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\nMessage-ID: <imbrique@supcom.tn>\r\n");
+    chaine_printf(sortie, "Content-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n");
+    for (int i = 1; i < niveaux; i++)
+        chaine_printf(sortie, "--b%d\r\nContent-Type: multipart/mixed; boundary=\"b%d\"\r\n\r\n", i, i + 1);
+    chaine_printf(sortie, "--b%d\r\nContent-Type: text/plain\r\n\r\nfond\r\n", niveaux);
+    for (int i = niveaux; i >= 1; i--)
+        chaine_printf(sortie, "--b%d--\r\n", i);
+}
