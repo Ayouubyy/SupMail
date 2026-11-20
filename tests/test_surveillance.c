@@ -1,0 +1,219 @@
+/* test_surveillance.c — passes sur le dépôt, reprise progressive, surveillance, import. */
+#include "mini_test.h"
+#include "outils_test.h"
+#include "intake/surveillance.h"
+#include "intake/traitement.h"
+#include "storage/stockage.h"
+#include "util/arene.h"
+#include "util/erreurs.h"
+#include "util/journal.h"
+#include "util/plateforme.h"
+
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    char          *dossier;
+    char          *depot;
+    char          *bd;
+    Stockage      *stockage;
+    ContexteIntake ctx;
+    EtatPasses    *etat;
+} Banc;
+
+static void banc_ouvrir(Banc *b, const char *nom)
+{
+    journal_silencieux(1);
+    b->dossier = mt_dossier_temp(nom);
+    VERIFIER_EGAL_ENTIER(intake_preparer_dossiers(b->dossier), SM_OK);
+    b->depot = pf_joindre(b->dossier, "depot");
+    b->bd = pf_joindre(b->dossier, "supmail.db");
+    b->stockage = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&b->stockage, b->bd), SM_OK);
+    intake_contexte_defaut(&b->ctx, b->dossier, b->stockage);
+    b->ctx.age_min_s = 0;
+    b->etat = intake_etat_creer();
+    VERIFIER(b->etat != NULL);
+}
+
+static void banc_fermer(Banc *b)
+{
+    intake_etat_liberer(b->etat);
+    stockage_fermer(b->stockage);
+    free(b->bd);
+    free(b->depot);
+    free(b->dossier);
+}
+
+/* Écrit une copie neuve de la fixture dans dossier/nom (date de modification = maintenant). */
+static void deposer_frais(const char *dossier, const char *fixture, const char *nom)
+{
+    char *src = mt_chemin_fixture(fixture);
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(src, 1 << 20, &o, &n), SM_OK);
+    char *dst = pf_joindre(dossier, nom);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(dst, o, n), SM_OK);
+    free(dst);
+    free(o);
+    free(src);
+}
+
+static size_t compter_dans(const char *dossier, const char *suffixe)
+{
+    ListeFichiers l;
+    pf_lister(dossier, suffixe, &l);
+    size_t n = l.nb;
+    pf_liste_liberer(&l);
+    return n;
+}
+
+static size_t lignes(Banc *b)
+{
+    Arene *a = arene_creer(0);
+    ResumeEmail *r;
+    size_t nb = 0;
+    stockage_lister(b->stockage, 1000, a, &r, &nb);
+    arene_liberer(a);
+    return nb;
+}
+
+static void test_passe_traite_tout(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_tout");
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    deposer_frais(b.depot, "04-pieces-jointes.eml", "b.eml");
+    deposer_frais(b.depot, "07-capture-macro-mail.eml", "c.eml");
+    deposer_frais(b.depot, "13-pas-d-entetes.eml", "d.eml");
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 3);
+    VERIFIER_EGAL_ENTIER(s.quarantaines, 1);
+    VERIFIER_EGAL_ENTIER(s.doublons, 0);
+    VERIFIER_EGAL_ENTIER(s.reessais, 0);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 0);
+    banc_fermer(&b);
+}
+
+/* Revue n°2 : un .eml déposé à la main peut être encore en cours de copie. */
+static void test_passe_fichier_recent_ignore(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_recent");
+    b.ctx.age_min_s = 3600;
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    StatsPasse s;
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(s.recents_ignores, 1);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 0);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 1);
+    VERIFIER_EGAL_ENTIER(lignes(&b), 0);
+    b.ctx.age_min_s = 0;
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 1);
+    banc_fermer(&b);
+}
+
+static void test_passe_tmp_ignore(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_tmp");
+    deposer_frais(b.depot, "01-texte-simple.eml", "x.eml.tmp");
+    StatsPasse s;
+    intake_passe(&b.ctx, b.etat, &s);
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 0);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".tmp"), 1);
+    VERIFIER_EGAL_ENTIER(lignes(&b), 0);
+    banc_fermer(&b);
+}
+
+static void test_passe_reessai_progressif(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_reessai");
+    stockage_definir_delai_attente(b.stockage, 20);
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    sqlite3 *autre = mt_bd_verrouiller(b.bd);
+    VERIFIER(autre != NULL);
+    char tentatives[9] = "";
+    for (int p = 1; p <= 8; p++) {
+        StatsPasse s;
+        intake_passe(&b.ctx, b.etat, &s);
+        tentatives[p - 1] = s.reessais == 1 ? 'T' : s.en_attente == 1 ? '.' : '?';
+    }
+    VERIFIER_EGAL_TEXTE(tentatives, "TT.T...T");
+    mt_bd_liberer(autre);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 1);   /* jamais supprimé */
+    banc_fermer(&b);
+}
+
+static void test_nom_neuf(void)
+{
+    char nom[32];
+    intake_nom_neuf(1795093500, 0xabcd, nom);
+    VERIFIER_EGAL_TEXTE(nom, "20261119-130500-0000abcd.eml");
+}
+
+static void test_import_sources_intactes(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "import");
+    size_t attendus = compter_dans("tests/fixtures", ".eml");
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/fixtures", &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, attendus);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), attendus);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".tmp"), 0);
+    /* Les fichiers source n'ont pas bougé : la suite de fixtures les relit telles quelles. */
+    VERIFIER_EGAL_ENTIER(compter_dans("tests/fixtures", ".eml"), attendus);
+    int code;
+    Email *e = mt_charger_fixture("04-pieces-jointes.eml", &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    email_liberer(e);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/dossier-absent", &nb), SM_ERR_INTROUVABLE);
+    banc_fermer(&b);
+}
+
+/* Revue n°3 : import depuis un dossier au nom accentué. */
+static void test_import_dossier_accentue(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "import_accents");
+    char *base = mt_dossier_temp("source");
+    char *t = pf_joindre(base, "T\xC3\xA9l\xC3\xA9" "chargements");
+    char *ete = pf_joindre(t, "\xC3\xA9t\xC3\xA9 2026");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(ete), SM_OK);
+    deposer_frais(ete, "01-texte-simple.eml", "\xC3\x89preuve.eml");
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, ete, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    free(ete);
+    free(t);
+    free(base);
+    banc_fermer(&b);
+}
+
+static void test_surveiller_arret(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "surveiller");
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    volatile sig_atomic_t arret = 1;
+    VERIFIER_EGAL_ENTIER(intake_surveiller(&b.ctx, &arret), SM_OK);
+    banc_fermer(&b);
+}
+
+void suite_surveillance(void)
+{
+    LANCER(test_passe_traite_tout);
+    LANCER(test_passe_fichier_recent_ignore);
+    LANCER(test_passe_tmp_ignore);
+    LANCER(test_passe_reessai_progressif);
+    LANCER(test_nom_neuf);
+    LANCER(test_import_sources_intactes);
+    LANCER(test_import_dossier_accentue);
+    LANCER(test_surveiller_arret);
+}
