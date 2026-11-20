@@ -1,0 +1,544 @@
+Attribute VB_Name = "SupMailCapture"
+' =============================================================================
+' SupMailCapture - capture des e-mails recus pour SupMail (phase 1, F1)
+'
+' Outlook classique ne sait pas enregistrer un e-mail au format .eml : cette
+' macro le reconstruit. Elle lit les en-tetes Internet d'origine du message,
+' puis ecrit le corps texte, le corps HTML et les pieces jointes en MIME
+' (base64), dans le dossier de depot de SupMail :
+'     %LOCALAPPDATA%\SupMail\depot\AAAAMMJJ-HHMMSS-xxxxxxxx.eml
+'
+' Regles :
+'   - la macro ne fait que LIRE Outlook : jamais d'enregistrement de l'element, de deplacement,
+'     de suppression ni de changement d'etat lu / non lu ;
+'   - aucune boite de dialogue : les erreurs vont dans journal\capture.log,
+'     sans objet ni expediteur (donnees personnelles) ;
+'   - le fichier est ecrit en .tmp puis renomme en .eml une fois complet.
+'
+' Ce fichier est en ASCII pur : l'editeur VBA importe les .bas dans la page
+' de code Windows, les accents seraient abimes.
+' =============================================================================
+Option Explicit
+
+' "" = %LOCALAPPDATA%\SupMail (doit correspondre au dossier de donnees de supmail.exe)
+Private Const DOSSIER_DONNEES As String = ""
+' Pieces jointes plus grosses : non exportees (encoder 25 Mo en VBA bloquerait Outlook)
+Private Const TAILLE_MAX_PJ As Long = 26214400
+
+Private Const PR_TRANSPORT_MESSAGE_HEADERS As String = "http://schemas.microsoft.com/mapi/proptag/0x007D001F"
+Private Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
+Private Const PR_ATTACH_MIME_TAG As String = "http://schemas.microsoft.com/mapi/proptag/0x370E001F"
+Private Const PR_ATTACH_CONTENT_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
+
+Private Const PJ_PAR_VALEUR As Long = 1        ' olByValue
+Private Const PJ_ELEMENT_INCLUS As Long = 5    ' olEmbeddeditem
+Private Const FORMAT_TEXTE_BRUT As Long = 1    ' olFormatPlain
+Private Const ENREGISTRER_ICAL As Long = 8      ' olICal
+
+Private Const FLUX_BINAIRE As Long = 1         ' adTypeBinary
+Private Const FLUX_TEXTE As Long = 2           ' adTypeText
+Private Const ECRASER As Long = 2              ' adSaveCreateOverWrite
+
+' Une piece jointe a exporter.
+Private Type PartieAExporter
+    Nom As String
+    TypeMime As String
+    ContentId As String
+    CheminTemp As String
+End Type
+
+Private hasardInitialise As Boolean
+
+' -----------------------------------------------------------------------------
+' Points d'entree
+' -----------------------------------------------------------------------------
+
+' Capture un element Outlook (MailItem ou MeetingItem). Les autres types sont ignores.
+Public Sub SupMail_Capturer(ByVal item As Object)
+    Dim typeItem As String
+    Dim depot As String, nom As String, chemin As String, cheminTemp As String
+    Dim flux As Object
+    Dim parties() As PartieAExporter, nbParties As Long
+    Dim ignorees As String
+    Dim corps As String, html As String, corpsDisponible As Boolean
+    Dim frontiere As String, entetes As String, typeOrigine As String
+    Dim i As Long
+
+    typeItem = TypeName(item)
+    If typeItem <> "MailItem" And typeItem <> "MeetingItem" Then
+        Journaliser "element ignore (type " & typeItem & ")"
+        Exit Sub
+    End If
+
+    On Error GoTo Echec
+    depot = PreparerDossiers()
+    nom = NomFichier(item.PropertyAccessor)
+    chemin = depot & "\" & nom
+    cheminTemp = chemin & ".tmp"
+
+    ' 1. Corps (illisible pour un e-mail chiffre).
+    corpsDisponible = LireCorps(item, corps, html)
+
+    ' 2. Pieces jointes : on decide ce qui sera exporte avant d'ecrire les en-tetes.
+    ReDim parties(0 To item.Attachments.Count + 1)
+    nbParties = 0
+    For i = 1 To item.Attachments.Count
+        PreparerPiece item.Attachments.item(i), parties, nbParties, ignorees
+    Next i
+    If typeItem = "MeetingItem" Then PreparerInvitation item, parties, nbParties, ignorees
+
+    ' 3. En-tetes.
+    Set flux = CreateObject("ADODB.Stream")
+    flux.Type = FLUX_TEXTE
+    flux.Charset = "utf-8"
+    flux.Open
+    entetes = EntetesTransport(item)
+    If Len(entetes) > 0 Then
+        EcrireTexte flux, NettoyerEntetes(entetes, typeOrigine)
+        If Len(typeOrigine) > 0 Then EcrireTexte flux, "X-SupMail-Type-Origine: " & typeOrigine & vbCrLf
+    Else
+        EcrireTexte flux, EntetesSynthetiques(item)
+    End If
+    EcrireTexte flux, ignorees
+    If Not corpsDisponible Then EcrireTexte flux, "X-SupMail-Corps: indisponible" & vbCrLf
+    EcrireTexte flux, "X-SupMail-Capture: 1" & vbCrLf
+    If typeItem = "MeetingItem" Then
+        EcrireTexte flux, "X-SupMail-Type: reunion" & vbCrLf
+    Else
+        EcrireTexte flux, "X-SupMail-Type: mail" & vbCrLf
+    End If
+    EcrireTexte flux, "X-SupMail-Recu: " & DateRfc5322Utc(item.PropertyAccessor, item.ReceivedTime) & vbCrLf
+    frontiere = "=_SupMail_" & Hexa(16)
+    EcrireTexte flux, "MIME-Version: 1.0" & vbCrLf
+    EcrireTexte flux, "Content-Type: multipart/mixed; boundary=""" & frontiere & """" & vbCrLf & vbCrLf
+
+    ' 4. Corps texte et HTML.
+    If corpsDisponible Then
+        EcrireTexte flux, "--" & frontiere & vbCrLf
+        EcrireTexte flux, "Content-Type: multipart/alternative; boundary=""" & frontiere & "_alt""" & vbCrLf & vbCrLf
+        EcrireTexte flux, "--" & frontiere & "_alt" & vbCrLf
+        EcrireTexte flux, "Content-Type: text/plain; charset=utf-8" & vbCrLf
+        EcrireTexte flux, "Content-Transfer-Encoding: base64" & vbCrLf & vbCrLf
+        EcrireTexte flux, Base64Utf8(corps) & vbCrLf
+        If Len(html) > 0 Then
+            EcrireTexte flux, "--" & frontiere & "_alt" & vbCrLf
+            EcrireTexte flux, "Content-Type: text/html; charset=utf-8" & vbCrLf
+            EcrireTexte flux, "Content-Transfer-Encoding: base64" & vbCrLf & vbCrLf
+            EcrireTexte flux, Base64Utf8(html) & vbCrLf
+        End If
+        EcrireTexte flux, "--" & frontiere & "_alt--" & vbCrLf & vbCrLf
+    End If
+
+    ' 5. Pieces jointes (et invitation).
+    For i = 0 To nbParties - 1
+        EcrirePiece flux, frontiere, parties(i)
+    Next i
+    EcrireTexte flux, "--" & frontiere & "--" & vbCrLf
+
+    ' 6. Enregistrement sans BOM, puis renommage .tmp -> .eml.
+    SauverSansBom flux, cheminTemp
+    Set flux = Nothing
+    Name cheminTemp As chemin
+    NettoyerTemporaires parties, nbParties
+    Exit Sub
+
+Echec:
+    Journaliser "erreur " & Err.Number & " : " & Err.Description & " (type " & typeItem & ")"
+    On Error Resume Next
+    If Not flux Is Nothing Then flux.Close
+    If Len(cheminTemp) > 0 Then
+        If Len(Dir(cheminTemp)) > 0 Then Kill cheminTemp
+    End If
+    NettoyerTemporaires parties, nbParties
+End Sub
+
+' Exporte les elements selectionnes dans Outlook (historique, e-mails recus Outlook ferme, essais).
+Public Sub SupMail_ExporterSelection()
+    Dim selection As Object, i As Long, n As Long
+    On Error Resume Next
+    Set selection = Application.ActiveExplorer.Selection
+    If selection Is Nothing Then Exit Sub
+    For i = 1 To selection.Count
+        SupMail_Capturer selection.item(i)
+        n = n + 1
+    Next i
+    Journaliser "exporter la selection : " & n & " element(s)"
+End Sub
+
+' -----------------------------------------------------------------------------
+' En-tetes
+' -----------------------------------------------------------------------------
+
+' En-tetes Internet d'origine, "" s'ils sont absents (messages internes Exchange).
+Private Function EntetesTransport(ByVal item As Object) As String
+    Dim v As Variant
+    On Error Resume Next
+    v = item.PropertyAccessor.GetProperty(PR_TRANSPORT_MESSAGE_HEADERS)
+    If Err.Number <> 0 Or IsEmpty(v) Or IsNull(v) Then
+        EntetesTransport = ""
+    Else
+        EntetesTransport = CStr(v)
+    End If
+End Function
+
+' Retire MIME-Version, Content-Type et Content-Transfer-Encoding (la macro reencode le corps)
+' avec leurs lignes de continuation, ainsi que tout en-tete X-SupMail-* venu de l'exterieur
+' (un expediteur ne doit pas pouvoir les falsifier). typeOrigine recoit l'ancien Content-Type.
+Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As String) As String
+    Dim lignes() As String, i As Long, ligne As String, nomChamp As String
+    Dim ignorer As Boolean, dansType As Boolean, resultat As String, p As Long
+
+    typeOrigine = ""
+    brut = Replace(brut, vbCrLf, vbLf)
+    lignes = Split(brut, vbLf)
+    For i = LBound(lignes) To UBound(lignes)
+        ligne = lignes(i)
+        If Len(ligne) = 0 Then Exit For                 ' fin des en-tetes
+        If Left$(ligne, 1) = " " Or Left$(ligne, 1) = vbTab Then
+            If dansType Then typeOrigine = typeOrigine & " " & Trim$(ligne)
+            If Not ignorer Then resultat = resultat & ligne & vbCrLf
+        Else
+            p = InStr(ligne, ":")
+            nomChamp = ""
+            If p > 0 Then nomChamp = LCase$(Trim$(Left$(ligne, p - 1)))
+            dansType = (nomChamp = "content-type")
+            ignorer = dansType Or nomChamp = "mime-version" Or nomChamp = "content-transfer-encoding" _
+                      Or Left$(nomChamp, 10) = "x-supmail-"
+            If dansType Then typeOrigine = Trim$(Mid$(ligne, p + 1))
+            If Not ignorer Then resultat = resultat & ligne & vbCrLf
+        End If
+    Next i
+    NettoyerEntetes = resultat
+End Function
+
+' En-tetes reconstruits depuis les proprietes de l'element (quand les en-tetes d'origine manquent).
+Private Function EntetesSynthetiques(ByVal item As Object) As String
+    Dim s As String, adresse As String, nom As String, idMessage As String
+    On Error Resume Next
+    adresse = AdresseSmtpExpediteur(item)
+    nom = item.SenderName
+    If Len(nom) > 0 Then
+        s = "From: " & PhraseEntete(nom) & " <" & adresse & ">" & vbCrLf
+    Else
+        s = "From: <" & adresse & ">" & vbCrLf
+    End If
+    If Len(item.To) > 0 Then s = s & "To: " & MotEncodeEntete(item.To) & vbCrLf
+    If Len(item.CC) > 0 Then s = s & "Cc: " & MotEncodeEntete(item.CC) & vbCrLf
+    s = s & "Subject: " & MotEncodeEntete(item.Subject) & vbCrLf
+    s = s & "Date: " & DateRfc5322Utc(item.PropertyAccessor, item.SentOn) & vbCrLf
+    idMessage = ProprieteTexte(item.PropertyAccessor, PR_INTERNET_MESSAGE_ID)
+    If Len(idMessage) > 0 Then s = s & "Message-ID: " & idMessage & vbCrLf
+    s = s & "X-SupMail-Entetes: synthetiques" & vbCrLf
+    EntetesSynthetiques = s
+End Function
+
+' Adresse SMTP de l'expediteur, y compris pour un expediteur Exchange (adresse /O=...).
+Private Function AdresseSmtpExpediteur(ByVal item As Object) As String
+    Dim adresse As String
+    On Error Resume Next
+    adresse = item.SenderEmailAddress
+    If item.SenderEmailType = "EX" Then
+        adresse = item.Sender.GetExchangeUser().PrimarySmtpAddress
+        If Len(adresse) = 0 Then adresse = item.SenderEmailAddress
+    End If
+    AdresseSmtpExpediteur = adresse
+End Function
+
+' Date RFC 5322 en UTC, avec noms anglais ecrits en dur (Format() depend de la langue de Windows).
+Private Function DateRfc5322Utc(ByVal pa As Object, ByVal d As Date) As String
+    Dim jours As Variant, mois As Variant, u As Date
+    jours = Array("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    mois = Array("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    u = pa.LocalTimeToUTC(d)
+    DateRfc5322Utc = jours(Weekday(u, vbSunday) - 1) & ", " & Day(u) & " " & mois(Month(u) - 1) & " " _
+                     & Year(u) & " " & Deux(Hour(u)) & ":" & Deux(Minute(u)) & ":" & Deux(Second(u)) & " +0000"
+End Function
+
+' -----------------------------------------------------------------------------
+' Corps et pieces jointes
+' -----------------------------------------------------------------------------
+
+' Lit le corps texte et HTML ; False si Outlook ne peut pas lire le corps (e-mail chiffre).
+' Le HTML est facultatif : une invitation (MeetingItem) n'en a pas toujours.
+Private Function LireCorps(ByVal item As Object, ByRef corps As String, ByRef html As String) As Boolean
+    On Error GoTo Illisible
+    corps = item.Body
+    LireCorps = True
+    html = ""
+    On Error Resume Next
+    If item.BodyFormat <> FORMAT_TEXTE_BRUT Then html = item.HTMLBody
+    If Err.Number <> 0 Then html = ""
+    Exit Function
+Illisible:
+    corps = ""
+    html = ""
+    LireCorps = False
+End Function
+
+' Enregistre la piece jointe dans un fichier temporaire, ou l'ajoute a la liste des ignorees.
+Private Sub PreparerPiece(ByVal pj As Object, ByRef parties() As PartieAExporter, ByRef nb As Long, _
+                          ByRef ignorees As String)
+    Dim nom As String, p As PartieAExporter
+    On Error GoTo Echec
+    nom = pj.FileName
+    If Len(nom) = 0 Then nom = pj.DisplayName
+    If pj.Type <> PJ_PAR_VALEUR And pj.Type <> PJ_ELEMENT_INCLUS Then
+        ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=type" & vbCrLf
+        Exit Sub
+    End If
+    If pj.Size > TAILLE_MAX_PJ Then
+        ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=taille" & vbCrLf
+        Exit Sub
+    End If
+    p.Nom = nom
+    p.TypeMime = ProprieteTexte(pj.PropertyAccessor, PR_ATTACH_MIME_TAG)
+    If Len(p.TypeMime) = 0 Then p.TypeMime = "application/octet-stream"
+    p.ContentId = ProprieteTexte(pj.PropertyAccessor, PR_ATTACH_CONTENT_ID)
+    p.CheminTemp = DossierTemp() & "\" & Hexa(16) & ".bin"
+    pj.SaveAsFile p.CheminTemp
+    parties(nb) = p
+    nb = nb + 1
+    Exit Sub
+Echec:
+    ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=erreur" & vbCrLf
+End Sub
+
+' Invitation a une reunion : Outlook l'a deja transformee, on regenere le fichier iCalendar.
+Private Sub PreparerInvitation(ByVal item As Object, ByRef parties() As PartieAExporter, ByRef nb As Long, _
+                               ByRef ignorees As String)
+    Dim rdv As Object, p As PartieAExporter
+    If Not (item.MessageClass Like "IPM.Schedule.Meeting.Request*") Then Exit Sub
+    On Error GoTo Echec
+    Set rdv = item.GetAssociatedAppointment(False)    ' False : rien n'est ajoute au calendrier
+    If rdv Is Nothing Then GoTo Echec
+    p.Nom = "invitation.ics"
+    p.TypeMime = "text/calendar; method=REQUEST; charset=utf-8"
+    p.CheminTemp = DossierTemp() & "\" & Hexa(16) & ".ics"
+    rdv.SaveAs p.CheminTemp, ENREGISTRER_ICAL
+    parties(nb) = p
+    nb = nb + 1
+    Exit Sub
+Echec:
+    ignorees = ignorees & "X-SupMail-PJ-Ignoree: invitation.ics; raison=erreur" & vbCrLf
+End Sub
+
+Private Sub EcrirePiece(ByVal flux As Object, ByVal frontiere As String, ByRef p As PartieAExporter)
+    EcrireTexte flux, "--" & frontiere & vbCrLf
+    EcrireTexte flux, "Content-Type: " & p.TypeMime & vbCrLf
+    If Len(p.ContentId) > 0 Then
+        EcrireTexte flux, "Content-Disposition: inline; filename=" & NomParametre(p.Nom) & vbCrLf
+        EcrireTexte flux, "Content-ID: <" & p.ContentId & ">" & vbCrLf
+    Else
+        EcrireTexte flux, "Content-Disposition: attachment; filename=" & NomParametre(p.Nom) & vbCrLf
+    End If
+    EcrireTexte flux, "Content-Transfer-Encoding: base64" & vbCrLf & vbCrLf
+    EcrireTexte flux, Base64Fichier(p.CheminTemp) & vbCrLf
+End Sub
+
+Private Sub NettoyerTemporaires(ByRef parties() As PartieAExporter, ByVal nb As Long)
+    Dim i As Long
+    On Error Resume Next
+    For i = 0 To nb - 1
+        If Len(parties(i).CheminTemp) > 0 Then
+            If Len(Dir(parties(i).CheminTemp)) > 0 Then Kill parties(i).CheminTemp
+        End If
+    Next i
+End Sub
+
+' -----------------------------------------------------------------------------
+' Encodages
+' -----------------------------------------------------------------------------
+
+' Base64 d'un tableau d'octets, lignes coupees par MSXML (LF remplace par CRLF).
+Private Function Base64Octets(ByRef octets As Variant) As String
+    Dim doc As Object, el As Object
+    If IsNull(octets) Or IsEmpty(octets) Then
+        Base64Octets = ""
+        Exit Function
+    End If
+    Set doc = CreateObject("MSXML2.DOMDocument.6.0")
+    Set el = doc.createElement("b64")
+    el.DataType = "bin.base64"
+    el.nodeTypedValue = octets
+    Base64Octets = Replace(el.Text, vbLf, vbCrLf)
+End Function
+
+' Octets UTF-8 d'une chaine (sans BOM) ; Null si la chaine est vide.
+Private Function Utf8Octets(ByVal s As String) As Variant
+    Dim st As Object
+    If Len(s) = 0 Then
+        Utf8Octets = Null
+        Exit Function
+    End If
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = FLUX_TEXTE
+    st.Charset = "utf-8"
+    st.Open
+    st.WriteText s
+    st.Position = 0
+    st.Type = FLUX_BINAIRE
+    st.Position = 3                                     ' saute le BOM
+    Utf8Octets = st.Read
+    st.Close
+End Function
+
+Private Function Base64Utf8(ByVal s As String) As String
+    Base64Utf8 = Base64Octets(Utf8Octets(s))
+End Function
+
+Private Function Base64Fichier(ByVal chemin As String) As String
+    Dim st As Object
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = FLUX_BINAIRE
+    st.Open
+    st.LoadFromFile chemin
+    If st.Size = 0 Then
+        Base64Fichier = ""
+    Else
+        Base64Fichier = Base64Octets(st.Read)
+    End If
+    st.Close
+End Function
+
+Private Function EstAscii(ByVal s As String) As Boolean
+    Dim i As Long
+    For i = 1 To Len(s)
+        If AscW(Mid$(s, i, 1)) < 32 Or AscW(Mid$(s, i, 1)) > 126 Then
+            EstAscii = False
+            Exit Function
+        End If
+    Next i
+    EstAscii = True
+End Function
+
+' Mot encode RFC 2047 si le texte n'est pas en ASCII, sinon le texte tel quel.
+Private Function MotEncodeEntete(ByVal s As String) As String
+    If EstAscii(s) Then
+        MotEncodeEntete = s
+    Else
+        MotEncodeEntete = "=?UTF-8?B?" & Replace(Replace(Base64Utf8(s), vbCrLf, ""), vbLf, "") & "?="
+    End If
+End Function
+
+' Nom affiche pour From : entre guillemets s'il est en ASCII, mot encode sinon.
+Private Function PhraseEntete(ByVal s As String) As String
+    If EstAscii(s) Then
+        PhraseEntete = """" & Replace(Replace(s, "\", "\\"), """", "\""") & """"
+    Else
+        PhraseEntete = MotEncodeEntete(s)
+    End If
+End Function
+
+' Valeur du parametre filename : "nom" en ASCII, "=?UTF-8?B?...?=" sinon.
+Private Function NomParametre(ByVal nom As String) As String
+    If EstAscii(nom) Then
+        NomParametre = """" & Replace(Replace(nom, "\", "\\"), """", "\""") & """"
+    Else
+        NomParametre = """" & MotEncodeEntete(nom) & """"
+    End If
+End Function
+
+' Nom de piece jointe pour un en-tete X-SupMail-PJ-Ignoree (ASCII, sans ';').
+Private Function NomAscii(ByVal nom As String) As String
+    NomAscii = Replace(MotEncodeEntete(nom), ";", ",")
+End Function
+
+' -----------------------------------------------------------------------------
+' Fichiers et utilitaires
+' -----------------------------------------------------------------------------
+
+Private Sub EcrireTexte(ByVal flux As Object, ByVal s As String)
+    If Len(s) > 0 Then flux.WriteText s
+End Sub
+
+' Copie le flux texte (UTF-8 avec BOM) dans un fichier binaire sans les 3 octets du BOM.
+Private Sub SauverSansBom(ByVal flux As Object, ByVal chemin As String)
+    Dim sortie As Object
+    flux.Position = 0
+    flux.Type = FLUX_BINAIRE
+    flux.Position = 3
+    Set sortie = CreateObject("ADODB.Stream")
+    sortie.Type = FLUX_BINAIRE
+    sortie.Open
+    flux.CopyTo sortie
+    sortie.SaveToFile chemin, ECRASER
+    sortie.Close
+    flux.Close
+End Sub
+
+Private Function DossierBase() As String
+    If Len(DOSSIER_DONNEES) > 0 Then
+        DossierBase = DOSSIER_DONNEES
+    Else
+        DossierBase = Environ$("LOCALAPPDATA") & "\SupMail"
+    End If
+End Function
+
+' Cree SupMail\, depot\ et journal\ si besoin ; renvoie le chemin du depot.
+Private Function PreparerDossiers() As String
+    CreerDossier DossierBase()
+    CreerDossier DossierBase() & "\depot"
+    CreerDossier DossierBase() & "\journal"
+    PreparerDossiers = DossierBase() & "\depot"
+End Function
+
+Private Function DossierTemp() As String
+    DossierTemp = Environ$("TEMP") & "\SupMail"
+    CreerDossier DossierTemp
+End Function
+
+Private Sub CreerDossier(ByVal chemin As String)
+    On Error Resume Next
+    If Len(Dir(chemin, vbDirectory)) = 0 Then MkDir chemin
+End Sub
+
+' AAAAMMJJ-HHMMSS-xxxxxxxx.eml, heure UTC.
+Private Function NomFichier(ByVal pa As Object) As String
+    Dim u As Date
+    u = pa.LocalTimeToUTC(Now)
+    NomFichier = Year(u) & Deux(Month(u)) & Deux(Day(u)) & "-" & Deux(Hour(u)) & Deux(Minute(u)) _
+                 & Deux(Second(u)) & "-" & Hexa(8) & ".eml"
+End Function
+
+Private Function ProprieteTexte(ByVal pa As Object, ByVal propriete As String) As String
+    Dim v As Variant
+    On Error Resume Next
+    v = pa.GetProperty(propriete)
+    If Err.Number <> 0 Or IsEmpty(v) Or IsNull(v) Then
+        ProprieteTexte = ""
+    Else
+        ProprieteTexte = CStr(v)
+    End If
+End Function
+
+Private Function Deux(ByVal n As Long) As String
+    Deux = Right$("0" & CStr(n), 2)
+End Function
+
+' n chiffres hexadecimaux minuscules au hasard.
+Private Function Hexa(ByVal n As Long) As String
+    Dim s As String
+    If Not hasardInitialise Then
+        Randomize
+        hasardInitialise = True
+    End If
+    Do While Len(s) < n
+        s = s & LCase$(Right$("000" & Hex$(Int(Rnd * 65536)), 4))
+    Loop
+    Hexa = Left$(s, n)
+End Function
+
+' Ligne dans journal\capture.log. Jamais d'objet, d'expediteur ni de contenu.
+Private Sub Journaliser(ByVal message As String)
+    Dim f As Integer, maintenant As Date
+    On Error Resume Next
+    CreerDossier DossierBase()
+    CreerDossier DossierBase() & "\journal"
+    maintenant = Now
+    f = FreeFile
+    Open DossierBase() & "\journal\capture.log" For Append As #f
+    Print #f, Year(maintenant) & "-" & Deux(Month(maintenant)) & "-" & Deux(Day(maintenant)) & " " _
+              & Deux(Hour(maintenant)) & ":" & Deux(Minute(maintenant)) & ":" & Deux(Second(maintenant)) _
+              & " " & message
+    Close #f
+End Sub

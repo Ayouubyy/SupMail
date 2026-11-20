@@ -1,0 +1,11 @@
+' A coller dans ThisOutlookSession (Alt+F11 > Projet1 > Microsoft Outlook Objets > ThisOutlookSession).
+' Outlook appelle cette procedure a chaque arrivee de nouveaux elements dans la boite de reception.
+Private Sub Application_NewMailEx(ByVal EntryIDCollection As String)
+    Dim ids() As String, i As Long
+    ids = Split(EntryIDCollection, ",")
+    For i = LBound(ids) To UBound(ids)
+        On Error Resume Next
+        SupMail_Capturer Application.Session.GetItemFromID(Trim$(ids(i)))
+        Err.Clear
+    Next i
+End Sub
