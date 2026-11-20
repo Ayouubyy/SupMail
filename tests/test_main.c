@@ -11,6 +11,7 @@ void suite_utf8_temps(void);
 void suite_plateforme(void);
 void suite_decodage(void);
 void suite_charset(void);
+void suite_entetes(void);
 
 int main(int argc, char **argv)
 {
@@ -24,6 +25,7 @@ int main(int argc, char **argv)
     suite_plateforme();
     suite_decodage();
     suite_charset();
+    suite_entetes();
 
     return mt_resume();
 }
