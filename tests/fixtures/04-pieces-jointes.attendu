@@ -1,0 +1,15 @@
+resultat: SM_OK
+message_id: f04@supcom.tn
+de_nom: Scolarite SUP'COM
+de_adresse: scolarite@supcom.tn
+domaine: supcom.tn
+objet: Emploi du temps
+date_envoi: 1795093500
+date_reception: 0
+texte_debut: Bonjour,
+html_present: 0
+profondeur_max: 1
+nb_pieces: 2
+piece: emploi.pdf | application/pdf | 15 | 0
+piece: logo.png | image/png | 8 | 0
+avertissements: aucun

@@ -15,6 +15,7 @@ void suite_entetes(void);
 void suite_parametres(void);
 void suite_adresses_dates(void);
 void suite_mime(void);
+void suite_fixtures(void);
 
 int main(int argc, char **argv)
 {
@@ -32,6 +33,7 @@ int main(int argc, char **argv)
     suite_parametres();
     suite_adresses_dates();
     suite_mime();
+    suite_fixtures();
 
     return mt_resume();
 }

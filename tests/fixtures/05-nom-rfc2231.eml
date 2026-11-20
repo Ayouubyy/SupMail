@@ -1,0 +1,21 @@
+From: Prof Trabelsi <trabelsi@supcom.tn>
+To: etudiants@supcom.tn
+Subject: Sujet de l'epreuve
+Date: Thu, 19 Nov 2026 13:05:00 +0000
+Message-ID: <f05@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mix-05"
+
+--mix-05
+Content-Type: text/plain; charset=utf-8
+
+Sujet en piece jointe.
+--mix-05
+Content-Type: application/pdf
+Content-Disposition: attachment;
+ filename*0*=UTF-8''%C3%89preuve%20de%20;
+ filename*1*=traitement%20du%20signal.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSVFT0YK
+--mix-05--

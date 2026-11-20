@@ -1,0 +1,39 @@
+Received: from mail.supcom.tn (10.0.0.5) by outlook.office365.com; Thu, 19 Nov 2026 13:05:02 +0000
+From: Prof Ben Ali <benali@supcom.tn>
+To: etudiant@supcom.tn
+Subject: =?utf-8?Q?=C3=89nonc=C3=A9_du_TP3?=
+Date: Thu, 19 Nov 2026 13:05:00 +0000
+Message-ID: <f07@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/mixed;
+	boundary="_004_owa_exemple_"
+
+--_004_owa_exemple_
+Content-Type: multipart/alternative;
+	boundary="_000_owa_exemple_"
+
+--_000_owa_exemple_
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour,
+Voici l'=C3=A9nonc=C3=A9 du TP3.
+
+--_000_owa_exemple_
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>Bonjour,</p><p>Voici l'=C3=A9nonc=C3=A9 du TP3.</p></body></=
+html>
+
+--_000_owa_exemple_--
+
+--_004_owa_exemple_
+Content-Type: application/pdf; name="TP3 =?utf-8?B?w6lub25jw6kucGRm?="
+Content-Disposition: attachment;
+	filename*=utf-8''TP3%20%C3%A9nonc%C3%A9.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSVFT0YK
+
+--_004_owa_exemple_--

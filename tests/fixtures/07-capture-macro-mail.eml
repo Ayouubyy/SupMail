@@ -1,0 +1,40 @@
+Received: from mail.supcom.tn (10.0.0.5) by outlook.office365.com; Thu, 19 Nov 2026 13:05:02 +0000
+Received: from prof-pc (10.0.0.42) by mail.supcom.tn; Thu, 19 Nov 2026 13:05:01 +0000
+Authentication-Results: spf=pass (sender IP is 10.0.0.5) smtp.mailfrom=supcom.tn;
+ dkim=pass (signature was verified) header.d=supcom.tn; dmarc=pass action=none
+ header.from=supcom.tn
+From: Prof Ben Ali <benali@supcom.tn>
+To: etudiant@supcom.tn
+Subject: =?utf-8?Q?=C3=89nonc=C3=A9_du_TP3?=
+Date: Thu, 19 Nov 2026 13:05:00 +0000
+Message-ID: <f07@supcom.tn>
+X-SupMail-Type-Origine: multipart/mixed; boundary="orig"
+X-SupMail-Capture: 1
+X-SupMail-Type: mail
+X-SupMail-Recu: Thu, 19 Nov 2026 13:05:30 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_SupMail_0123456789abcdef"
+
+--=_SupMail_0123456789abcdef
+Content-Type: multipart/alternative; boundary="=_SupMail_0123456789abcdef_alt"
+
+--=_SupMail_0123456789abcdef_alt
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciwNClZvaWNpIGwnw6lub25jw6kgZHUgVFAzLg0K
+--=_SupMail_0123456789abcdef_alt
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PHA+Qm9uam91ciw8L3A+PHA+Vm9pY2kgbCcmZWFjdXRlO25vbmMmZWFjdXRl
+OyBkdSBUUDMuPC9wPjwvYm9keT48L2h0bWw+
+--=_SupMail_0123456789abcdef_alt--
+
+--=_SupMail_0123456789abcdef
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="=?UTF-8?B?VFAzIMOpbm9uY8OpLnBkZg==?="
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSVFT0YK
+--=_SupMail_0123456789abcdef--

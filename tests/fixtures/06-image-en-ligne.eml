@@ -1,0 +1,20 @@
+From: Club GDG <gdg@supcom.tn>
+To: etudiants@supcom.tn
+Subject: Notre nouveau logo
+Date: Thu, 19 Nov 2026 13:05:00 +0000
+Message-ID: <f06@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="rel-06"
+
+--rel-06
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>Logo du club :</p><img src="cid:logo1"></body></html>
+--rel-06
+Content-Type: image/png
+Content-ID: <logo1>
+Content-Disposition: inline; filename="logo.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--rel-06--

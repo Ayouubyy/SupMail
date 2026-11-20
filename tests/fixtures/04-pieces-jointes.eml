@@ -1,0 +1,27 @@
+From: Scolarite SUP'COM <scolarite@supcom.tn>
+To: etudiant@supcom.tn
+Subject: Emploi du temps
+Date: Thu, 19 Nov 2026 13:05:00 +0000
+Message-ID: <f04@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mix-04"
+
+Ceci est un message en plusieurs parties.
+--mix-04
+Content-Type: text/plain; charset=utf-8
+
+Bonjour,
+Voir les pieces jointes.
+--mix-04
+Content-Type: application/pdf; name="emploi.pdf"
+Content-Disposition: attachment; filename="emploi.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSVFT0YK
+--mix-04
+Content-Type: image/png
+Content-Disposition: attachment; filename="logo.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--mix-04--

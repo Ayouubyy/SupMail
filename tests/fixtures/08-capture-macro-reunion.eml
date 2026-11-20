@@ -1,0 +1,37 @@
+Received: from mail.supcom.tn (10.0.0.5) by outlook.office365.com; Thu, 19 Nov 2026 13:05:02 +0000
+Authentication-Results: spf=pass smtp.mailfrom=supcom.tn; dkim=pass header.d=supcom.tn;
+ dmarc=pass header.from=supcom.tn
+From: GDG SUP'COM <gdg@supcom.tn>
+To: etudiant@supcom.tn
+Subject: Invitation : Atelier GDG
+Date: Thu, 19 Nov 2026 13:05:00 +0000
+Message-ID: <f08@supcom.tn>
+X-SupMail-Type-Origine: multipart/alternative; boundary="orig"
+X-SupMail-Capture: 1
+X-SupMail-Type: reunion
+X-SupMail-Recu: Thu, 19 Nov 2026 13:05:30 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_SupMail_fedcba9876543210"
+
+--=_SupMail_fedcba9876543210
+Content-Type: multipart/alternative; boundary="=_SupMail_fedcba9876543210_alt"
+
+--=_SupMail_fedcba9876543210_alt
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Vm91cyDDqnRlcyBpbnZpdMOpIMOgIGwnYXRlbGllci4NCg==
+--=_SupMail_fedcba9876543210_alt
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PHA+Vm91cyAmZWNpcmM7dGVzIGludml0JmVhY3V0ZTsgJmFncmF2ZTsgbCdhdGVsaWVyLjwvcD4=
+--=_SupMail_fedcba9876543210_alt--
+
+--=_SupMail_fedcba9876543210
+Content-Type: text/calendar; method=REQUEST; charset=utf-8
+Content-Disposition: attachment; filename="invitation.ics"
+Content-Transfer-Encoding: base64
+
+QkVHSU46VkNBTEVOREFSDQpFTkQ6VkNBTEVOREFSDQo=
+--=_SupMail_fedcba9876543210--

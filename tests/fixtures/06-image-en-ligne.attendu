@@ -1,0 +1,14 @@
+resultat: SM_OK
+message_id: f06@supcom.tn
+de_nom: Club GDG
+de_adresse: gdg@supcom.tn
+domaine: supcom.tn
+objet: Notre nouveau logo
+date_envoi: 1795093500
+date_reception: 0
+texte_debut: 
+html_present: 1
+profondeur_max: 1
+nb_pieces: 1
+piece: logo.png | image/png | 8 | 1
+avertissements: aucun

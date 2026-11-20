@@ -1,0 +1,14 @@
+resultat: SM_OK
+message_id: f14@supcom.tn
+de_nom: Junior Entreprise
+de_adresse: je@supcom.tn
+domaine: supcom.tn
+objet: Note jointe
+date_envoi: 1795093500
+date_reception: 0
+texte_debut: Voir la note.
+html_present: 0
+profondeur_max: 1
+nb_pieces: 1
+piece: note.txt | text/plain | 11 | 0
+avertissements: AV_BASE64_INVALIDE

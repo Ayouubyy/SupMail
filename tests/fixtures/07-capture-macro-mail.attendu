@@ -1,0 +1,14 @@
+resultat: SM_OK
+message_id: f07@supcom.tn
+de_nom: Prof Ben Ali
+de_adresse: benali@supcom.tn
+domaine: supcom.tn
+objet: Énoncé du TP3
+date_envoi: 1795093500
+date_reception: 1795093530
+texte_debut: Bonjour,
+html_present: 1
+profondeur_max: 2
+nb_pieces: 1
+piece: TP3 énoncé.pdf | application/pdf | 15 | 0
+avertissements: aucun

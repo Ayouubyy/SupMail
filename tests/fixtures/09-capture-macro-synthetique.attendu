@@ -1,0 +1,13 @@
+resultat: SM_OK
+message_id: f09@supcom.tn
+de_nom: Direction des etudes
+de_adresse: direction@supcom.tn
+domaine: supcom.tn
+objet: Note interne
+date_envoi: 1795093500
+date_reception: 1795093530
+texte_debut: Message interne de la direction.
+html_present: 0
+profondeur_max: 2
+nb_pieces: 0
+avertissements: AV_ENTETES_SYNTHETIQUES,AV_PJ_IGNOREE
