@@ -5,6 +5,7 @@
 #include "mini_test.h"
 
 void suite_cadre(void);
+void suite_arene(void);
 
 int main(int argc, char **argv)
 {
@@ -12,6 +13,7 @@ int main(int argc, char **argv)
         mt_definir_filtre(argv[1]);
 
     suite_cadre();
+    suite_arene();
 
     return mt_resume();
 }
