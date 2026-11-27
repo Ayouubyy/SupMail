@@ -18,6 +18,7 @@
 
 #define MIME_PROFONDEUR_MAX 10    /* multiparts imbriqués (cahier des charges §7.1) */
 #define MIME_PARTIES_MAX    500   /* parties « feuilles » */
+#define MIME_ENTITES_MAX    1000  /* entités en tout (feuilles + multiparts) */
 
 typedef struct {
     char                *nom;           /* décodé, UTF-8, ou "sans_nom_N" */

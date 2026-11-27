@@ -249,8 +249,74 @@ static void test_traitement_extrait_et_date(void)
     banc_fermer(&b);
 }
 
+static void ecrire_depot(Banc *b, const char *nom, const char *contenu)
+{
+    char *c = chemin3(b->dossier, "depot", nom);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(c, contenu, strlen(contenu)), SM_OK);
+    free(c);
+}
+
+/* Revue finale n°2 : deux e-mails sans Message-ID, mêmes en-têtes, corps différents → deux lignes. */
+static void test_traitement_sans_message_id_distincts(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_sans_id");
+    ecrire_depot(&b, "a.eml", "From: scolarite@supcom.tn\r\nSubject: Rappel\r\n"
+                              "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n\r\nExamen lundi");
+    ecrire_depot(&b, "b.eml", "From: scolarite@supcom.tn\r\nSubject: Rappel\r\n"
+                              "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n\r\nExamen annul\xC3\xA9");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_ENREGISTRE);
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    dernier(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+/* Revue finale n°6 : un fichier en lecture seule (copié avec son attribut) est bien retiré après traitement. */
+static void test_traitement_fichier_lecture_seule(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_lecture_seule");
+    deposer_fixture(&b, "04-pieces-jointes.eml", "a.eml");
+    char *c = chemin3(b.dossier, "depot", "a.eml");
+    VERIFIER_EGAL_ENTIER(mt_lecture_seule(c), 0);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    free(c);
+    banc_fermer(&b);
+}
+
+/* Revue finale n°6 : un doublon qu'on ne peut pas supprimer (fichier ouvert ailleurs) passe par la
+ * reprise progressive au lieu d'être relu à chaque passe. Le blocage n'existe que sous Windows. */
+static void test_traitement_doublon_non_supprimable(void)
+{
+#if defined(_WIN32)
+    Banc b;
+    banc_ouvrir(&b, "tr_doublon_bloque");
+    deposer_fixture(&b, "04-pieces-jointes.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    deposer_fixture(&b, "04-pieces-jointes.eml", "b.eml");
+    char *c = chemin3(b.dossier, "depot", "b.eml");
+    void *bloc = mt_bloquer_suppression(c);
+    VERIFIER(bloc != NULL);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_REESSAYER);
+    VERIFIER(present(&b, "depot", "b.eml"));
+    mt_debloquer(bloc);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_DOUBLON);
+    VERIFIER(!present(&b, "depot", "b.eml"));
+    free(c);
+    banc_fermer(&b);
+#endif
+}
+
 void suite_traitement(void)
 {
+    LANCER(test_traitement_sans_message_id_distincts);
+    LANCER(test_traitement_fichier_lecture_seule);
+    LANCER(test_traitement_doublon_non_supprimable);
     LANCER(test_traitement_enregistre);
     LANCER(test_traitement_conserver);
     LANCER(test_traitement_doublon);

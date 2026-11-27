@@ -122,7 +122,12 @@ Makefile
 **Item types.** `MailItem` and `MeetingItem` are captured. Everything else (read receipts, delivery reports, tasks) is skipped with a log line. For a `MeetingItem`, Outlook has already turned the invitation into an item, so there's no `.ics` attachment. The macro calls `GetAssociatedAppointment(False)` and saves it as iCalendar (`olICal`) to a temp file, then attaches it as `invitation.ics` (`text/calendar; method=REQUEST`). This gives the week-5 `.ics` parser (F10) real input **(call)**. The `False` argument means nothing is added to the calendar.
 
 **Headers.**
-- If `PR_TRANSPORT_MESSAGE_HEADERS` (`http://schemas.microsoft.com/mapi/proptag/0x007D001F`) is present: copy it, minus `MIME-Version`, `Content-Type` and `Content-Transfer-Encoding` (and their continuation lines). The macro re-encodes the body, so those no longer apply. The original `Content-Type` value is kept as `X-SupMail-Type-Origine`.
+- If `PR_TRANSPORT_MESSAGE_HEADERS` (`http://schemas.microsoft.com/mapi/proptag/0x007D001F`) is present: copy it, minus `MIME-Version`, `Content-Type` and `Content-Transfer-Encoding` (and their continuation lines). The macro re-encodes the body, so those no longer apply. The original `Content-Type` value is kept as `X-SupMail-Type-Origine`. *(After the final review)* Also dropped:
+  - any incoming `X-SupMail-*` header, so an outside sender can't forge one;
+  - lines that are not `Name: value` fields (such as a banner line), together with their continuation lines;
+  - blank lines at the very start.
+
+  If no `From:` field is left after this, the macro falls back to synthetic headers.
 - If absent (common for messages sent inside the same Exchange organization): synthesize `From`, `To`, `Cc`, `Subject`, `Date`, `Message-ID` from item properties. Exchange senders are resolved to SMTP via `Sender.GetExchangeUser().PrimarySmtpAddress`, and `Message-ID` comes from `PR_INTERNET_MESSAGE_ID` (`0x1035001F`). Add `X-SupMail-Entetes: synthetiques`. Phase 2 sender checks must read this as "no SPF/DKIM information", not as a failure.
 - Always add `MIME-Version: 1.0`, `X-SupMail-Capture: 1` (format version), `X-SupMail-Type: mail|reunion`, `X-SupMail-Recu: <ReceivedTime in UTC, RFC 5322>`. Use `PropertyAccessor.LocalTimeToUTC`, with English day and month names hard-coded, because `Format()` is locale-dependent and would give "jeu., 19 nov.".
 
@@ -133,7 +138,7 @@ Makefile
    - **Name:** `Content-Disposition: attachment` (or `inline` when the attachment has a Content-ID), with `filename="…"`. Non-ASCII names use an RFC 2047 `=?UTF-8?B?…?=` encoded-word.
    - **Content-ID:** from `PR_ATTACH_CONTENT_ID` (`0x3712001F`) when present.
    - **How it's read:** `Attachment.SaveAsFile` to `%TEMP%\SupMail\`, read back with `ADODB.Stream` (binary), base64 via `MSXML2.DOMDocument.6.0` (`dataType = "bin.base64"`), then the temp file is deleted.
-   - **Not exported:** OLE objects, by-reference attachments, and attachments over 25 MB get no part. Instead a header `X-SupMail-PJ-Ignoree: <name>; raison=<type|taille>` is added, so Phase 2 can flag them **(call)**. Without the size limit, a huge attachment would freeze Outlook while VBA encodes it.
+   - **Not exported:** OLE objects, by-reference attachments, and attachments over 25 MB get no part. Instead a header `X-SupMail-PJ-Ignoree: <name>; raison=<type|taille>` is added, so Phase 2 can flag them **(call)**. Without the size limit, a huge attachment would freeze Outlook while VBA encodes it. *(After the final review)* The macro also keeps a size budget for the whole `.eml`, about 24 MB once base64 is counted. An attachment that would push the file past the C side's 25 MB limit is skipped the same way, so the email is still parsed and identifiable.
 3. `invitation.ics` for meeting items (above).
 
 **Writing.** Use `ADODB.Stream` in text mode with `Charset = "utf-8"`, written chunk by chunk (never build the whole file as one VBA string: concatenation is quadratic). Then strip the 3-byte BOM by copying from position 3 into a binary stream, and save as `<name>.eml.tmp`. Rename to `<name>.eml` with `Name … As …`. Line endings are CRLF. File name: `YYYYMMDD-HHMMSS-<8 random hex>.eml`.
@@ -162,6 +167,7 @@ Global option: `--donnees <dir>`. Exit code 0 on success, non-zero on error.
 
 - **Single processor.** Only the process holding `supmail.lock` reads `depot/`: an exclusive `CreateFileW` share mode on Windows, `flock` on Linux. `importer` with a running watcher only copies the files in.
 - **Listing.** `*.eml` only. `.tmp` files are skipped; a `.tmp` older than one hour gets a warning in the log and is left alone. Files are processed in name order, which is arrival order for macro files.
+- **Stability (added after the final review).** A file is processed only once its size and modification time have stayed the same for at least 2 seconds, as seen by successive passes. Its timestamp alone isn't trusted, because copies that keep the original date would look old while still being written. `importer` marks the files it has just copied as ready, so they are processed at once. Files dropped by hand into `depot/` still wait.
 - **Per file**, in this order (the table in §8 says what happens on each failure):
   1. Size check: more than 25 MB → quarantine (`intake / taille_email`). The file is not read into memory.
   2. Read the whole file into memory.
@@ -314,6 +320,8 @@ for each attachment, sorted by name: name "\t" decoded size "\n"
 **Trade-off.** Two emails that share all of these fields but have different bodies count as one. In normal mail that only happens with a forged Message-ID, and Phase 2's sender checks are where forgery is caught.
 
 The unique key is `(message_id, empreinte)`, as in F2.
+
+**Emails without a Message-ID (added after the final review).** These key fields don't identify them well enough. Two notices from the scolarité can share the date, sender and subject. So when `message_id` is empty, the text body, the HTML body and the attachment bytes are also hashed. A duplicate row is better than an email deleted by mistake.
 
 ### 7.6 Utilities (`src/util/`)
 

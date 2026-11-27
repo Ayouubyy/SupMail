@@ -85,9 +85,11 @@ static ResultatTraitement mettre_en_quarantaine(ContexteIntake *ctx, const char 
     return RES_QUARANTAINE;
 }
 
-/* Retire le fichier traité du dépôt (ou le range dans traites/). Un échec n'est que journalisé :
- * à la passe suivante, le fichier sera reconnu comme doublon et retiré. */
-static void retirer_du_depot(ContexteIntake *ctx, const char *nom, int conserver)
+/* Retire le fichier traité du dépôt (ou le range dans traites/). Après un enregistrement, un échec
+ * n'est que journalisé : à la passe suivante, le fichier sera reconnu comme doublon. Pour un
+ * doublon, l'appelant renvoie RES_REESSAYER, qui fait passer le fichier par la reprise progressive
+ * au lieu de le relire à chaque passe. */
+static int retirer_du_depot(ContexteIntake *ctx, const char *nom, int conserver)
 {
     char *source = chemin(ctx, "depot", nom);
     int code;
@@ -101,6 +103,16 @@ static void retirer_du_depot(ContexteIntake *ctx, const char *nom, int conserver
     free(source);
     if (code != SM_OK)
         journal_ecrire(J_AVERT, "%s : impossible de le retirer du depot (%s)", nom, sm_code_texte(code));
+    return code;
+}
+
+/* Doublon confirmé : on le retire ; s'il ne peut pas l'être, on réessaiera plus tard. */
+static ResultatTraitement retirer_doublon(ContexteIntake *ctx, const char *nom)
+{
+    if (retirer_du_depot(ctx, nom, 0) != SM_OK)
+        return RES_REESSAYER;
+    journal_ecrire(J_INFO, "%s → doublon", nom);
+    return RES_DOUBLON;
 }
 
 ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
@@ -162,10 +174,8 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
         return RES_REESSAYER;
     }
     if (existe) {
-        retirer_du_depot(ctx, nom, 0);
-        journal_ecrire(J_INFO, "%s → doublon", nom);
         email_liberer(e);
-        return RES_DOUBLON;
+        return retirer_doublon(ctx, nom);
     }
 
     /* 4. [Phase 2 : les couches de sécurité s'insèrent ici.] */
@@ -185,9 +195,7 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
         journal_ecrire(J_INFO, "%s → enregistre", nom);
         resultat = RES_ENREGISTRE;
     } else if (code == SM_ERR_DOUBLON) {
-        retirer_du_depot(ctx, nom, 0);
-        journal_ecrire(J_INFO, "%s → doublon", nom);
-        resultat = RES_DOUBLON;
+        resultat = retirer_doublon(ctx, nom);
     } else {
         journal_ecrire(J_ERREUR, "%s → reessayer (%s)", nom, sm_code_texte(code));
         resultat = RES_REESSAYER;

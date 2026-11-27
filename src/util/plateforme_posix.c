@@ -109,6 +109,16 @@ int pf_age_fichier(const char *chemin, int64_t *secondes)
     return SM_OK;
 }
 
+int pf_etat_fichier(const char *chemin, uint64_t *taille, int64_t *marque)
+{
+    struct stat st;
+    if (stat(chemin, &st) != 0 || !S_ISREG(st.st_mode))
+        return SM_ERR_ES;
+    *taille = (uint64_t)st.st_size;
+    *marque = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+    return SM_OK;
+}
+
 int pf_copier_fichier(const char *source, const char *dest)
 {
     if (pf_existe(dest))

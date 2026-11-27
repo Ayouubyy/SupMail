@@ -160,10 +160,30 @@ int pf_age_fichier(const char *chemin, int64_t *secondes)
     return SM_OK;
 }
 
+/* Retire l'attribut « lecture seule » (sinon le fichier ne peut pas être supprimé ensuite). */
+static void retirer_lecture_seule(const wchar_t *w)
+{
+    DWORD a = GetFileAttributesW(w);
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_READONLY))
+        SetFileAttributesW(w, a & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+}
+
+int pf_etat_fichier(const char *chemin, uint64_t *taille, int64_t *marque)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!attributs(chemin, &a) || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return SM_ERR_ES;
+    *taille = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+    *marque = (int64_t)(((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime);
+    return SM_OK;
+}
+
 int pf_copier_fichier(const char *source, const char *dest)
 {
     wchar_t *ws = large(source), *wd = large(dest);
     BOOL ok = ws && wd && CopyFileW(ws, wd, TRUE);
+    if (ok)
+        retirer_lecture_seule(wd);   /* CopyFileW recopie l'attribut ; la copie est à nous */
     free(ws);
     free(wd);
     return ok ? SM_OK : SM_ERR_ES;
@@ -185,6 +205,12 @@ int pf_supprimer(const char *chemin)
         return SM_ERR_MEMOIRE;
     BOOL ok = DeleteFileW(w);
     DWORD erreur = GetLastError();
+    if (!ok && erreur == ERROR_ACCESS_DENIED) {
+        /* Fichier en lecture seule : Windows refuse de le supprimer tel quel. */
+        retirer_lecture_seule(w);
+        ok = DeleteFileW(w);
+        erreur = GetLastError();
+    }
     free(w);
     if (ok || erreur == ERROR_FILE_NOT_FOUND || erreur == ERROR_PATH_NOT_FOUND)
         return SM_OK;

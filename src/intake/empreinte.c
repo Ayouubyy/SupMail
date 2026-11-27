@@ -62,6 +62,18 @@ int empreinte_calculer(const Email *e, char hex[65])
         ajouter(&s, tri[i]->nom);
         ajouter(&s, taille);
     }
+    /* Sans Message-ID, les champs ci-dessus n'identifient pas assez l'e-mail (deux rappels de la
+     * scolarité peuvent avoir mêmes date, expéditeur et objet) : on ajoute le contenu. Mieux vaut
+     * une ligne en double qu'un e-mail supprimé à tort comme doublon. */
+    if (e->message_id == NULL || e->message_id[0] == '\0') {
+        ajouter(&s, "contenu\n");
+        ajouter(&s, e->texte ? e->texte : "");
+        ajouter(&s, "\n");
+        ajouter(&s, e->html ? e->html : "");
+        ajouter(&s, "\n");
+        for (size_t i = 0; i < e->nb_pieces; i++)
+            sha256_maj(&s, tri[i]->donnees, tri[i]->taille);
+    }
     free(tri);
 
     unsigned char condensat[32];

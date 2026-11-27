@@ -12,6 +12,8 @@
 
 #include "util/arene.h"
 
+#define PARAMETRES_MAX 64   /* paramètres gardés par en-tête (le reste est ignoré) */
+
 typedef struct {
     char *nom;      /* en minuscules, sans suffixe « *N » ni « * » */
     char *valeur;   /* décodée, en UTF-8 */

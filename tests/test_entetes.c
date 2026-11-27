@@ -8,6 +8,7 @@
 #include "util/erreurs.h"
 
 #include <string.h>
+#include <time.h>
 
 static int analyser(Arene *a, const char *s, int exiger, BlocEntetes *b, size_t *debut)
 {
@@ -168,8 +169,26 @@ static void test_mots_encodes(void)
     verifier_mots("=?UTF-8*fr?Q?caf=C3=A9?=", "caf\xC3\xA9", 0);
 }
 
+/* Revue finale n°3 : beaucoup de « =? » sans « ?= » ne doit pas rendre le décodage quadratique. */
+static void test_mots_encodes_lineaire(void)
+{
+    Chaine c;
+    chaine_init(&c);
+    for (int i = 0; i < 30000; i++)
+        chaine_ajouter_texte(&c, "=?x?B?a");
+    Arene *a = arene_creer(0);
+    clock_t debut = clock();
+    char *r = mots_encodes_decoder(a, c.donnees, NULL);
+    double secondes = (double)(clock() - debut) / CLOCKS_PER_SEC;
+    VERIFIER_EGAL_TEXTE(r, c.donnees);   /* aucun mot encodé valide : texte inchangé */
+    VERIFIER(secondes < 0.5);
+    arene_liberer(a);
+    chaine_liberer(&c);
+}
+
 void suite_entetes(void)
 {
+    LANCER(test_mots_encodes_lineaire);
     LANCER(test_entetes_simple);
     LANCER(test_entetes_depliage);
     LANCER(test_entetes_lf_seul);

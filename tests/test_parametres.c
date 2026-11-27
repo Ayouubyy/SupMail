@@ -2,6 +2,7 @@
 #include "mini_test.h"
 #include "mime/parametres.h"
 #include "util/arene.h"
+#include "util/chaine.h"
 #include "util/erreurs.h"
 
 static void test_parametres_simples(void)
@@ -84,8 +85,27 @@ static void test_parametres_cas_particuliers(void)
     arene_liberer(a);
 }
 
+/* Revue finale n°3 : un en-tête rempli de paramètres ne doit ni exploser la mémoire ni le temps. */
+static void test_parametres_plafond(void)
+{
+    Chaine c;
+    chaine_init(&c);
+    chaine_ajouter_texte(&c, "text/plain; charset=utf-8");
+    for (int i = 0; i < 10000; i++)
+        chaine_printf(&c, "; p%d*0=x", i);
+    Arene *a = arene_creer(0);
+    ValeurStructuree v;
+    unsigned av = 0;
+    VERIFIER_EGAL_ENTIER(parametres_analyser(a, c.donnees, &v, &av), SM_OK);
+    VERIFIER(v.nb <= PARAMETRES_MAX);
+    VERIFIER_EGAL_TEXTE(parametres_trouver(&v, "charset"), "utf-8");
+    arene_liberer(a);
+    chaine_liberer(&c);
+}
+
 void suite_parametres(void)
 {
+    LANCER(test_parametres_plafond);
     LANCER(test_parametres_simples);
     LANCER(test_parametres_rfc2231);
     LANCER(test_parametres_cas_particuliers);

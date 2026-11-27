@@ -13,17 +13,24 @@
 #include <stdint.h>
 
 #include "intake/traitement.h"
+#include "util/plateforme.h"
 
 typedef struct EtatPasses EtatPasses;
 
 EtatPasses *intake_etat_creer(void);
 void        intake_etat_liberer(EtatPasses *e);   /* accepte NULL */
 
+/* Marque depot/<nom> comme complet (copié par « importer ») : traité sans attendre qu'il soit stable. */
+int intake_etat_marquer_pret(EtatPasses *e, const char *nom);
+
 typedef struct {
     size_t enregistres, doublons, quarantaines, reessais, recents_ignores, en_attente;
 } StatsPasse;
 
-/* Une passe sur depot/. stats peut être NULL. */
+/* Une passe sur depot/. stats peut être NULL. Un fichier n'est traité qu'une fois sa taille et
+ * sa date de modification inchangées depuis au moins ctx->age_min_s secondes (vu par les passes
+ * précédentes), sauf s'il est marqué prêt ou si age_min_s vaut 0. Une copie qui garde l'ancienne
+ * date de modification n'est donc pas lue à moitié. */
 int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats);
 
 /* Passes toutes les secondes jusqu'à ce que *arret devienne non nul (Ctrl+C). */
@@ -32,8 +39,11 @@ int intake_surveiller(ContexteIntake *ctx, volatile sig_atomic_t *arret);
 /* "AAAAMMJJ-HHMMSS-xxxxxxxx.eml" (heure UTC, 8 chiffres hexadécimaux minuscules). */
 void intake_nom_neuf(int64_t utc, uint32_t alea, char nom[32]);
 
-/* Copie chaque *.eml directement dans source vers depot/ (nom neuf, .tmp puis renommage).
- * Les fichiers source ne sont jamais modifiés. SM_ERR_INTROUVABLE si source n'existe pas. */
-int intake_importer(const char *dossier_donnees, const char *source, size_t *nb_copies);
+/* Copie chaque fichier .eml placé directement dans source vers depot/ (nom neuf, .tmp puis
+ * renommage). Les fichiers source ne sont jamais modifiés. Si crees n'est pas NULL, il reçoit
+ * les noms créés dans depot/ (à libérer avec pf_liste_liberer). SM_ERR_INTROUVABLE si source
+ * n'existe pas. */
+int intake_importer(const char *dossier_donnees, const char *source, size_t *nb_copies,
+                    ListeFichiers *crees);
 
 #endif

@@ -10,7 +10,7 @@ Correspondance entre les en-têtes et parties écrits par `capture/SupMailCaptur
 
 | Écrit par la macro | Procédure | Fixtures |
 |---|---|---|
-| En-têtes Internet d'origine, sans `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding` ni `X-SupMail-*` venus de l'extérieur | `EntetesTransport`, `NettoyerEntetes` | 07, 08 |
+| En-têtes Internet d'origine, sans `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding` ni `X-SupMail-*` venus de l'extérieur. Sont aussi retirées les lignes qui ne sont pas des champs (bannière) et les lignes vides du début ; s'il ne reste aucun `From:`, ce sont les en-têtes reconstruits qui sont écrits | `EntetesTransport`, `NettoyerEntetes`, `NomChampValide` | 07, 08 |
 | `X-SupMail-Type-Origine:` (ancien Content-Type) | `NettoyerEntetes` | 07, 08 |
 | `From`, `To`, `Subject`, `Date`, `Message-ID` reconstruits + `X-SupMail-Entetes: synthetiques` | `EntetesSynthetiques` | 09 |
 | `X-SupMail-PJ-Ignoree: nom; raison=taille\|type\|erreur` | `PreparerPiece`, `PreparerInvitation` | 09 |

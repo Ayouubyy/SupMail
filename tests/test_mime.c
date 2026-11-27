@@ -269,8 +269,27 @@ static void test_mime_identite_absente(void)
     email_liberer(e);
 }
 
+/* Revue finale n°3 : des multiparts vides ne comptent pas comme feuilles ; il faut aussi
+ * plafonner le nombre total d'entités pour borner mémoire et temps. */
+static void test_mime_trop_d_entites(void)
+{
+    Chaine c;
+    chaine_init(&c);
+    chaine_ajouter_texte(&c, ENTETES_BASE "Content-Type: multipart/mixed; boundary=p\r\n\r\n");
+    for (int i = 0; i < MIME_ENTITES_MAX + 1; i++)
+        chaine_ajouter_texte(&c, "--p\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n--c--\r\n");
+    chaine_ajouter_texte(&c, "--p--\r\n");
+    int code;
+    Email *e = analyser(c.donnees, c.taille, &code);
+    VERIFIER_EGAL_ENTIER(code, SM_ERR_LIMITE);
+    VERIFIER(e != NULL && e->nb_pieces == 0);
+    email_liberer(e);
+    chaine_liberer(&c);
+}
+
 void suite_mime(void)
 {
+    LANCER(test_mime_trop_d_entites);
     LANCER(test_mime_texte_seul);
     LANCER(test_mime_alternative);
     LANCER(test_mime_mixte_pieces);

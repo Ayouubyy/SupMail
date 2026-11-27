@@ -27,7 +27,8 @@ static int lire_mot(const char *s, size_t n, size_t i, MotEncode *m)
         return 0;
     size_t p = i + 2;
     size_t debut_jeu = p;
-    while (p < n && s[p] != '?' && !est_blanc(s[p]))
+    /* Recherche bornée : un nom de jeu de caractères ne dépasse pas sizeof m->jeu. */
+    while (p < n && s[p] != '?' && !est_blanc(s[p]) && p - debut_jeu < sizeof m->jeu)
         p++;
     if (p >= n || s[p] != '?' || p == debut_jeu)
         return 0;
@@ -49,7 +50,10 @@ static int lire_mot(const char *s, size_t n, size_t i, MotEncode *m)
     p += 2;
     size_t debut_texte = p;
     while (p + 1 < n && !(s[p] == '?' && s[p + 1] == '=')) {
-        if (est_blanc(s[p]))
+        /* Un « =? » ne peut pas être dans le texte d'un mot encodé (sauf « =?= », remplissage
+         * base64 suivi de la fin « ?= ») : on s'arrête là, ce qui garde le décodage linéaire
+         * même avec des milliers de « =? » sans « ?= ». */
+        if (est_blanc(s[p]) || (s[p] == '=' && s[p + 1] == '?' && (p + 2 >= n || s[p + 2] != '=')))
             return 0;
         p++;
     }

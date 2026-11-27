@@ -12,6 +12,7 @@
  *   adresse de l'expéditeur en minuscules "\n"
  *   objet décodé "\n"
  *   pour chaque pièce jointe, triées par nom : nom "\t" taille "\n"
+ *   si message_id est vide : "contenu\n" texte "\n" html "\n" octets des pièces jointes
  *
  * La clé unique d'un e-mail est le couple (message_id, empreinte).
  */

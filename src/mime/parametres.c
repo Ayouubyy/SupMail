@@ -210,8 +210,8 @@ int parametres_analyser(Arene *a, const char *valeur, ValeurStructuree *res, uns
     if (pv == NULL)
         return SM_OK;
 
-    size_t max = 1;   /* au plus un paramètre par ';' */
-    for (const char *p = pv; *p != '\0'; p++)
+    size_t max = 1;   /* au plus un paramètre par ';', et jamais plus de PARAMETRES_MAX */
+    for (const char *p = pv; *p != '\0' && max < PARAMETRES_MAX; p++)
         if (*p == ';')
             max++;
     Brut *bruts = arene_alloc_tableau(a, max, sizeof *bruts);

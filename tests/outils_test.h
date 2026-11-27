@@ -24,4 +24,16 @@ typedef struct sqlite3 sqlite3;
 sqlite3 *mt_bd_verrouiller(const char *chemin);
 void mt_bd_liberer(sqlite3 *bd);
 
+/* Recule la date de modification du fichier de `secondes` (comme une copie qui garde l'ancienne date). */
+#include <stdint.h>
+int mt_vieillir_fichier(const char *chemin, int64_t secondes);
+
+/* Met le fichier en lecture seule (attribut Windows / chmod 444). */
+int mt_lecture_seule(const char *chemin);
+
+/* Windows : ouvre le fichier en autorisant la lecture mais pas la suppression par d'autres,
+ * comme un antivirus ou un éditeur. Renvoie NULL ailleurs (le test concerné ne vaut que sous Windows). */
+void *mt_bloquer_suppression(const char *chemin);
+void mt_debloquer(void *poignee);
+
 #endif

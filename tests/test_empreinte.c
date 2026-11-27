@@ -103,8 +103,29 @@ static void test_empreinte_brute_et_trop_gros(void)
     VERIFIER_EGAL_TEXTE(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 
+/* Revue finale n°2 : sans Message-ID, deux e-mails aux mêmes en-têtes mais au contenu
+ * différent ne doivent pas avoir la même empreinte (le second serait supprimé comme doublon). */
+static void test_empreinte_sans_message_id_contenu(void)
+{
+    char h1[65], h2[65], h3[65];
+    empreinte_de("From: scolarite@supcom.tn\r\nSubject: Rappel\r\n"
+                 "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n\r\nExamen lundi", h1);
+    empreinte_de("From: scolarite@supcom.tn\r\nSubject: Rappel\r\n"
+                 "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n\r\nExamen annul\xC3\xA9", h2);
+    empreinte_de("From: scolarite@supcom.tn\r\nSubject: Rappel\r\n"
+                 "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n\r\nExamen lundi", h3);
+    VERIFIER(strcmp(h1, h2) != 0);
+    VERIFIER_EGAL_TEXTE(h1, h3);   /* le même fichier redéposé reste un doublon */
+
+    char h4[65], h5[65];
+    empreinte_de("X-A: 1\r\n\r\npremier", h4);
+    empreinte_de("X-A: 1\r\n\r\nsecond", h5);
+    VERIFIER(strcmp(h4, h5) != 0);
+}
+
 void suite_empreinte(void)
 {
+    LANCER(test_empreinte_sans_message_id_contenu);
     LANCER(test_empreinte_format_exact);
     LANCER(test_empreinte_frontieres_differentes);
     LANCER(test_empreinte_ordre_pieces);

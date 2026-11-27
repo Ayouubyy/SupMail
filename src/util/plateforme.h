@@ -33,6 +33,9 @@ int pf_lire_fichier(const char *chemin, uint64_t taille_max, unsigned char **don
 
 int pf_taille_fichier(const char *chemin, uint64_t *taille);
 int pf_age_fichier(const char *chemin, int64_t *secondes);   /* maintenant − dernière modification */
+/* Taille et « marque » de modification (valeur opaque, précise à la microseconde ou mieux,
+ * à comparer seulement par égalité) : sert à savoir si un fichier change encore. */
+int pf_etat_fichier(const char *chemin, uint64_t *taille, int64_t *marque);
 int pf_ecrire_fichier(const char *chemin, const void *donnees, size_t n);   /* crée ou écrase */
 int pf_copier_fichier(const char *source, const char *dest);              /* SM_ERR_ES si dest existe */
 int pf_renommer(const char *ancien, const char *nouveau);   /* atomique sur un même volume ; SM_ERR_ES si nouveau existe */

@@ -163,7 +163,7 @@ static void test_import_sources_intactes(void)
     banc_ouvrir(&b, "import");
     size_t attendus = compter_dans("tests/fixtures", ".eml");
     size_t nb = 0;
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/fixtures", &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/fixtures", &nb, NULL), SM_OK);
     VERIFIER_EGAL_ENTIER(nb, attendus);
     VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), attendus);
     VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".tmp"), 0);
@@ -173,7 +173,7 @@ static void test_import_sources_intactes(void)
     Email *e = mt_charger_fixture("04-pieces-jointes.eml", &code);
     VERIFIER_EGAL_ENTIER(code, SM_OK);
     email_liberer(e);
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/dossier-absent", &nb), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/dossier-absent", &nb, NULL), SM_ERR_INTROUVABLE);
     banc_fermer(&b);
 }
 
@@ -188,7 +188,7 @@ static void test_import_dossier_accentue(void)
     VERIFIER_EGAL_ENTIER(pf_creer_dossiers(ete), SM_OK);
     deposer_frais(ete, "01-texte-simple.eml", "\xC3\x89preuve.eml");
     size_t nb = 0;
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, ete, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, ete, &nb, NULL), SM_OK);
     VERIFIER_EGAL_ENTIER(nb, 1);
     free(ete);
     free(t);
@@ -206,8 +206,54 @@ static void test_surveiller_arret(void)
     banc_fermer(&b);
 }
 
+/* Revue finale n°1 : un fichier en cours de copie dont la date de modification est ancienne
+ * (copie qui conserve la date d'origine) ne doit être traité qu'une fois stable. */
+static void test_passe_fichier_en_cours_de_copie(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_copie");
+    b.ctx.age_min_s = 1;
+    char *src = mt_chemin_fixture("04-pieces-jointes.eml");
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(src, 1 << 20, &o, &n), SM_OK);
+    char *dst = pf_joindre(b.depot, "a.eml");
+
+    /* Moitié du fichier, datée d'il y a 10 s. */
+    pf_ecrire_fichier(dst, o, n / 2);
+    VERIFIER_EGAL_ENTIER(mt_vieillir_fichier(dst, 10), 0);
+    StatsPasse s;
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(s.enregistres + s.quarantaines, 0);
+    VERIFIER_EGAL_ENTIER(s.recents_ignores, 1);
+
+    /* La copie se termine (toujours avec l'ancienne date). */
+    pf_ecrire_fichier(dst, o, n);
+    mt_vieillir_fichier(dst, 10);
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(s.enregistres + s.quarantaines, 0);
+
+    /* Stable depuis plus d'une seconde : traité, avec son contenu complet. */
+    pf_dormir_ms(2100);
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 1);
+    Arene *a = arene_creer(0);
+    ResumeEmail *r = NULL;
+    size_t nb = 0;
+    stockage_lister(b.stockage, 10, a, &r, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    if (nb == 1)
+        VERIFIER_EGAL_ENTIER(r[0].nb_pieces, 2);
+    arene_liberer(a);
+    free(dst);
+    free(o);
+    free(src);
+    banc_fermer(&b);
+}
+
 void suite_surveillance(void)
 {
+    LANCER(test_passe_fichier_en_cours_de_copie);
     LANCER(test_passe_traite_tout);
     LANCER(test_passe_fichier_recent_ignore);
     LANCER(test_passe_tmp_ignore);

@@ -149,7 +149,8 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
         return 1;
     }
     size_t nb = 0;
-    int code = intake_importer(donnees, source, &nb);
+    ListeFichiers crees;
+    int code = intake_importer(donnees, source, &nb, &crees);
     if (code == SM_ERR_INTROUVABLE) {
         fprintf(erreurs, "Erreur : dossier introuvable : %s\n", source);
         return 1;
@@ -157,6 +158,7 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
     fprintf(sortie, "%zu fichier(s) copi\xC3\xA9(s) dans le d\xC3\xA9p\xC3\xB4t.\n", nb);
     if (code != SM_OK) {
         fprintf(erreurs, "Erreur : copie interrompue (%s).\n", sm_code_texte(code));
+        pf_liste_liberer(&crees);
         return 1;
     }
 
@@ -164,23 +166,31 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
     Verrou *v = NULL;
     if (chemin_verrou == NULL || pf_verrou_prendre(chemin_verrou, &v) != SM_OK) {
         free(chemin_verrou);
+        pf_liste_liberer(&crees);
         fputs("La surveillance en cours les traitera.\n", sortie);
         return 0;
     }
     free(chemin_verrou);
     Stockage *s = NULL;
     if (ouvrir(donnees, &s, erreurs) != 0) {
+        pf_liste_liberer(&crees);
         pf_verrou_rendre(v);
         return 1;
     }
     ouvrir_journal(donnees);
     ContexteIntake ctx;
     intake_contexte_defaut(&ctx, donnees, s);
-    ctx.age_min_s = 0;
+    /* Seuls les fichiers que nous venons de copier (complets) sont traités tout de suite ;
+     * un fichier posé à la main dans depot/ attend d'être stable, comme avec « surveiller ». */
     EtatPasses *etat = intake_etat_creer();
+    code = etat ? SM_OK : SM_ERR_MEMOIRE;
+    for (size_t i = 0; code == SM_OK && i < crees.nb; i++)
+        code = intake_etat_marquer_pret(etat, crees.noms[i]);
+    pf_liste_liberer(&crees);
     StatsPasse st;
     memset(&st, 0, sizeof st);
-    code = etat ? intake_passe(&ctx, etat, &st) : SM_ERR_MEMOIRE;
+    if (code == SM_OK)
+        code = intake_passe(&ctx, etat, &st);
     intake_etat_liberer(etat);
     journal_fermer();
     stockage_fermer(s);

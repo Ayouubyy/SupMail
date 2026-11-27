@@ -24,6 +24,9 @@ Option Explicit
 Private Const DOSSIER_DONNEES As String = ""
 ' Pieces jointes plus grosses : non exportees (encoder 25 Mo en VBA bloquerait Outlook)
 Private Const TAILLE_MAX_PJ As Long = 26214400
+' Taille visee pour le .eml complet. supmail.exe refuse plus de 25 Mo, et le base64 grossit
+' les pieces jointes d'environ 37 % : une piece qui ferait depasser ce budget n'est pas exportee.
+Private Const TAILLE_MAX_EML As Double = 25165824
 
 Private Const PR_TRANSPORT_MESSAGE_HEADERS As String = "http://schemas.microsoft.com/mapi/proptag/0x007D001F"
 Private Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
@@ -62,6 +65,7 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     Dim ignorees As String
     Dim corps As String, html As String, corpsDisponible As Boolean
     Dim frontiere As String, entetes As String, typeOrigine As String
+    Dim entetesPropres As String, aFrom As Boolean, budget As Double
     Dim i As Long
 
     typeItem = TypeName(item)
@@ -79,13 +83,15 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     ' 1. Corps (illisible pour un e-mail chiffre).
     corpsDisponible = LireCorps(item, corps, html)
 
-    ' 2. Pieces jointes : on decide ce qui sera exporte avant d'ecrire les en-tetes.
+    ' 2. Pieces jointes : on decide ce qui sera exporte avant d'ecrire les en-tetes, dans la limite
+    '    du budget de taille (corps compte large : 2 octets par caractere, puis base64, plus 64 Ko d'en-tetes).
+    budget = TAILLE_MAX_EML - TailleEncodee((Len(corps) + Len(html)) * 2#) - 65536
     ReDim parties(0 To item.Attachments.Count + 1)
     nbParties = 0
     For i = 1 To item.Attachments.Count
-        PreparerPiece item.Attachments.item(i), parties, nbParties, ignorees
+        PreparerPiece item.Attachments.item(i), parties, nbParties, ignorees, budget
     Next i
-    If typeItem = "MeetingItem" Then PreparerInvitation item, parties, nbParties, ignorees
+    If typeItem = "MeetingItem" Then PreparerInvitation item, parties, nbParties, ignorees, budget
 
     ' 3. En-tetes.
     Set flux = CreateObject("ADODB.Stream")
@@ -93,10 +99,14 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     flux.Charset = "utf-8"
     flux.Open
     entetes = EntetesTransport(item)
-    If Len(entetes) > 0 Then
-        EcrireTexte flux, NettoyerEntetes(entetes, typeOrigine)
+    aFrom = False
+    If Len(entetes) > 0 Then entetesPropres = NettoyerEntetes(entetes, typeOrigine, aFrom)
+    If aFrom Then
+        EcrireTexte flux, entetesPropres
         If Len(typeOrigine) > 0 Then EcrireTexte flux, "X-SupMail-Type-Origine: " & typeOrigine & vbCrLf
     Else
+        ' Pas d'en-tetes d'origine, ou aucun champ From utilisable dedans : on reconstruit.
+        If Len(entetes) > 0 Then Journaliser "en-tetes d'origine inutilisables, en-tetes reconstruits"
         EcrireTexte flux, EntetesSynthetiques(item)
     End If
     EcrireTexte flux, ignorees
@@ -184,31 +194,61 @@ End Function
 ' Retire MIME-Version, Content-Type et Content-Transfer-Encoding (la macro reencode le corps)
 ' avec leurs lignes de continuation, ainsi que tout en-tete X-SupMail-* venu de l'exterieur
 ' (un expediteur ne doit pas pouvoir les falsifier). typeOrigine recoit l'ancien Content-Type.
-Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As String) As String
-    Dim lignes() As String, i As Long, ligne As String, nomChamp As String
-    Dim ignorer As Boolean, dansType As Boolean, resultat As String, p As Long
+' Les lignes qui ne sont pas des champs "Nom: valeur" (une banniere comme "Microsoft Mail
+' Internet Headers Version 2.0") sont retirees avec leurs continuations, et les lignes vides
+' du debut sont sautees : sinon supmail.exe refuserait le fichier. aFrom dit si un champ From
+' a ete garde ; s'il n'y en a pas, l'appelant reconstruit les en-tetes.
+Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As String, _
+                                 ByRef aFrom As Boolean) As String
+    Dim lignes() As String, i As Long, ligne As String, nomChamp As String, nomBrut As String
+    Dim ignorer As Boolean, dansType As Boolean, debut As Boolean, resultat As String, p As Long
 
     typeOrigine = ""
+    aFrom = False
+    debut = True
     brut = Replace(brut, vbCrLf, vbLf)
     lignes = Split(brut, vbLf)
     For i = LBound(lignes) To UBound(lignes)
         ligne = lignes(i)
-        If Len(ligne) = 0 Then Exit For                 ' fin des en-tetes
-        If Left$(ligne, 1) = " " Or Left$(ligne, 1) = vbTab Then
+        If Len(ligne) = 0 Then
+            If Not debut Then Exit For                  ' fin des en-tetes
+        ElseIf Left$(ligne, 1) = " " Or Left$(ligne, 1) = vbTab Then
+            debut = False
             If dansType Then typeOrigine = typeOrigine & " " & Trim$(ligne)
             If Not ignorer Then resultat = resultat & ligne & vbCrLf
         Else
+            debut = False
             p = InStr(ligne, ":")
-            nomChamp = ""
-            If p > 0 Then nomChamp = LCase$(Trim$(Left$(ligne, p - 1)))
-            dansType = (nomChamp = "content-type")
-            ignorer = dansType Or nomChamp = "mime-version" Or nomChamp = "content-transfer-encoding" _
-                      Or Left$(nomChamp, 10) = "x-supmail-"
-            If dansType Then typeOrigine = Trim$(Mid$(ligne, p + 1))
-            If Not ignorer Then resultat = resultat & ligne & vbCrLf
+            nomBrut = ""
+            If p > 1 Then nomBrut = RTrim$(Left$(ligne, p - 1))
+            If Not NomChampValide(nomBrut) Then
+                ignorer = True                          ' pas un champ : retire avec ses continuations
+                dansType = False
+            Else
+                ligne = nomBrut & Mid$(ligne, p)        ' "Nom : v" (forme ancienne) devient "Nom: v"
+                nomChamp = LCase$(nomBrut)
+                dansType = (nomChamp = "content-type")
+                ignorer = dansType Or nomChamp = "mime-version" Or nomChamp = "content-transfer-encoding" _
+                          Or Left$(nomChamp, 10) = "x-supmail-"
+                If dansType Then typeOrigine = Trim$(Mid$(ligne, Len(nomBrut) + 2))
+                If nomChamp = "from" Then aFrom = True
+                If Not ignorer Then resultat = resultat & ligne & vbCrLf
+            End If
         End If
     Next i
     NettoyerEntetes = resultat
+End Function
+
+' Nom de champ d'en-tete valide : caracteres ASCII visibles, sans ':' (RFC 5322).
+Private Function NomChampValide(ByVal nom As String) As Boolean
+    Dim i As Long, c As Long
+    NomChampValide = False
+    If Len(nom) = 0 Then Exit Function
+    For i = 1 To Len(nom)
+        c = AscW(Mid$(nom, i, 1))
+        If c < 33 Or c > 126 Or c = 58 Then Exit Function
+    Next i
+    NomChampValide = True
 End Function
 
 ' En-tetes reconstruits depuis les proprietes de l'element (quand les en-tetes d'origine manquent).
@@ -275,10 +315,16 @@ Illisible:
     LireCorps = False
 End Function
 
+' Taille approximative, en octets, de n octets une fois encodes en base64 avec des lignes CRLF.
+Private Function TailleEncodee(ByVal n As Double) As Double
+    TailleEncodee = Int((n + 2) / 3) * 4 * 78 / 76 + 200
+End Function
+
 ' Enregistre la piece jointe dans un fichier temporaire, ou l'ajoute a la liste des ignorees.
+' budget : place restante (en octets encodes) pour que le .eml reste sous TAILLE_MAX_EML.
 Private Sub PreparerPiece(ByVal pj As Object, ByRef parties() As PartieAExporter, ByRef nb As Long, _
-                          ByRef ignorees As String)
-    Dim nom As String, p As PartieAExporter
+                          ByRef ignorees As String, ByRef budget As Double)
+    Dim nom As String, p As PartieAExporter, estime As Double
     On Error GoTo Echec
     nom = pj.FileName
     If Len(nom) = 0 Then nom = pj.DisplayName
@@ -286,10 +332,12 @@ Private Sub PreparerPiece(ByVal pj As Object, ByRef parties() As PartieAExporter
         ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=type" & vbCrLf
         Exit Sub
     End If
-    If pj.Size > TAILLE_MAX_PJ Then
+    estime = TailleEncodee(pj.Size)
+    If pj.Size > TAILLE_MAX_PJ Or estime > budget Then
         ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=taille" & vbCrLf
         Exit Sub
     End If
+    budget = budget - estime
     p.Nom = nom
     p.TypeMime = ProprieteTexte(pj.PropertyAccessor, PR_ATTACH_MIME_TAG)
     If Len(p.TypeMime) = 0 Then p.TypeMime = "application/octet-stream"
@@ -305,8 +353,8 @@ End Sub
 
 ' Invitation a une reunion : Outlook l'a deja transformee, on regenere le fichier iCalendar.
 Private Sub PreparerInvitation(ByVal item As Object, ByRef parties() As PartieAExporter, ByRef nb As Long, _
-                               ByRef ignorees As String)
-    Dim rdv As Object, p As PartieAExporter
+                               ByRef ignorees As String, ByRef budget As Double)
+    Dim rdv As Object, p As PartieAExporter, estime As Double
     If Not (item.MessageClass Like "IPM.Schedule.Meeting.Request*") Then Exit Sub
     On Error GoTo Echec
     Set rdv = item.GetAssociatedAppointment(False)    ' False : rien n'est ajoute au calendrier
@@ -315,6 +363,13 @@ Private Sub PreparerInvitation(ByVal item As Object, ByRef parties() As PartieAE
     p.TypeMime = "text/calendar; method=REQUEST; charset=utf-8"
     p.CheminTemp = DossierTemp() & "\" & Hexa(16) & ".ics"
     rdv.SaveAs p.CheminTemp, ENREGISTRER_ICAL
+    estime = TailleEncodee(FileLen(p.CheminTemp))
+    If estime > budget Then
+        Kill p.CheminTemp
+        ignorees = ignorees & "X-SupMail-PJ-Ignoree: invitation.ics; raison=taille" & vbCrLf
+        Exit Sub
+    End If
+    budget = budget - estime
     parties(nb) = p
     nb = nb + 1
     Exit Sub

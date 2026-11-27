@@ -186,8 +186,41 @@ static void test_cli_surveiller_deja_en_cours(void)
     free(d);
 }
 
+/* Revue finale n°1 : « importer » ne traite tout de suite que les fichiers qu'il vient de copier,
+ * pas un fichier posé à la main dans depot/ (peut-être encore en cours de copie). */
+static void test_cli_importer_laisse_fichiers_a_la_main(void)
+{
+    char *d = mt_dossier_temp("cli_main");
+    char *depot = pf_joindre(d, "depot");
+    pf_creer_dossiers(depot);
+    char *a_la_main = pf_joindre(depot, "main.eml");
+    char *f01 = mt_chemin_fixture("01-texte-simple.eml");
+    pf_copier_fichier(f01, a_la_main);
+    mt_vieillir_fichier(a_la_main, 60);
+
+    char *source = mt_dossier_temp("cli_source");
+    char *dans_source = pf_joindre(source, "pj.eml");
+    char *f04 = mt_chemin_fixture("04-pieces-jointes.eml");
+    pf_copier_fichier(f04, dans_source);
+
+    const char *argv[] = { "supmail", "--donnees", d, "importer", source };
+    Resultat r = lancer(5, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "1 enregistr\xC3\xA9(s)") != NULL);
+    VERIFIER(pf_existe(a_la_main));
+    liberer(&r);
+    free(f04);
+    free(dans_source);
+    free(source);
+    free(f01);
+    free(a_la_main);
+    free(depot);
+    free(d);
+}
+
 void suite_cli(void)
 {
+    LANCER(test_cli_importer_laisse_fichiers_a_la_main);
     LANCER(test_cli_sans_commande);
     LANCER(test_cli_analyser);
     LANCER(test_cli_importer_puis_lister);

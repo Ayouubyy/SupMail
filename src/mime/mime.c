@@ -29,6 +29,7 @@ typedef struct {
     size_t       nb_pieces;
     size_t       capacite;
     size_t       nb_feuilles;
+    size_t       nb_entites;    /* feuilles + multiparts, borné par MIME_ENTITES_MAX */
 } Analyse;
 
 static int commence_par_insensible(const char *s, const char *prefixe)
@@ -303,6 +304,8 @@ static int analyser_multipart(Analyse *an, const char *corps, size_t n, const ch
 
 static int analyser_entite(Analyse *an, const BlocEntetes *h, const char *corps, size_t n, int profondeur)
 {
+    if (++an->nb_entites > MIME_ENTITES_MAX)
+        return SM_ERR_LIMITE;
     ValeurStructuree type;
     const char *ct = entetes_trouver(h, "Content-Type");
     if (parametres_analyser(an->a, ct ? ct : "text/plain; charset=us-ascii", &type,
@@ -361,7 +364,7 @@ int mime_analyser(const unsigned char *src, size_t n, Email **email)
         return code;
     }
 
-    Analyse an = { a, e, NULL, 0, 0, 0 };
+    Analyse an = { a, e, NULL, 0, 0, 0, 0 };
     int code_identite = remplir_identite(&an);
     if (code_identite != SM_OK) {
         arene_liberer(a);
