@@ -45,6 +45,11 @@ Private Const FLUX_BINAIRE As Long = 1         ' adTypeBinary
 Private Const FLUX_TEXTE As Long = 2           ' adTypeText
 Private Const ECRASER As Long = 2              ' adSaveCreateOverWrite
 
+' Resultats de SupMail_Capturer.
+Private Const CAPTURE_OK As Long = 0
+Private Const CAPTURE_IGNOREE As Long = 1
+Private Const CAPTURE_ECHEC As Long = 2
+
 ' Une piece jointe a exporter.
 Private Type PartieAExporter
     Nom As String
@@ -62,9 +67,12 @@ Private dossierBaseCalcule As String
 ' Points d'entree
 ' -----------------------------------------------------------------------------
 
-' Capture un element Outlook (MailItem ou MeetingItem). Les autres types sont ignores.
-Public Sub SupMail_Capturer(ByVal item As Object)
-    Dim typeItem As String
+' Capture un element Outlook (MailItem ou MeetingItem) ; les autres types sont ignores.
+' Renvoie CAPTURE_OK, CAPTURE_IGNOREE ou CAPTURE_ECHEC. Ne laisse jamais remonter d'erreur
+' vers Outlook : une erreur est journalisee, puis Resume Nettoyage quitte le gestionnaire
+' avant de retirer le .tmp et les fichiers de %TEMP%\SupMail.
+Public Function SupMail_Capturer(ByVal item As Object) As Long
+    Dim typeItem As String, etape As String, reussi As Boolean
     Dim depot As String, nom As String, chemin As String, cheminTemp As String
     Dim flux As Object
     Dim parties() As PartieAExporter, nbParties As Long
@@ -72,25 +80,33 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     Dim corps As String, html As String, corpsDisponible As Boolean
     Dim frontiere As String, entetes As String, typeOrigine As String
     Dim entetesPropres As String, aFrom As Boolean, budget As Double
-    Dim i As Long
+    Dim recu As Date, i As Long
 
+    SupMail_Capturer = CAPTURE_ECHEC
+    On Error GoTo Echec
+    etape = "type"
     typeItem = TypeName(item)
     If typeItem <> "MailItem" And typeItem <> "MeetingItem" Then
         Journaliser "element ignore (type " & typeItem & ")"
-        Exit Sub
+        SupMail_Capturer = CAPTURE_IGNOREE
+        Exit Function
     End If
 
-    On Error GoTo Echec
+    etape = "dossiers"
     depot = PreparerDossiers()
     nom = NomFichier(item.PropertyAccessor)
     chemin = depot & "\" & nom
     cheminTemp = chemin & ".tmp"
+    etape = "heure de reception"
+    recu = HeureReception(item)
 
     ' 1. Corps (illisible pour un e-mail chiffre).
+    etape = "corps"
     corpsDisponible = LireCorps(item, corps, html)
 
     ' 2. Pieces jointes : on decide ce qui sera exporte avant d'ecrire les en-tetes, dans la limite
     '    du budget de taille (corps compte large : 2 octets par caractere, puis base64, plus 64 Ko d'en-tetes).
+    etape = "pieces jointes"
     budget = TAILLE_MAX_EML - TailleEncodee((Len(corps) + Len(html)) * 2#) - 65536
     ReDim parties(0 To item.Attachments.Count + 1)
     nbParties = 0
@@ -100,6 +116,7 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     If typeItem = "MeetingItem" Then PreparerInvitation item, parties, nbParties, ignorees, budget
 
     ' 3. En-tetes.
+    etape = "en-tetes"
     Set flux = CreateObject("ADODB.Stream")
     flux.Type = FLUX_TEXTE
     flux.Charset = "utf-8"
@@ -123,12 +140,13 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     Else
         EcrireTexte flux, "X-SupMail-Type: mail" & vbCrLf
     End If
-    EcrireTexte flux, "X-SupMail-Recu: " & DateRfc5322(HeureReception(item)) & vbCrLf
+    EcrireTexte flux, "X-SupMail-Recu: " & DateRfc5322(recu) & vbCrLf
     frontiere = "=_SupMail_" & Hexa(16)
     EcrireTexte flux, "MIME-Version: 1.0" & vbCrLf
     EcrireTexte flux, "Content-Type: multipart/mixed; boundary=""" & frontiere & """" & vbCrLf & vbCrLf
 
     ' 4. Corps texte et HTML.
+    etape = "ecriture"
     If corpsDisponible Then
         EcrireTexte flux, "--" & frontiere & vbCrLf
         EcrireTexte flux, "Content-Type: multipart/alternative; boundary=""" & frontiere & "_alt""" & vbCrLf & vbCrLf
@@ -152,32 +170,63 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     EcrireTexte flux, "--" & frontiere & "--" & vbCrLf
 
     ' 6. Enregistrement sans BOM, puis renommage .tmp -> .eml.
+    etape = "enregistrement"
     SauverSansBom flux, cheminTemp
     Set flux = Nothing
     RenommerFichier cheminTemp, nom
-    NettoyerTemporaires parties, nbParties
-    Exit Sub
+    reussi = True
+    SupMail_Capturer = CAPTURE_OK
 
-Echec:
-    Journaliser "erreur " & Err.Number & " : " & Err.Description & " (type " & typeItem & ")"
+Nettoyage:
     On Error Resume Next
     If Not flux Is Nothing Then flux.Close
-    SupprimerFichier cheminTemp
+    If Not reussi Then SupprimerFichier cheminTemp
     NettoyerTemporaires parties, nbParties
-End Sub
+    Exit Function
 
-' Exporte les elements selectionnes dans Outlook (historique, e-mails recus Outlook ferme, essais).
+Echec:
+    ' Numero et etape seulement : la description d'une erreur peut citer un nom de fichier.
+    Journaliser "erreur " & Err.Number & " (etape " & etape & ", type " & typeItem & ")"
+    Resume Nettoyage
+End Function
+
+' Exporte les elements selectionnes dans Outlook (historique, autres dossiers, essais).
 Public Sub SupMail_ExporterSelection()
-    Dim selection As Object, i As Long, n As Long
+    Dim selection As Object, el As Object, i As Long, n As Long
+    Dim nbCaptures As Long, nbIgnores As Long, nbEchecs As Long
     On Error Resume Next
     Set selection = Application.ActiveExplorer.Selection
     If selection Is Nothing Then Exit Sub
-    For i = 1 To selection.Count
-        SupMail_Capturer selection.item(i)
-        n = n + 1
+    n = selection.Count
+    For i = 1 To n
+        Set el = Nothing
+        Set el = selection.item(i)
+        If el Is Nothing Then
+            nbEchecs = nbEchecs + 1
+        Else
+            Compter SupMail_Capturer(el), nbCaptures, nbIgnores, nbEchecs
+        End If
     Next i
-    Journaliser "exporter la selection : " & n & " element(s)"
+    Set el = Nothing
+    Journaliser "exporter la selection : " & Bilan(nbCaptures, nbIgnores, nbEchecs)
 End Sub
+
+' Ajoute le resultat d'une capture au bon compteur.
+Private Sub Compter(ByVal resultat As Long, ByRef nbCaptures As Long, ByRef nbIgnores As Long, _
+                    ByRef nbEchecs As Long)
+    Select Case resultat
+    Case CAPTURE_OK
+        nbCaptures = nbCaptures + 1
+    Case CAPTURE_IGNOREE
+        nbIgnores = nbIgnores + 1
+    Case Else
+        nbEchecs = nbEchecs + 1
+    End Select
+End Sub
+
+Private Function Bilan(ByVal nbCaptures As Long, ByVal nbIgnores As Long, ByVal nbEchecs As Long) As String
+    Bilan = nbCaptures & " capture(s), " & nbIgnores & " ignore(s), " & nbEchecs & " echec(s)"
+End Function
 
 ' -----------------------------------------------------------------------------
 ' En-tetes
@@ -398,6 +447,7 @@ Private Sub PreparerPiece(ByVal pj As Object, ByRef parties() As PartieAExporter
     nb = nb + 1
     Exit Sub
 Echec:
+    SupprimerFichier p.CheminTemp                     ' copie partielle eventuelle
     ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=erreur" & vbCrLf
 End Sub
 
@@ -424,6 +474,7 @@ Private Sub PreparerInvitation(ByVal item As Object, ByRef parties() As PartieAE
     nb = nb + 1
     Exit Sub
 Echec:
+    SupprimerFichier p.CheminTemp                     ' copie partielle eventuelle
     ignorees = ignorees & "X-SupMail-PJ-Ignoree: invitation.ics; raison=erreur" & vbCrLf
 End Sub
 
