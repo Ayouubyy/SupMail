@@ -20,7 +20,9 @@ typedef struct {
 } ListeFichiers;
 
 /* Fichiers ordinaires de dossier dont le nom finit par suffixe (casse ASCII ignorée).
- * Noms seuls, triés par strcmp. À libérer avec pf_liste_liberer. */
+ * Noms seuls, triés par strcmp. À libérer avec pf_liste_liberer.
+ * Dossier absent (ou parent absent) : SM_OK et liste vide, sous Windows comme sous POSIX ;
+ * l'appelant qui doit distinguer ce cas teste pf_existe avant. */
 int  pf_lister(const char *dossier, const char *suffixe, ListeFichiers *liste);
 void pf_liste_liberer(ListeFichiers *liste);
 

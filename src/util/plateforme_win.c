@@ -67,8 +67,11 @@ int pf_lister(const char *dossier, const char *suffixe, ListeFichiers *liste)
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(wmotif, &fd);
     free(wmotif);
-    if (h == INVALID_HANDLE_VALUE)
-        return GetLastError() == ERROR_FILE_NOT_FOUND ? SM_OK : SM_ERR_ES;
+    if (h == INVALID_HANDLE_VALUE) {
+        /* Dossier vide (sans même « . ») ou absent : liste vide, comme ENOENT sous POSIX. */
+        DWORD erreur = GetLastError();
+        return erreur == ERROR_FILE_NOT_FOUND || erreur == ERROR_PATH_NOT_FOUND ? SM_OK : SM_ERR_ES;
+    }
 
     size_t capacite = 0;
     int code = SM_OK;

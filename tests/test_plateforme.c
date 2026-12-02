@@ -55,6 +55,27 @@ static void test_pf_ecrire_lire_lister(void)
     free(d);
 }
 
+/* Revue : un dossier absent (ou dont le parent est absent) donne une liste vide, sous Windows
+ * comme sous POSIX. */
+static void test_pf_lister_dossier_absent(void)
+{
+    char *d = mt_dossier_temp("lister_absent");
+    char *absent = pf_joindre(d, "absent");
+    char *sous_absent = pf_joindre(absent, "sous");
+    ListeFichiers l;
+    l.nb = 99;
+    VERIFIER_EGAL_ENTIER(pf_lister(absent, ".eml", &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    pf_liste_liberer(&l);
+    l.nb = 99;
+    VERIFIER_EGAL_ENTIER(pf_lister(sous_absent, ".eml", &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    pf_liste_liberer(&l);
+    free(sous_absent);
+    free(absent);
+    free(d);
+}
+
 static void test_pf_lire_taille_max(void)
 {
     char *d = mt_dossier_temp("taille_max");
@@ -208,6 +229,7 @@ static void test_journal_format(void)
 void suite_plateforme(void)
 {
     LANCER(test_pf_ecrire_lire_lister);
+    LANCER(test_pf_lister_dossier_absent);
     LANCER(test_pf_lire_taille_max);
     LANCER(test_pf_renommer_atomique);
     LANCER(test_pf_supprimer_absent);
