@@ -32,6 +32,10 @@ int mt_vieillir_fichier(const char *chemin, int64_t secondes);
  * Windows : _wputenv_s, donc visible par _wgetenv. Renvoie 0 si tout va bien. */
 int mt_definir_env(const char *nom, const char *valeur);
 
+/* POSIX : crée le lien symbolique lien → cible (cible peut ne pas exister). Windows : -1 (le test
+ * concerné ne vaut que sous POSIX). */
+int mt_lien_symbolique(const char *cible, const char *lien);
+
 /* Met le fichier en lecture seule (attribut Windows / chmod 444). */
 int mt_lecture_seule(const char *chemin);
 

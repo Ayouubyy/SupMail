@@ -150,9 +150,24 @@ int pf_copier_fichier(const char *source, const char *dest)
     return ok ? SM_OK : SM_ERR_ES;
 }
 
+/* rename() écrase la cible : vérifier puis renommer laisserait une fenêtre où un fichier créé
+ * entre-temps serait perdu. link() échoue (EEXIST) si la cible existe, quelle qu'elle soit (même
+ * un lien symbolique cassé, que stat() ne voit pas) : la vérification et la création du nouveau
+ * nom sont donc une seule opération atomique. On retire ensuite l'ancien nom. */
 int pf_renommer(const char *ancien, const char *nouveau)
 {
-    if (pf_existe(nouveau))
+    if (link(ancien, nouveau) == 0) {
+        if (unlink(ancien) == 0)
+            return SM_OK;
+        unlink(nouveau);   /* l'ancien nom n'a pas pu être retiré : on revient à l'état de départ */
+        return SM_ERR_ES;
+    }
+    /* Système de fichiers sans liens physiques (FAT, certains montages réseau) : on se contente de
+     * l'ancienne méthode, non atomique. Toute autre erreur (EEXIST compris) est un refus. */
+    if (errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENOSYS)
+        return SM_ERR_ES;
+    struct stat st;
+    if (lstat(nouveau, &st) == 0 || errno != ENOENT)
         return SM_ERR_ES;
     return rename(ancien, nouveau) == 0 ? SM_OK : SM_ERR_ES;
 }

@@ -5,6 +5,7 @@
 #else
 #define _POSIX_C_SOURCE 200809L
 #include <sys/stat.h>
+#include <unistd.h>
 #include <utime.h>
 #endif
 
@@ -60,6 +61,17 @@ int mt_definir_env(const char *nom, const char *valeur)
     return r;
 #else
     return valeur != NULL ? setenv(nom, valeur, 1) : unsetenv(nom);
+#endif
+}
+
+int mt_lien_symbolique(const char *cible, const char *lien)
+{
+#if defined(_WIN32)
+    (void)cible;
+    (void)lien;
+    return -1;
+#else
+    return symlink(cible, lien);
 #endif
 }
 

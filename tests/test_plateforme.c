@@ -118,6 +118,25 @@ static void test_pf_renommer_atomique(void)
     free(d);
 }
 
+/* Revue : sous POSIX, « vérifier puis renommer » laissait une fenêtre où une cible créée entre-temps
+ * était écrasée. Un lien symbolique cassé le montre sans course : stat() ne le voit pas, rename()
+ * l'écrase. Le renommage doit refuser toute cible qui existe déjà, quelle qu'elle soit. */
+static void test_pf_renommer_cible_lien_casse(void)
+{
+#if !defined(_WIN32)
+    char *d = mt_dossier_temp("renommer_lien");
+    ecrire(d, "src.eml", "source");
+    char *src = pf_joindre(d, "src.eml");
+    char *lien = pf_joindre(d, "lien.eml");
+    VERIFIER_EGAL_ENTIER(mt_lien_symbolique("nulle-part", lien), 0);
+    VERIFIER_EGAL_ENTIER(pf_renommer(src, lien), SM_ERR_ES);
+    VERIFIER(pf_existe(src));
+    free(lien);
+    free(src);
+    free(d);
+#endif
+}
+
 static void test_pf_supprimer_absent(void)
 {
     char *d = mt_dossier_temp("supprimer");
@@ -246,6 +265,7 @@ void suite_plateforme(void)
     LANCER(test_pf_lister_dossier_absent);
     LANCER(test_pf_lire_taille_max);
     LANCER(test_pf_renommer_atomique);
+    LANCER(test_pf_renommer_cible_lien_casse);
     LANCER(test_pf_supprimer_absent);
     LANCER(test_pf_noms_accentues);
     LANCER(test_pf_verrou_exclusif);
