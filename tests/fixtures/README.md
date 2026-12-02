@@ -18,7 +18,8 @@ Correspondance entre les en-têtes et parties écrits par `capture/SupMailCaptur
 | `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC à la seconde, lu dans `PR_MESSAGE_DELIVERY_TIME`) | `SupMail_Capturer`, `HeureReception`, `DateRfc5322` | 07, 08, 09 |
 | `Content-Type: multipart/mixed; boundary="=_SupMail_<16 hex>"` | `SupMail_Capturer`, `Hexa` | 07, 08, 09 |
 | `multipart/alternative` de frontière `<frontière>_alt` : `text/plain` puis `text/html`, UTF-8, base64 | `SupMail_Capturer`, `Base64Utf8` | 07, 08 (texte seul : 09) |
-| Pièce jointe : type MIME annoncé, `Content-Disposition: attachment\|inline; filename="…"` (mot encodé `=?UTF-8?B?…?=` si accents), `Content-ID`, base64 | `EcrirePiece`, `NomParametre`, `Base64Fichier` | 07 |
+| Pièce jointe : type MIME annoncé (`PR_ATTACH_MIME_TAG`, sinon d'après l'extension), `Content-Disposition: attachment\|inline; filename="…"` (mot encodé `=?UTF-8?B?…?=` si accents ; `inline` seulement si le HTML cite `cid:<id>` ou si Outlook cache la pièce), `Content-ID` s'il existe, base64 | `PreparerPiece`, `TypeSelonExtension`, `EcrirePiece`, `NomParametre`, `Base64Fichier` | 07 |
+| Élément Outlook joint (« Transférer comme pièce jointe ») : fichier `.msg` (format Outlook, pas RFC 822), nommé d'après son titre, en `application/vnd.ms-outlook` | `PreparerPiece`, `NomElementInclus` | aucune |
 | `invitation.ics` en `text/calendar; method=REQUEST; charset=utf-8` | `PreparerInvitation`, `EcrirePiece` | 08 |
 
 `X-SupMail-Corps: indisponible` n'apparaît dans aucune fixture : l'analyseur ne le lit pas en phase 1

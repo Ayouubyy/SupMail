@@ -32,6 +32,7 @@ Private Const PR_TRANSPORT_MESSAGE_HEADERS As String = "http://schemas.microsoft
 Private Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
 Private Const PR_ATTACH_MIME_TAG As String = "http://schemas.microsoft.com/mapi/proptag/0x370E001F"
 Private Const PR_ATTACH_CONTENT_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
+Private Const PR_ATTACHMENT_HIDDEN As String = "http://schemas.microsoft.com/mapi/proptag/0x7FFE000B"
 ' Dates (PT_SYSTIME) : PropertyAccessor.GetProperty les rend deja en UTC, a la seconde.
 Private Const PR_MESSAGE_DELIVERY_TIME As String = "http://schemas.microsoft.com/mapi/proptag/0x0E060040"
 Private Const PR_CLIENT_SUBMIT_TIME As String = "http://schemas.microsoft.com/mapi/proptag/0x00390040"
@@ -40,6 +41,8 @@ Private Const PJ_PAR_VALEUR As Long = 1        ' olByValue
 Private Const PJ_ELEMENT_INCLUS As Long = 5    ' olEmbeddeditem
 Private Const FORMAT_TEXTE_BRUT As Long = 1    ' olFormatPlain
 Private Const ENREGISTRER_ICAL As Long = 8      ' olICal
+' Type annonce d'un element Outlook joint (fichier .msg).
+Private Const TYPE_MSG_OUTLOOK As String = "application/vnd.ms-outlook"
 
 Private Const FLUX_BINAIRE As Long = 1         ' adTypeBinary
 Private Const FLUX_TEXTE As Long = 2           ' adTypeText
@@ -55,6 +58,7 @@ Private Type PartieAExporter
     Nom As String
     TypeMime As String
     ContentId As String
+    EnLigne As Boolean
     CheminTemp As String
 End Type
 
@@ -111,7 +115,7 @@ Public Function SupMail_Capturer(ByVal item As Object) As Long
     ReDim parties(0 To item.Attachments.Count + 1)
     nbParties = 0
     For i = 1 To item.Attachments.Count
-        PreparerPiece item.Attachments.item(i), parties, nbParties, ignorees, budget
+        PreparerPiece item.Attachments.item(i), html, parties, nbParties, ignorees, budget
     Next i
     If typeItem = "MeetingItem" Then PreparerInvitation item, parties, nbParties, ignorees, budget
 
@@ -421,8 +425,9 @@ End Function
 
 ' Enregistre la piece jointe dans un fichier temporaire, ou l'ajoute a la liste des ignorees.
 ' budget : place restante (en octets encodes) pour que le .eml reste sous TAILLE_MAX_EML.
-Private Sub PreparerPiece(ByVal pj As Object, ByRef parties() As PartieAExporter, ByRef nb As Long, _
-                          ByRef ignorees As String, ByRef budget As Double)
+' html : corps HTML du message, pour savoir si la piece y est affichee.
+Private Sub PreparerPiece(ByVal pj As Object, ByRef html As String, ByRef parties() As PartieAExporter, _
+                          ByRef nb As Long, ByRef ignorees As String, ByRef budget As Double)
     Dim nom As String, p As PartieAExporter, estime As Double
     On Error GoTo Echec
     nom = pj.FileName
@@ -431,18 +436,41 @@ Private Sub PreparerPiece(ByVal pj As Object, ByRef parties() As PartieAExporter
         ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=type" & vbCrLf
         Exit Sub
     End If
-    estime = TailleEncodee(pj.Size)
-    If pj.Size > TAILLE_MAX_PJ Or estime > budget Then
+    If pj.Size > TAILLE_MAX_PJ Or TailleEncodee(pj.Size) > budget Then
+        ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=taille" & vbCrLf
+        Exit Sub
+    End If
+    If pj.Type = PJ_ELEMENT_INCLUS Then
+        ' Element Outlook joint ("Transferer comme piece jointe") : SaveAsFile ecrit un .msg, format
+        ' Outlook et non RFC 822. Le nom et le type le disent, pour que l'analyse ne prenne pas ce
+        ' fichier OLE pour un ancien document Office.
+        p.Nom = NomElementInclus(nom)
+        p.TypeMime = TYPE_MSG_OUTLOOK
+    Else
+        p.Nom = nom
+        p.TypeMime = UneLigne(ProprieteTexte(pj.PropertyAccessor, PR_ATTACH_MIME_TAG))
+        If Len(p.TypeMime) = 0 Then p.TypeMime = TypeSelonExtension(nom)
+    End If
+    ' En ligne seulement si le HTML affiche la piece (cid:...) ou si Outlook la cache ; une vraie
+    ' piece jointe qui porte un Content-ID reste "attachment".
+    p.ContentId = UneLigne(ProprieteTexte(pj.PropertyAccessor, PR_ATTACH_CONTENT_ID))
+    If Left$(p.ContentId, 1) = "<" And Right$(p.ContentId, 1) = ">" Then
+        p.ContentId = Mid$(p.ContentId, 2, Len(p.ContentId) - 2)
+    End If
+    p.EnLigne = ProprieteVraie(pj.PropertyAccessor, PR_ATTACHMENT_HIDDEN)
+    If Len(p.ContentId) > 0 Then
+        If InStr(1, html, "cid:" & p.ContentId, vbTextCompare) > 0 Then p.EnLigne = True
+    End If
+    p.CheminTemp = DossierTemp() & "\" & Hexa(16) & ".bin"
+    pj.SaveAsFile p.CheminTemp
+    ' Budget compte sur le fichier ecrit (un .msg peut etre plus gros que pj.Size).
+    estime = TailleEncodee(TailleFichier(p.CheminTemp))
+    If estime > budget Then
+        SupprimerFichier p.CheminTemp
         ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=taille" & vbCrLf
         Exit Sub
     End If
     budget = budget - estime
-    p.Nom = nom
-    p.TypeMime = ProprieteTexte(pj.PropertyAccessor, PR_ATTACH_MIME_TAG)
-    If Len(p.TypeMime) = 0 Then p.TypeMime = "application/octet-stream"
-    p.ContentId = ProprieteTexte(pj.PropertyAccessor, PR_ATTACH_CONTENT_ID)
-    p.CheminTemp = DossierTemp() & "\" & Hexa(16) & ".bin"
-    pj.SaveAsFile p.CheminTemp
     parties(nb) = p
     nb = nb + 1
     Exit Sub
@@ -450,6 +478,73 @@ Echec:
     SupprimerFichier p.CheminTemp                     ' copie partielle eventuelle
     ignorees = ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(nom) & "; raison=erreur" & vbCrLf
 End Sub
+
+' Type annonce d'apres l'extension, quand Outlook n'en donne pas (PR_ATTACH_MIME_TAG vide).
+' Ce n'est qu'un type declare : le vrai type est verifie plus tard sur les octets du fichier.
+Private Function TypeSelonExtension(ByVal nom As String) As String
+    Dim p As Long, ext As String
+    p = InStrRev(nom, ".")
+    If p > 0 Then ext = LCase$(Mid$(nom, p + 1))
+    Select Case ext
+    Case "pdf"
+        TypeSelonExtension = "application/pdf"
+    Case "docx"
+        TypeSelonExtension = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    Case "xlsx"
+        TypeSelonExtension = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    Case "pptx"
+        TypeSelonExtension = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    Case "doc"
+        TypeSelonExtension = "application/msword"
+    Case "xls"
+        TypeSelonExtension = "application/vnd.ms-excel"
+    Case "ppt"
+        TypeSelonExtension = "application/vnd.ms-powerpoint"
+    Case "odt"
+        TypeSelonExtension = "application/vnd.oasis.opendocument.text"
+    Case "zip"
+        TypeSelonExtension = "application/zip"
+    Case "rar"
+        TypeSelonExtension = "application/vnd.rar"
+    Case "7z"
+        TypeSelonExtension = "application/x-7z-compressed"
+    Case "exe"
+        TypeSelonExtension = "application/x-msdownload"
+    Case "msg"
+        TypeSelonExtension = TYPE_MSG_OUTLOOK
+    Case "png"
+        TypeSelonExtension = "image/png"
+    Case "jpg", "jpeg"
+        TypeSelonExtension = "image/jpeg"
+    Case "gif"
+        TypeSelonExtension = "image/gif"
+    Case "txt"
+        TypeSelonExtension = "text/plain"
+    Case "csv"
+        TypeSelonExtension = "text/csv"
+    Case "htm", "html"
+        TypeSelonExtension = "text/html"
+    Case "ics"
+        TypeSelonExtension = "text/calendar"
+    Case Else
+        TypeSelonExtension = "application/octet-stream"
+    End Select
+End Function
+
+' Nom d'un element Outlook joint : son titre, sans les caracteres interdits dans un nom de
+' fichier, avec l'extension .msg.
+Private Function NomElementInclus(ByVal titre As String) As String
+    Dim i As Long, c As String, s As String
+    For i = 1 To Len(titre)
+        c = Mid$(titre, i, 1)
+        If InStr("\/:*?""<>|", c) > 0 Or (AscW(c) >= 0 And AscW(c) < 32) Then c = "_"
+        s = s & c
+    Next i
+    s = Trim$(s)
+    If Len(s) = 0 Then s = "element"
+    If LCase$(Right$(s, 4)) <> ".msg" Then s = s & ".msg"
+    NomElementInclus = s
+End Function
 
 ' Invitation a une reunion : Outlook l'a deja transformee, on regenere le fichier iCalendar.
 Private Sub PreparerInvitation(ByVal item As Object, ByRef parties() As PartieAExporter, ByRef nb As Long, _
@@ -481,12 +576,12 @@ End Sub
 Private Sub EcrirePiece(ByVal flux As Object, ByVal frontiere As String, ByRef p As PartieAExporter)
     EcrireTexte flux, "--" & frontiere & vbCrLf
     EcrireTexte flux, "Content-Type: " & p.TypeMime & vbCrLf
-    If Len(p.ContentId) > 0 Then
+    If p.EnLigne Then
         EcrireTexte flux, "Content-Disposition: inline; filename=" & NomParametre(p.Nom) & vbCrLf
-        EcrireTexte flux, "Content-ID: <" & p.ContentId & ">" & vbCrLf
     Else
         EcrireTexte flux, "Content-Disposition: attachment; filename=" & NomParametre(p.Nom) & vbCrLf
     End If
+    If Len(p.ContentId) > 0 Then EcrireTexte flux, "Content-ID: <" & p.ContentId & ">" & vbCrLf
     EcrireTexte flux, "Content-Transfer-Encoding: base64" & vbCrLf & vbCrLf
     EcrireTexte flux, Base64Fichier(p.CheminTemp) & vbCrLf
 End Sub
@@ -715,6 +810,24 @@ Private Function ProprieteTexte(ByVal pa As Object, ByVal propriete As String) A
     Else
         ProprieteTexte = CStr(v)
     End If
+End Function
+
+' Propriete booleenne MAPI ; False si elle manque.
+Private Function ProprieteVraie(ByVal pa As Object, ByVal propriete As String) As Boolean
+    Dim v As Variant
+    ProprieteVraie = False
+    On Error GoTo Absente
+    v = pa.GetProperty(propriete)
+    If VarType(v) = vbBoolean Then ProprieteVraie = v
+    Exit Function
+Absente:
+    ProprieteVraie = False
+End Function
+
+' Valeur sur une seule ligne (CR et LF remplaces par des espaces) : une valeur venue de
+' l'expediteur ne doit pas pouvoir ajouter un en-tete.
+Private Function UneLigne(ByVal s As String) As String
+    UneLigne = Trim$(Replace(Replace(s, vbCr, " "), vbLf, " "))
 End Function
 
 Private Function Deux(ByVal n As Long) As String
