@@ -218,8 +218,28 @@ static void test_cli_importer_laisse_fichiers_a_la_main(void)
     free(d);
 }
 
+/* Revue : SUPMAIL_DONNEES avec un chemin accentué (lu en UTF-8, pas dans la page de code ANSI). */
+static void test_cli_variable_donnees_accentuee(void)
+{
+    char *base = mt_dossier_temp("cli_env");
+    char *donnees = pf_joindre(base, "Donn\xC3\xA9" "es \xC3\xA9t\xC3\xA9");
+    VERIFIER_EGAL_ENTIER(mt_definir_env("SUPMAIL_DONNEES", donnees), 0);
+    const char *argv[] = { "supmail", "lister" };
+    Resultat r = lancer(2, argv);
+    VERIFIER_EGAL_ENTIER(mt_definir_env("SUPMAIL_DONNEES", NULL), 0);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "");
+    char *bd = pf_joindre(donnees, "supmail.db");
+    VERIFIER(pf_existe(bd));
+    free(bd);
+    liberer(&r);
+    free(donnees);
+    free(base);
+}
+
 void suite_cli(void)
 {
+    LANCER(test_cli_variable_donnees_accentuee);
     LANCER(test_cli_importer_laisse_fichiers_a_la_main);
     LANCER(test_cli_sans_commande);
     LANCER(test_cli_analyser);

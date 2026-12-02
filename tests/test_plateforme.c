@@ -200,6 +200,20 @@ static void test_pf_divers(void)
     free(j);
 }
 
+/* Revue : une variable d'environnement accentuée est lue en UTF-8 (sous Windows, getenv donnerait
+ * la page de code ANSI). */
+static void test_pf_variable_env(void)
+{
+    VERIFIER_EGAL_ENTIER(mt_definir_env("SUPMAIL_TEST_ENV", "C:\\Donn\xC3\xA9" "es\\\xC3\xA9t\xC3\xA9"), 0);
+    char *v = pf_variable_env("SUPMAIL_TEST_ENV");
+    VERIFIER_EGAL_TEXTE(v, "C:\\Donn\xC3\xA9" "es\\\xC3\xA9t\xC3\xA9");
+    free(v);
+    VERIFIER_EGAL_ENTIER(mt_definir_env("SUPMAIL_TEST_ENV", NULL), 0);
+    v = pf_variable_env("SUPMAIL_TEST_ENV");
+    VERIFIER(v == NULL);
+    free(v);
+}
+
 static void test_journal_format(void)
 {
     char *d = mt_dossier_temp("journal");
@@ -236,5 +250,6 @@ void suite_plateforme(void)
     LANCER(test_pf_noms_accentues);
     LANCER(test_pf_verrou_exclusif);
     LANCER(test_pf_divers);
+    LANCER(test_pf_variable_env);
     LANCER(test_journal_format);
 }

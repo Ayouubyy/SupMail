@@ -60,9 +60,13 @@ static char *dossier_donnees(const char *option)
 {
     if (option != NULL)
         return pf_joindre(option, "");
-    const char *env = getenv("SUPMAIL_DONNEES");
-    if (env != NULL && env[0] != '\0')
-        return pf_joindre(env, "");
+    char *env = pf_variable_env("SUPMAIL_DONNEES");   /* UTF-8, même sous Windows */
+    if (env != NULL && env[0] != '\0') {
+        char *r = pf_joindre(env, "");
+        free(env);
+        return r;
+    }
+    free(env);
     char *defaut = NULL;
     pf_dossier_donnees_defaut(&defaut);
     return defaut;

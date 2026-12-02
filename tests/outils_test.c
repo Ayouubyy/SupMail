@@ -49,6 +49,20 @@ int mt_vieillir_fichier(const char *chemin, int64_t secondes)
 #endif
 }
 
+int mt_definir_env(const char *nom, const char *valeur)
+{
+#if defined(_WIN32)
+    wchar_t *wn = large(nom);
+    wchar_t *wv = large(valeur != NULL ? valeur : "");   /* valeur vide : variable retirée */
+    int r = (wn != NULL && wv != NULL && _wputenv_s(wn, wv) == 0) ? 0 : -1;
+    free(wn);
+    free(wv);
+    return r;
+#else
+    return valeur != NULL ? setenv(nom, valeur, 1) : unsetenv(nom);
+#endif
+}
+
 int mt_lecture_seule(const char *chemin)
 {
 #if defined(_WIN32)

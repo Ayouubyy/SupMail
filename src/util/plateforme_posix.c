@@ -205,6 +205,12 @@ int pf_dossier_donnees_defaut(char **chemin)
     return *chemin ? SM_OK : SM_ERR_MEMOIRE;
 }
 
+char *pf_variable_env(const char *nom)
+{
+    const char *v = getenv(nom);
+    return v != NULL ? strdup(v) : NULL;
+}
+
 void pf_dormir_ms(unsigned ms)
 {
     struct timespec t = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };

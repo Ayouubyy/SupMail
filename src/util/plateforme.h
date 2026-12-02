@@ -51,6 +51,11 @@ char *pf_joindre(const char *a, const char *b);
 /* %LOCALAPPDATA%\SupMail, ou $XDG_DATA_HOME/supmail, ou ~/.local/share/supmail. malloc. */
 int pf_dossier_donnees_defaut(char **chemin);
 
+/* Valeur de la variable d'environnement nom, en UTF-8 (malloc) ; NULL si elle est absente.
+ * Windows : lue avec _wgetenv, car getenv la donnerait dans la page de code ANSI et un chemin
+ * accentué (« C:\Données ») ne serait plus de l'UTF-8 valide. */
+char *pf_variable_env(const char *nom);
+
 int64_t  pf_maintenant(void);           /* secondes UTC */
 void     pf_dormir_ms(unsigned ms);
 uint32_t pf_aleatoire32(void);          /* générateur du système, sinon heure + compteur */

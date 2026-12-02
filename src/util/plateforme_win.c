@@ -275,6 +275,16 @@ int pf_dossier_donnees_defaut(char **chemin)
     return *chemin ? SM_OK : SM_ERR_MEMOIRE;
 }
 
+char *pf_variable_env(const char *nom)
+{
+    wchar_t *wnom = large(nom);
+    if (wnom == NULL)
+        return NULL;
+    const wchar_t *w = _wgetenv(wnom);
+    free(wnom);
+    return w != NULL ? etroit(w) : NULL;
+}
+
 /* ---- Divers ---- */
 
 void pf_dormir_ms(unsigned ms)
