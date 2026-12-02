@@ -76,7 +76,9 @@ typedef struct {
     size_t       nb_alertes;
 } FicheEmail;
 
-/* Ouvre (et crée au besoin, schéma v1) la base. SM_ERR_BD si la base vient d'une version plus récente. */
+/* Ouvre la base, la crée au besoin et applique les étapes de schéma qui manquent (migrations.h),
+ * même si un autre processus la crée au même moment. SM_ERR_BD si la base vient d'une version
+ * plus récente. */
 int  stockage_ouvrir(Stockage **s, const char *chemin_bd);
 void stockage_fermer(Stockage *s);   /* accepte NULL */
 

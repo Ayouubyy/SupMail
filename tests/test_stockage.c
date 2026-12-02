@@ -2,6 +2,7 @@
 #include "mini_test.h"
 #include "outils_test.h"
 #include "sqlite3.h"
+#include "storage/migrations.h"
 #include "storage/stockage.h"
 #include "util/arene.h"
 #include "util/erreurs.h"
@@ -255,6 +256,72 @@ static void test_stockage_version_future(void)
     free(chemin);
 }
 
+static void executer_sql(const char *chemin, const char *sql)
+{
+    sqlite3 *bd = NULL;
+    VERIFIER_EGAL_ENTIER(sqlite3_open(chemin, &bd), SQLITE_OK);
+    VERIFIER_EGAL_ENTIER(sqlite3_exec(bd, sql, NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(bd);
+}
+
+/* Revue : deux processus créent la même base neuve. Le second a lu user_version = 0 avant que le
+ * premier ne valide ; quand il obtient le verrou, les tables existent déjà. Ce test reproduit cet
+ * état (tables présentes, user_version encore à 0) : l'ouverture doit réussir quand même. */
+static void test_stockage_creation_concurrente(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_concurrente", &chemin);
+    stockage_fermer(s);
+    executer_sql(chemin, "PRAGMA user_version = 0");
+    s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, chemin), SM_OK);
+    stockage_fermer(s);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 1);
+
+    /* Deux connexions ouvertes l'une après l'autre sur une base neuve. */
+    char *d = mt_dossier_temp("bd_deux");
+    char *c2 = pf_joindre(d, "supmail.db");
+    Stockage *s1 = NULL, *s2 = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s1, c2), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s2, c2), SM_OK);
+    stockage_fermer(s1);
+    stockage_fermer(s2);
+    free(c2);
+    free(d);
+    free(chemin);
+}
+
+/* Les migrations s'appliquent par étapes, en une transaction : une base v1 passe en v2 sans
+ * rejouer l'étape 1 ; une étape qui échoue annule tout. (La v2 réelle arrive en phase 3.) */
+static void test_stockage_migrations_par_etapes(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_migration", &chemin);
+    stockage_fermer(s);
+
+    sqlite3 *bd = NULL;
+    VERIFIER_EGAL_ENTIER(sqlite3_open(chemin, &bd), SQLITE_OK);
+    /* L'étape 1 échouerait si elle était rejouée : la table emails existe déjà. */
+    const EtapeMigration ratee[] = {
+        { 1, "CREATE TABLE emails (x INTEGER);" },
+        { 2, "CREATE TABLE essai_a (x INTEGER); CREATE TABLE emails (y INTEGER);" },
+    };
+    VERIFIER_EGAL_ENTIER(migrations_appliquer(bd, ratee, 2), SM_ERR_BD);
+    const EtapeMigration bonnes[] = {
+        { 1, "CREATE TABLE emails (x INTEGER);" },
+        { 2, "CREATE TABLE essai_v2 (x INTEGER);" },
+    };
+    VERIFIER_EGAL_ENTIER(migrations_appliquer(bd, bonnes, 2), SM_OK);
+    VERIFIER_EGAL_ENTIER(migrations_appliquer(bd, bonnes, 2), SM_OK);   /* déjà à jour : rien */
+    VERIFIER_EGAL_ENTIER(migrations_appliquer(bd, bonnes, 1), SM_ERR_BD);   /* base plus récente */
+    sqlite3_close(bd);
+
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 2);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'essai_a'"), 0);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'essai_v2'"), 1);
+    free(chemin);
+}
+
 static void test_stockage_verrou_delai(void)
 {
     char *chemin;
@@ -282,5 +349,7 @@ void suite_stockage(void)
     LANCER(test_stockage_atomicite);
     LANCER(test_stockage_reouverture);
     LANCER(test_stockage_version_future);
+    LANCER(test_stockage_creation_concurrente);
+    LANCER(test_stockage_migrations_par_etapes);
     LANCER(test_stockage_verrou_delai);
 }

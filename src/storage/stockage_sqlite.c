@@ -5,20 +5,20 @@
  */
 #include "storage/stockage.h"
 #include "sqlite3.h"
+#include "storage/migrations.h"
 #include "util/erreurs.h"
 #include "util/plateforme.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define VERSION_SCHEMA 1
 
 struct Stockage {
     sqlite3 *bd;
 };
 
 static const char *const SCHEMA_V1 =
-    "CREATE TABLE emails ("
+    "CREATE TABLE IF NOT EXISTS emails ("
     "  id             INTEGER PRIMARY KEY,"
     "  message_id     TEXT    NOT NULL DEFAULT '',"
     "  empreinte      TEXT    NOT NULL,"
@@ -34,7 +34,7 @@ static const char *const SCHEMA_V1 =
     "  cree_le        INTEGER NOT NULL,"
     "  UNIQUE (message_id, empreinte)"
     ");"
-    "CREATE TABLE pieces_jointes ("
+    "CREATE TABLE IF NOT EXISTS pieces_jointes ("
     "  id           INTEGER PRIMARY KEY,"
     "  email_id     INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,"
     "  nom          TEXT NOT NULL,"
@@ -44,7 +44,7 @@ static const char *const SCHEMA_V1 =
     "  verdict      TEXT NOT NULL DEFAULT 'non_analyse',"
     "  raison_rejet TEXT"
     ");"
-    "CREATE TABLE alertes_securite ("
+    "CREATE TABLE IF NOT EXISTS alertes_securite ("
     "  id       INTEGER PRIMARY KEY,"
     "  email_id INTEGER REFERENCES emails(id) ON DELETE CASCADE,"
     "  couche   TEXT NOT NULL,"
@@ -53,9 +53,13 @@ static const char *const SCHEMA_V1 =
     "  detail   TEXT,"
     "  date     INTEGER NOT NULL"
     ");"
-    "CREATE INDEX idx_pj_email ON pieces_jointes(email_id);"
-    "CREATE INDEX idx_alertes_email ON alertes_securite(email_id);"
-    "PRAGMA user_version = 1;";
+    "CREATE INDEX IF NOT EXISTS idx_pj_email ON pieces_jointes(email_id);"
+    "CREATE INDEX IF NOT EXISTS idx_alertes_email ON alertes_securite(email_id);";
+
+/* Étapes du schéma, dans l'ordre (voir migrations.h). Phase 3 : ajouter { 2, SCHEMA_V2 }. */
+static const EtapeMigration ETAPES[] = {
+    { 1, SCHEMA_V1 },
+};
 
 static int executer(sqlite3 *bd, const char *sql)
 {
@@ -74,6 +78,41 @@ static int lire_entier(sqlite3 *bd, const char *sql, long long *valeur)
     return code;
 }
 
+int migrations_appliquer(sqlite3 *bd, const EtapeMigration *etapes, size_t nb)
+{
+    long long cible = nb > 0 ? etapes[nb - 1].version : 0;
+    long long version = -1;
+    if (lire_entier(bd, "PRAGMA user_version", &version) != SM_OK)
+        return SM_ERR_BD;
+    if (version == cible)
+        return SM_OK;                        /* cas courant : rien à écrire */
+    if (version > cible)
+        return SM_ERR_BD;                    /* base créée par une version plus récente de SupMail */
+
+    if (executer(bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    /* Relue sous le verrou d'écriture : un autre processus a pu créer ou migrer la base entre la
+     * première lecture et l'obtention du verrou (deux « supmail » lancés en même temps). */
+    int code = lire_entier(bd, "PRAGMA user_version", &version);
+    if (code == SM_OK && version > cible)
+        code = SM_ERR_BD;
+    for (size_t i = 0; code == SM_OK && i < nb; i++) {
+        if (etapes[i].version <= version)
+            continue;
+        code = executer(bd, etapes[i].sql);
+        if (code == SM_OK) {
+            char pragma[48];   /* entier de notre propre table, jamais une donnée d'e-mail */
+            snprintf(pragma, sizeof pragma, "PRAGMA user_version = %d", etapes[i].version);
+            code = executer(bd, pragma);
+        }
+    }
+    if (code == SM_OK)
+        code = executer(bd, "COMMIT");
+    if (code != SM_OK)
+        executer(bd, "ROLLBACK");
+    return code;
+}
+
 int stockage_ouvrir(Stockage **s, const char *chemin_bd)
 {
     *s = NULL;
@@ -83,24 +122,11 @@ int stockage_ouvrir(Stockage **s, const char *chemin_bd)
         return SM_ERR_BD;
     }
     sqlite3_busy_timeout(bd, 5000);
-    long long version = -1;
     int code = executer(bd, "PRAGMA foreign_keys = ON");
     if (code == SM_OK)
         code = executer(bd, "PRAGMA journal_mode = WAL");
     if (code == SM_OK)
-        code = lire_entier(bd, "PRAGMA user_version", &version);
-    if (code == SM_OK && version == 0) {
-        code = executer(bd, "BEGIN IMMEDIATE");
-        if (code == SM_OK) {
-            code = executer(bd, SCHEMA_V1);
-            if (code == SM_OK)
-                code = executer(bd, "COMMIT");
-            else
-                executer(bd, "ROLLBACK");
-        }
-    } else if (code == SM_OK && version != VERSION_SCHEMA) {
-        code = SM_ERR_BD;   /* base créée par une version plus récente de SupMail */
-    }
+        code = migrations_appliquer(bd, ETAPES, sizeof ETAPES / sizeof ETAPES[0]);
     if (code != SM_OK) {
         sqlite3_close(bd);
         return code;
