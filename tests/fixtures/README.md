@@ -15,7 +15,7 @@ Correspondance entre les en-têtes et parties écrits par `capture/SupMailCaptur
 | `From`, `To`, `Subject`, `Date`, `Message-ID` reconstruits + `X-SupMail-Entetes: synthetiques` | `EntetesSynthetiques` | 09 |
 | `X-SupMail-PJ-Ignoree: nom; raison=taille\|type\|erreur` | `PreparerPiece`, `PreparerInvitation` | 09 |
 | `X-SupMail-Corps: indisponible` (e-mail chiffré) | `SupMail_Capturer` | aucune (voir plus bas) |
-| `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC) | `SupMail_Capturer`, `DateRfc5322Utc` | 07, 08, 09 |
+| `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC à la seconde, lu dans `PR_MESSAGE_DELIVERY_TIME`) | `SupMail_Capturer`, `HeureReception`, `DateRfc5322` | 07, 08, 09 |
 | `Content-Type: multipart/mixed; boundary="=_SupMail_<16 hex>"` | `SupMail_Capturer`, `Hexa` | 07, 08, 09 |
 | `multipart/alternative` de frontière `<frontière>_alt` : `text/plain` puis `text/html`, UTF-8, base64 | `SupMail_Capturer`, `Base64Utf8` | 07, 08 (texte seul : 09) |
 | Pièce jointe : type MIME annoncé, `Content-Disposition: attachment\|inline; filename="…"` (mot encodé `=?UTF-8?B?…?=` si accents), `Content-ID`, base64 | `EcrirePiece`, `NomParametre`, `Base64Fichier` | 07 |

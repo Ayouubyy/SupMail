@@ -32,6 +32,9 @@ Private Const PR_TRANSPORT_MESSAGE_HEADERS As String = "http://schemas.microsoft
 Private Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
 Private Const PR_ATTACH_MIME_TAG As String = "http://schemas.microsoft.com/mapi/proptag/0x370E001F"
 Private Const PR_ATTACH_CONTENT_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
+' Dates (PT_SYSTIME) : PropertyAccessor.GetProperty les rend deja en UTC, a la seconde.
+Private Const PR_MESSAGE_DELIVERY_TIME As String = "http://schemas.microsoft.com/mapi/proptag/0x0E060040"
+Private Const PR_CLIENT_SUBMIT_TIME As String = "http://schemas.microsoft.com/mapi/proptag/0x00390040"
 
 Private Const PJ_PAR_VALEUR As Long = 1        ' olByValue
 Private Const PJ_ELEMENT_INCLUS As Long = 5    ' olEmbeddeditem
@@ -117,7 +120,7 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     Else
         EcrireTexte flux, "X-SupMail-Type: mail" & vbCrLf
     End If
-    EcrireTexte flux, "X-SupMail-Recu: " & DateRfc5322Utc(item.PropertyAccessor, item.ReceivedTime) & vbCrLf
+    EcrireTexte flux, "X-SupMail-Recu: " & DateRfc5322(HeureReception(item)) & vbCrLf
     frontiere = "=_SupMail_" & Hexa(16)
     EcrireTexte flux, "MIME-Version: 1.0" & vbCrLf
     EcrireTexte flux, "Content-Type: multipart/mixed; boundary=""" & frontiere & """" & vbCrLf & vbCrLf
@@ -265,7 +268,7 @@ Private Function EntetesSynthetiques(ByVal item As Object) As String
     If Len(item.To) > 0 Then s = s & "To: " & MotEncodeEntete(item.To) & vbCrLf
     If Len(item.CC) > 0 Then s = s & "Cc: " & MotEncodeEntete(item.CC) & vbCrLf
     s = s & "Subject: " & MotEncodeEntete(item.Subject) & vbCrLf
-    s = s & "Date: " & DateRfc5322Utc(item.PropertyAccessor, item.SentOn) & vbCrLf
+    s = s & "Date: " & DateRfc5322(HeureEnvoi(item)) & vbCrLf
     idMessage = ProprieteTexte(item.PropertyAccessor, PR_INTERNET_MESSAGE_ID)
     If Len(idMessage) > 0 Then s = s & "Message-ID: " & idMessage & vbCrLf
     s = s & "X-SupMail-Entetes: synthetiques" & vbCrLf
@@ -284,14 +287,60 @@ Private Function AdresseSmtpExpediteur(ByVal item As Object) As String
     AdresseSmtpExpediteur = adresse
 End Function
 
-' Date RFC 5322 en UTC, avec noms anglais ecrits en dur (Format() depend de la langue de Windows).
-Private Function DateRfc5322Utc(ByVal pa As Object, ByVal d As Date) As String
-    Dim jours As Variant, mois As Variant, u As Date
+' Date RFC 5322 d'une heure deja en UTC, avec noms anglais ecrits en dur (Format() depend de la
+' langue de Windows).
+Private Function DateRfc5322(ByVal u As Date) As String
+    Dim jours As Variant, mois As Variant
     jours = Array("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
     mois = Array("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-    u = pa.LocalTimeToUTC(d)
-    DateRfc5322Utc = jours(Weekday(u, vbSunday) - 1) & ", " & Day(u) & " " & mois(Month(u) - 1) & " " _
-                     & Year(u) & " " & Deux(Hour(u)) & ":" & Deux(Minute(u)) & ":" & Deux(Second(u)) & " +0000"
+    DateRfc5322 = jours(Weekday(u, vbSunday) - 1) & ", " & Day(u) & " " & mois(Month(u) - 1) & " " _
+                  & Year(u) & " " & Deux(Hour(u)) & ":" & Deux(Minute(u)) & ":" & Deux(Second(u)) & " +0000"
+End Function
+
+' Heure de reception en UTC, a la seconde (X-SupMail-Recu).
+Private Function HeureReception(ByVal item As Object) As Date
+    Dim u As Date
+    If LireHeureUtc(item, PR_MESSAGE_DELIVERY_TIME, u) Then
+        HeureReception = u
+    Else
+        HeureReception = LocalVersUtc(item.PropertyAccessor, item.ReceivedTime)
+    End If
+End Function
+
+' Heure d'envoi en UTC, a la seconde (Date des en-tetes reconstruits : elle entre dans l'empreinte).
+Private Function HeureEnvoi(ByVal item As Object) As Date
+    Dim u As Date
+    If LireHeureUtc(item, PR_CLIENT_SUBMIT_TIME, u) Then
+        HeureEnvoi = u
+    Else
+        HeureEnvoi = LocalVersUtc(item.PropertyAccessor, item.SentOn)
+    End If
+End Function
+
+' Propriete de date MAPI lue par PropertyAccessor (deja en UTC, secondes comprises).
+' False si elle manque ou n'est pas plausible (Outlook met l'an 4501 pour "aucune date").
+Private Function LireHeureUtc(ByVal item As Object, ByVal propriete As String, ByRef u As Date) As Boolean
+    Dim v As Variant
+    LireHeureUtc = False
+    On Error GoTo Absente
+    v = item.PropertyAccessor.GetProperty(propriete)
+    If VarType(v) <> vbDate Then Exit Function
+    If Year(v) < 1980 Or Year(v) > 4000 Then Exit Function
+    u = v
+    LireHeureUtc = True
+    Exit Function
+Absente:
+    LireHeureUtc = False
+End Function
+
+' Heure locale -> UTC en gardant les secondes. LocalTimeToUTC arrondit a la minute : il ne sert
+' qu'a mesurer le decalage du fuseau sur la minute pleine, arrondi au quart d'heure, et ce
+' decalage est ajoute a l'heure complete.
+Private Function LocalVersUtc(ByVal pa As Object, ByVal d As Date) As Date
+    Dim pleine As Date, quarts As Long
+    pleine = DateSerial(Year(d), Month(d), Day(d)) + TimeSerial(Hour(d), Minute(d), 0)
+    quarts = CLng((pa.LocalTimeToUTC(pleine) - pleine) * 96#)
+    LocalVersUtc = DateAdd("n", quarts * 15, d)
 End Function
 
 ' -----------------------------------------------------------------------------
@@ -547,10 +596,11 @@ Private Sub CreerDossier(ByVal chemin As String)
     If Len(Dir(chemin, vbDirectory)) = 0 Then MkDir chemin
 End Sub
 
-' AAAAMMJJ-HHMMSS-xxxxxxxx.eml, heure UTC.
+' AAAAMMJJ-HHMMSS-xxxxxxxx.eml, heure UTC de la capture (secondes comprises : l'ordre des noms
+' suit l'ordre d'arrivee).
 Private Function NomFichier(ByVal pa As Object) As String
     Dim u As Date
-    u = pa.LocalTimeToUTC(Now)
+    u = LocalVersUtc(pa, Now)
     NomFichier = Year(u) & Deux(Month(u)) & Deux(Day(u)) & "-" & Deux(Hour(u)) & Deux(Minute(u)) _
                  & Deux(Second(u)) & "-" & Hexa(8) & ".eml"
 End Function
