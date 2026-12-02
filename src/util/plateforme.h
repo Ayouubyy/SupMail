@@ -40,6 +40,9 @@ int pf_age_fichier(const char *chemin, int64_t *secondes);   /* maintenant − d
 int pf_etat_fichier(const char *chemin, uint64_t *taille, int64_t *marque);
 int pf_ecrire_fichier(const char *chemin, const void *donnees, size_t n);   /* crée ou écrase */
 int pf_copier_fichier(const char *source, const char *dest);              /* SM_ERR_ES si dest existe */
+/* Crée dest (SM_ERR_ES s'il existe déjà) avec les n octets de prefixe, puis tout le contenu de
+ * source, lu par morceaux (pas de limite de taille). En cas d'échec, dest est retiré. */
+int pf_copier_fichier_prefixe(const char *source, const char *dest, const void *prefixe, size_t n);
 int pf_renommer(const char *ancien, const char *nouveau);   /* atomique sur un même volume ; SM_ERR_ES si nouveau existe */
 int pf_supprimer(const char *chemin);                       /* SM_OK si déjà absent */
 int pf_creer_dossiers(const char *chemin);                  /* comme mkdir -p */

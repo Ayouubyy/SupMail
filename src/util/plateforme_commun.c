@@ -102,6 +102,32 @@ int pf_ecrire_fichier(const char *chemin, const void *donnees, size_t n)
     return ok ? SM_OK : SM_ERR_ES;
 }
 
+int pf_copier_fichier_prefixe(const char *source, const char *dest, const void *prefixe, size_t n)
+{
+    FILE *in = pf_fopen(source, "rb");
+    if (in == NULL)
+        return SM_ERR_ES;
+    /* "x" (C11) : échoue si dest existe déjà, sans fenêtre entre la vérification et la création. */
+    FILE *out = pf_fopen(dest, "wbx");
+    if (out == NULL) {
+        fclose(in);
+        return SM_ERR_ES;
+    }
+    int ok = n == 0 || fwrite(prefixe, 1, n, out) == n;
+    char tampon[65536];
+    size_t lu;
+    while (ok && (lu = fread(tampon, 1, sizeof tampon, in)) > 0)
+        ok = fwrite(tampon, 1, lu, out) == lu;
+    if (ferror(in))
+        ok = 0;
+    fclose(in);
+    if (fclose(out) != 0)
+        ok = 0;
+    if (!ok)
+        pf_supprimer(dest);
+    return ok ? SM_OK : SM_ERR_ES;
+}
+
 int64_t pf_maintenant(void)
 {
     return (int64_t)time(NULL);

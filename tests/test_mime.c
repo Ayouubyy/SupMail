@@ -268,6 +268,64 @@ static void test_mime_corps_indisponible(void)
     email_liberer(e);
 }
 
+/* Revue : un fichier copié par « importer » commence par la ligne X-SupMail-Origine: import. Ses
+ * en-têtes X-SupMail-* ont été écrits par n'importe qui (pas par la macro) : ils sont ignorés, et
+ * leur présence est signalée. La ligne de marque ne fait pas partie de l'e-mail. */
+static void test_mime_import_ignore_x_supmail(void)
+{
+    const char *s =
+        "X-SupMail-Origine: import\r\n"
+        "From: Faux <faux@supcom.tn>\r\nSubject: Test\r\nMessage-ID: <t@supcom.tn>\r\n"
+        "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n"
+        "X-SupMail-Entetes: synthetiques\r\n"
+        "X-SupMail-PJ-Ignoree: virus.exe; raison=taille\r\n"
+        "X-SupMail-Corps: indisponible\r\n"
+        "X-SupMail-Recu: Thu, 19 Nov 2026 13:05:30 +0000\r\n"
+        "\r\ncorps";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e != NULL) {
+        VERIFIER_EGAL_ENTIER(e->importe, 1);
+        VERIFIER_EGAL_ENTIER(e->avertissements, AV_X_SUPMAIL_IGNORES);
+        VERIFIER_EGAL_ENTIER(e->date_reception, 0);
+        VERIFIER_EGAL_ENTIER(e->entetes.nb, 8);
+        if (e->entetes.nb > 0)
+            VERIFIER_EGAL_TEXTE(e->entetes.liste[0].nom, "From");
+        VERIFIER_EGAL_TEXTE(e->texte, "corps");
+    }
+    email_liberer(e);
+
+    /* Importé sans en-tête X-SupMail-* : aucun avertissement. Marque en LF seul acceptée, et
+     * répétée (fichier réimporté) aussi. */
+    const char *propre = "X-SupMail-Origine: import\nX-SupMail-Origine: import\r\n" ENTETES_BASE "\r\ncorps";
+    e = analyser(propre, strlen(propre), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e != NULL) {
+        VERIFIER_EGAL_ENTIER(e->importe, 1);
+        VERIFIER_EGAL_ENTIER(e->avertissements, 0);
+        VERIFIER_EGAL_ENTIER(e->entetes.nb, 4);
+    }
+    email_liberer(e);
+
+    /* Sans la marque (fichier de la macro), les mêmes en-têtes sont lus. */
+    e = analyser(s + 27, strlen(s + 27), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e != NULL) {
+        VERIFIER_EGAL_ENTIER(e->importe, 0);
+        VERIFIER_EGAL_ENTIER(e->avertissements, AV_ENTETES_SYNTHETIQUES | AV_PJ_IGNOREE | AV_CORPS_INDISPONIBLE);
+        VERIFIER_EGAL_ENTIER(e->date_reception, 1795093530);
+    }
+    email_liberer(e);
+
+    /* La marque ne rend pas valide un fichier qui n'est pas un e-mail. */
+    const char *pas_un_email = "X-SupMail-Origine: import\r\nCeci n'est pas un e-mail\r\n";
+    e = analyser(pas_un_email, strlen(pas_un_email), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_ERR_FORMAT);
+    VERIFIER(e == NULL);
+    email_liberer(e);
+}
+
 static void test_mime_identite_absente(void)
 {
     const char *s = "X-Rien: 1\r\nDate: hier\r\nFrom: personne\r\n\r\ncorps";
@@ -319,4 +377,5 @@ void suite_mime(void)
     LANCER(test_mime_identite);
     LANCER(test_mime_identite_absente);
     LANCER(test_mime_corps_indisponible);
+    LANCER(test_mime_import_ignore_x_supmail);
 }

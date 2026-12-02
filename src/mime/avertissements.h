@@ -20,7 +20,8 @@ enum {
     AV_PLUSIEURS_FROM       = 1u << 7,
     AV_ENTETES_SYNTHETIQUES = 1u << 8,
     AV_PJ_IGNOREE           = 1u << 9,
-    AV_CORPS_INDISPONIBLE   = 1u << 10   /* X-SupMail-Corps: indisponible (corps chiffré, illisible pour Outlook) */
+    AV_CORPS_INDISPONIBLE   = 1u << 10,  /* X-SupMail-Corps: indisponible (corps chiffré, illisible pour Outlook) */
+    AV_X_SUPMAIL_IGNORES    = 1u << 11   /* fichier importé qui portait des en-têtes X-SupMail-* (ignorés) */
 };
 
 /* Ajoute à sortie la liste "AV_SANS_DATE,AV_UTF8_INVALIDE" (ordre des bits), ou "aucun". */

@@ -3,6 +3,7 @@
 #include "outils_test.h"
 #include "intake/surveillance.h"
 #include "intake/traitement.h"
+#include "mime/avertissements.h"
 #include "storage/stockage.h"
 #include "util/arene.h"
 #include "util/erreurs.h"
@@ -218,6 +219,48 @@ static void test_passe_arret_entre_fichiers(void)
     banc_fermer(&b);
 }
 
+/* Fiche du dernier e-mail enregistré (dans l'arène a), NULL s'il n'y en a pas. */
+static FicheEmail *dernier(Banc *b, Arene *a)
+{
+    ResumeEmail *r = NULL;
+    size_t nb = 0;
+    stockage_lister(b->stockage, 1, a, &r, &nb);
+    FicheEmail *f = NULL;
+    if (nb == 1)
+        stockage_obtenir(b->stockage, r[0].id, a, &f);
+    return f;
+}
+
+/* Revue : « importer » ne doit pas laisser un fichier venu d'ailleurs se faire passer pour une
+ * capture de la macro (X-SupMail-Entetes: synthetiques ferait lire « pas d'info SPF/DKIM » à la
+ * phase 2, X-SupMail-Recu fixerait la date de réception). La fixture 09 importée : ses en-têtes
+ * X-SupMail-* sont ignorés et signalés. */
+static void test_import_x_supmail_ignores(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "import_x_supmail");
+    char *source = mt_dossier_temp("source_x_supmail");
+    deposer_frais(source, "09-capture-macro-synthetique.eml", "forge.eml");
+    size_t nb = 0;
+    ListeFichiers crees;
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, source, &nb, &crees), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 1);
+    Arene *a = arene_creer(0);
+    FicheEmail *f = dernier(&b, a);
+    VERIFIER(f != NULL);
+    if (f != NULL) {
+        VERIFIER_EGAL_ENTIER(f->avertissements, AV_X_SUPMAIL_IGNORES);
+        VERIFIER(f->date_reception != 1795093530);   /* X-SupMail-Recu de la fixture */
+    }
+    arene_liberer(a);
+    pf_liste_liberer(&crees);
+    free(source);
+    banc_fermer(&b);
+}
+
 static void test_surveiller_arret(void)
 {
     Banc b;
@@ -284,5 +327,6 @@ void suite_surveillance(void)
     LANCER(test_import_sources_intactes);
     LANCER(test_import_dossier_accentue);
     LANCER(test_passe_arret_entre_fichiers);
+    LANCER(test_import_x_supmail_ignores);
     LANCER(test_surveiller_arret);
 }

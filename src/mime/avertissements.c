@@ -13,6 +13,7 @@ static const char *const NOMS[] = {
     "AV_ENTETES_SYNTHETIQUES",
     "AV_PJ_IGNOREE",
     "AV_CORPS_INDISPONIBLE",
+    "AV_X_SUPMAIL_IGNORES",
 };
 
 void avertissements_texte(unsigned avertissements, Chaine *sortie)

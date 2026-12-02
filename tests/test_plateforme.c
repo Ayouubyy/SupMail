@@ -183,6 +183,31 @@ static void test_pf_noms_accentues(void)
     free(d);
 }
 
+/* Copie précédée d'un préfixe (marque des fichiers importés) ; la destination ne doit pas exister. */
+static void test_pf_copier_prefixe(void)
+{
+    char *d = mt_dossier_temp("copier_prefixe");
+    ecrire(d, "src.eml", "Subject: x\r\n\r\ncorps");
+    char *src = pf_joindre(d, "src.eml");
+    char *dst = pf_joindre(d, "dst \xC3\xA9.eml");
+    char *absent = pf_joindre(d, "absent.eml");
+    char *dst2 = pf_joindre(d, "dst2.eml");
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier_prefixe(src, dst, "P: 1\r\n", 6), SM_OK);
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(dst, 100, &o, &n), SM_OK);
+    VERIFIER_EGAL_OCTETS(o, n, "P: 1\r\nSubject: x\r\n\r\ncorps", 25);
+    free(o);
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier_prefixe(src, dst, "P: 1\r\n", 6), SM_ERR_ES);   /* existe */
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier_prefixe(absent, dst2, "P: 1\r\n", 6), SM_ERR_ES);
+    VERIFIER(!pf_existe(dst2));
+    free(dst2);
+    free(absent);
+    free(dst);
+    free(src);
+    free(d);
+}
+
 static void test_pf_verrou_exclusif(void)
 {
     char *d = mt_dossier_temp("verrou");
@@ -268,6 +293,7 @@ void suite_plateforme(void)
     LANCER(test_pf_renommer_cible_lien_casse);
     LANCER(test_pf_supprimer_absent);
     LANCER(test_pf_noms_accentues);
+    LANCER(test_pf_copier_prefixe);
     LANCER(test_pf_verrou_exclusif);
     LANCER(test_pf_divers);
     LANCER(test_pf_variable_env);

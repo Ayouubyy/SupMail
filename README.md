@@ -43,7 +43,7 @@ supmail [--donnees DOSSIER] <commande> [arguments]
 | Commande | Rôle |
 |---|---|
 | `surveiller [--conserver]` | Traite le dossier de dépôt toutes les secondes, jusqu'à Ctrl+C. `--conserver` range les fichiers traités dans `traites/` au lieu de les supprimer (utile pendant le développement). |
-| `importer <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite. Les fichiers d'origine ne sont pas modifiés. |
+| `importer <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite. Les fichiers d'origine ne sont pas modifiés. Chaque copie commence par la ligne `X-SupMail-Origine: import` : les en-têtes `X-SupMail-*` d'un fichier importé ne sont pas crus (seule la macro les écrit), et leur présence est signalée (`AV_X_SUPMAIL_IGNORES`). |
 | `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut). |
 | `afficher <id>` | Affiche un e-mail enregistré, ses pièces jointes et ses alertes. |
 | `analyser <fichier.eml>` | Analyse un fichier sans rien enregistrer (pratique pour comprendre la structure MIME). |

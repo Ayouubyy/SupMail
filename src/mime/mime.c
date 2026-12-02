@@ -59,6 +59,26 @@ static char *sans_chevrons(Arene *a, const char *s)
 
 /* ---- Identité de l'e-mail (en-têtes de premier niveau) ---- */
 
+/* Longueur de la ligne MIME_MARQUE_IMPORT (CRLF ou LF seul) au début de s, 0 si absente. */
+static size_t longueur_marque_import(const char *s, size_t n)
+{
+    size_t lg = sizeof MIME_MARQUE_IMPORT - 3;   /* sans "\r\n" ni NUL */
+    if (n <= lg || memcmp(s, MIME_MARQUE_IMPORT, lg) != 0)
+        return 0;
+    if (s[lg] == '\n')
+        return lg + 1;
+    if (s[lg] == '\r' && n > lg + 1 && s[lg + 1] == '\n')
+        return lg + 2;
+    return 0;
+}
+
+/* Valeur d'un en-tête X-SupMail-* : seulement dans un fichier de la macro, jamais dans une copie
+ * importée (voir MIME_MARQUE_IMPORT). */
+static const char *entete_supmail(const Email *e, const char *nom)
+{
+    return e->importe ? NULL : entetes_trouver(&e->entetes, nom);
+}
+
 static int remplir_identite(Analyse *an)
 {
     Email *e = an->e;
@@ -93,18 +113,22 @@ static int remplir_identite(Analyse *an)
         e->avertissements |= AV_DATE_INVALIDE;
     }
 
-    const char *recu = entetes_trouver(b, "X-SupMail-Recu");
+    const char *recu = entete_supmail(e, "X-SupMail-Recu");
     if (recu == NULL || date_rfc5322(recu, &e->date_reception) != SM_OK)
         e->date_reception = 0;
 
-    const char *synth = entetes_trouver(b, "X-SupMail-Entetes");
+    const char *synth = entete_supmail(e, "X-SupMail-Entetes");
     if (synth != NULL && strstr(synth, "synthetiques") != NULL)
         e->avertissements |= AV_ENTETES_SYNTHETIQUES;
-    if (entetes_trouver(b, "X-SupMail-PJ-Ignoree") != NULL)
+    if (entete_supmail(e, "X-SupMail-PJ-Ignoree") != NULL)
         e->avertissements |= AV_PJ_IGNOREE;
-    const char *corps = entetes_trouver(b, "X-SupMail-Corps");
+    const char *corps = entete_supmail(e, "X-SupMail-Corps");
     if (corps != NULL && strstr(corps, "indisponible") != NULL)
         e->avertissements |= AV_CORPS_INDISPONIBLE;
+    /* Copie importée qui porte quand même des en-têtes X-SupMail-* : quelqu'un a pu les forger. */
+    for (size_t i = 0; e->importe && i < b->nb; i++)
+        if (commence_par_insensible(b->liste[i].nom, "x-supmail-"))
+            e->avertissements |= AV_X_SUPMAIL_IGNORES;
 
     if (e->message_id == NULL || e->de_nom == NULL || e->de_adresse == NULL
         || e->domaine == NULL || e->objet == NULL)
@@ -360,6 +384,13 @@ int mime_analyser(const unsigned char *src, size_t n, Email **email)
     e->arene = a;
 
     const char *texte = (const char *)src;
+    /* Copie faite par « importer » : la marque n'appartient pas à l'e-mail (répétée si le fichier
+     * a été réimporté). */
+    for (size_t marque; (marque = longueur_marque_import(texte, n)) > 0;) {
+        texte += marque;
+        n -= marque;
+        e->importe = 1;
+    }
     size_t debut_corps = 0;
     int code = entetes_analyser(a, texte, n, 1, &e->entetes, &debut_corps);
     if (code == SM_ERR_FORMAT || code == SM_ERR_MEMOIRE) {

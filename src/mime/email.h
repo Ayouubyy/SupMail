@@ -16,6 +16,17 @@
 #include "util/arene.h"
 #include "util/chaine.h"
 
+/*
+ * Marque des copies faites par « supmail importer » (F4). Les en-têtes X-SupMail-* ne sont fiables
+ * que dans un fichier écrit par la macro, qui retire ceux venus de l'extérieur. Un .eml importé
+ * vient de n'importe où : l'import ajoute cette ligne en tête de sa copie (le fichier source n'est
+ * jamais modifié). mime_analyser la retire avant l'analyse (elle ne fait pas partie de l'e-mail),
+ * met Email.importe à 1, ignore alors tous les en-têtes X-SupMail-* (Recu, Entetes, PJ-Ignoree,
+ * Corps) et pose AV_X_SUPMAIL_IGNORES s'il y en avait. Un fichier qui commence par cette ligne est
+ * donc toujours traité comme importé : c'est le sens sûr.
+ */
+#define MIME_MARQUE_IMPORT "X-SupMail-Origine: import\r\n"
+
 #define MIME_PROFONDEUR_MAX 10    /* multiparts imbriqués (cahier des charges §7.1) */
 #define MIME_PARTIES_MAX    500   /* parties « feuilles » */
 #define MIME_ENTITES_MAX    1000  /* entités en tout (feuilles + multiparts) */
@@ -38,13 +49,14 @@ typedef struct {
     char        *domaine;
     char        *objet;            /* décodé, "" si absent */
     int64_t      date_envoi;       /* UTC, 0 si absente ou invalide */
-    int64_t      date_reception;   /* X-SupMail-Recu, sinon 0 */
+    int64_t      date_reception;   /* X-SupMail-Recu (fichier de la macro), sinon 0 */
     char        *texte;            /* corps texte en UTF-8, NULL si absent */
     char        *html;             /* corps HTML en UTF-8 (brut), NULL si absent */
     PieceJointe *pieces;
     size_t       nb_pieces;
     int          profondeur_max;   /* nombre de multiparts imbriqués */
     unsigned     avertissements;   /* champ de bits AV_* (avertissements.h) */
+    int          importe;          /* 1 : copie faite par « supmail importer » (voir MIME_MARQUE_IMPORT) */
 } Email;
 
 /*

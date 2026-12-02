@@ -300,8 +300,9 @@ int intake_importer(const char *dossier_donnees, const char *source, size_t *nb_
         char *src = pf_joindre(source, l.noms[i]);
         if (src == NULL || cible == NULL || cible_tmp == NULL)
             code = SM_ERR_MEMOIRE;
+        /* La copie commence par la marque d'import : ses en-têtes X-SupMail-* ne seront pas crus. */
         if (code == SM_OK)
-            code = pf_copier_fichier(src, cible_tmp);
+            code = pf_copier_fichier_prefixe(src, cible_tmp, MIME_MARQUE_IMPORT, sizeof MIME_MARQUE_IMPORT - 1);
         if (code == SM_OK) {
             code = pf_renommer(cible_tmp, cible);
             if (code != SM_OK)
