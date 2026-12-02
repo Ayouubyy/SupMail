@@ -619,16 +619,20 @@ Private Function NomElementInclus(ByVal titre As String) As String
     NomElementInclus = s
 End Function
 
-' Invitation a une reunion : Outlook l'a deja transformee, on regenere le fichier iCalendar.
+' Reunion : Outlook a deja transforme le message en element, on regenere le fichier iCalendar
+' depuis le rendez-vous associe. Une demande est annoncee en method=REQUEST, une annulation en
+' method=CANCEL : la classe du message fait foi (en enregistrant le rendez-vous, Outlook peut
+' ecrire une autre METHOD dans le fichier). Les reponses (accepte, refuse...) n'en ont pas.
 Private Sub PreparerInvitation(ByVal item As Object, ByRef parties() As PartieAExporter, ByRef nb As Long, _
                                ByRef ignorees As String, ByRef budget As Double)
-    Dim rdv As Object, p As PartieAExporter, estime As Double
-    If Not (item.MessageClass Like "IPM.Schedule.Meeting.Request*") Then Exit Sub
+    Dim rdv As Object, p As PartieAExporter, estime As Double, methode As String
     On Error GoTo Echec
+    methode = MethodeReunion(item.MessageClass)
+    If Len(methode) = 0 Then Exit Sub
     Set rdv = item.GetAssociatedAppointment(False)    ' False : rien n'est ajoute au calendrier
     If rdv Is Nothing Then GoTo Echec
     p.Nom = "invitation.ics"
-    p.TypeMime = "text/calendar; method=REQUEST; charset=utf-8"
+    p.TypeMime = "text/calendar; method=" & methode & "; charset=utf-8"
     p.CheminTemp = DossierTemp() & "\" & Hexa(16) & ".ics"
     rdv.SaveAs p.CheminTemp, ENREGISTRER_ICAL
     estime = TailleEncodee(TailleFichier(p.CheminTemp))
@@ -645,6 +649,17 @@ Echec:
     SupprimerFichier p.CheminTemp                     ' copie partielle eventuelle
     ignorees = ignorees & "X-SupMail-PJ-Ignoree: invitation.ics; raison=erreur" & vbCrLf
 End Sub
+
+' METHOD iCalendar d'apres la classe du message de reunion ; "" s'il n'y a pas de fichier a joindre.
+Private Function MethodeReunion(ByVal classe As String) As String
+    If classe Like "IPM.Schedule.Meeting.Request*" Then
+        MethodeReunion = "REQUEST"
+    ElseIf classe Like "IPM.Schedule.Meeting.Canceled*" Then
+        MethodeReunion = "CANCEL"
+    Else
+        MethodeReunion = ""
+    End If
+End Function
 
 Private Sub EcrirePiece(ByVal flux As Object, ByVal frontiere As String, ByRef p As PartieAExporter)
     EcrireTexte flux, "--" & frontiere & vbCrLf

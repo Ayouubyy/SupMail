@@ -20,7 +20,7 @@ Correspondance entre les en-têtes et parties écrits par `capture/SupMailCaptur
 | `multipart/alternative` de frontière `<frontière>_alt` : `text/plain` puis `text/html`, UTF-8, base64 | `SupMail_Capturer`, `Base64Utf8` | 07, 08 (texte seul : 09) |
 | Pièce jointe : type MIME annoncé (`PR_ATTACH_MIME_TAG`, sinon d'après l'extension), `Content-Disposition: attachment\|inline; filename="…"` (mot encodé `=?UTF-8?B?…?=` si accents ; `inline` seulement si le HTML cite `cid:<id>` ou si Outlook cache la pièce), `Content-ID` s'il existe, base64 | `PreparerPiece`, `TypeSelonExtension`, `EcrirePiece`, `NomParametre`, `Base64Fichier` | 07 |
 | Élément Outlook joint (« Transférer comme pièce jointe ») : fichier `.msg` (format Outlook, pas RFC 822), nommé d'après son titre, en `application/vnd.ms-outlook` | `PreparerPiece`, `NomElementInclus` | aucune |
-| `invitation.ics` en `text/calendar; method=REQUEST; charset=utf-8` | `PreparerInvitation`, `EcrirePiece` | 08 |
+| `invitation.ics` en `text/calendar; method=REQUEST; charset=utf-8` (invitation) ou `method=CANCEL` (annulation, `IPM.Schedule.Meeting.Canceled`) : c'est la classe du message Outlook qui fixe la méthode annoncée, la ligne `METHOD` du fichier peut différer | `PreparerInvitation`, `MethodeReunion`, `EcrirePiece` | 08 (invitation) |
 
 `X-SupMail-Corps: indisponible` n'apparaît dans aucune fixture : l'analyseur ne le lit pas en phase 1
 (pas d'avertissement associé), il est seulement conservé dans les en-têtes pour la phase 2.
