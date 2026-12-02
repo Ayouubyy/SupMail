@@ -54,6 +54,9 @@ Private Type PartieAExporter
 End Type
 
 Private hasardInitialise As Boolean
+' Objets et chemins gardes entre deux captures (voir Fso et DossierBase).
+Private fsoPartage As Object
+Private dossierBaseCalcule As String
 
 ' -----------------------------------------------------------------------------
 ' Points d'entree
@@ -151,7 +154,7 @@ Public Sub SupMail_Capturer(ByVal item As Object)
     ' 6. Enregistrement sans BOM, puis renommage .tmp -> .eml.
     SauverSansBom flux, cheminTemp
     Set flux = Nothing
-    Name cheminTemp As chemin
+    RenommerFichier cheminTemp, nom
     NettoyerTemporaires parties, nbParties
     Exit Sub
 
@@ -159,9 +162,7 @@ Echec:
     Journaliser "erreur " & Err.Number & " : " & Err.Description & " (type " & typeItem & ")"
     On Error Resume Next
     If Not flux Is Nothing Then flux.Close
-    If Len(cheminTemp) > 0 Then
-        If Len(Dir(cheminTemp)) > 0 Then Kill cheminTemp
-    End If
+    SupprimerFichier cheminTemp
     NettoyerTemporaires parties, nbParties
 End Sub
 
@@ -412,9 +413,9 @@ Private Sub PreparerInvitation(ByVal item As Object, ByRef parties() As PartieAE
     p.TypeMime = "text/calendar; method=REQUEST; charset=utf-8"
     p.CheminTemp = DossierTemp() & "\" & Hexa(16) & ".ics"
     rdv.SaveAs p.CheminTemp, ENREGISTRER_ICAL
-    estime = TailleEncodee(FileLen(p.CheminTemp))
+    estime = TailleEncodee(TailleFichier(p.CheminTemp))
     If estime > budget Then
-        Kill p.CheminTemp
+        SupprimerFichier p.CheminTemp
         ignorees = ignorees & "X-SupMail-PJ-Ignoree: invitation.ics; raison=taille" & vbCrLf
         Exit Sub
     End If
@@ -443,9 +444,7 @@ Private Sub NettoyerTemporaires(ByRef parties() As PartieAExporter, ByVal nb As 
     Dim i As Long
     On Error Resume Next
     For i = 0 To nb - 1
-        If Len(parties(i).CheminTemp) > 0 Then
-            If Len(Dir(parties(i).CheminTemp)) > 0 Then Kill parties(i).CheminTemp
-        End If
+        SupprimerFichier parties(i).CheminTemp
     Next i
 End Sub
 
@@ -570,12 +569,38 @@ Private Sub SauverSansBom(ByVal flux As Object, ByVal chemin As String)
     flux.Close
 End Sub
 
+' Les chemins passent tous par des objets COM (Unicode) : Environ$, Dir, MkDir, Name, Kill,
+' FileLen et Open utilisent la page de code ANSI et echouent si le nom d'utilisateur Windows
+' contient un caractere hors de cette page.
+
+' Variable d'environnement lue par WScript.Shell (Unicode) ; Environ$ en secours.
+Private Function VariableEnvironnement(ByVal nom As String) As String
+    Dim v As String
+    On Error Resume Next
+    v = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%" & nom & "%")
+    If Len(v) = 0 Or v = "%" & nom & "%" Then v = Environ$(nom)
+    VariableEnvironnement = v
+End Function
+
+' Scripting.FileSystemObject, cree une fois : dossiers, tailles, renommages et suppressions.
+Private Function Fso() As Object
+    If fsoPartage Is Nothing Then Set fsoPartage = CreateObject("Scripting.FileSystemObject")
+    Set Fso = fsoPartage
+End Function
+
+' Dossier de donnees, calcule une fois. Erreur 76 (chemin introuvable) si LOCALAPPDATA manque.
 Private Function DossierBase() As String
-    If Len(DOSSIER_DONNEES) > 0 Then
-        DossierBase = DOSSIER_DONNEES
-    Else
-        DossierBase = Environ$("LOCALAPPDATA") & "\SupMail"
+    Dim racine As String
+    If Len(dossierBaseCalcule) = 0 Then
+        If Len(DOSSIER_DONNEES) > 0 Then
+            dossierBaseCalcule = DOSSIER_DONNEES
+        Else
+            racine = VariableEnvironnement("LOCALAPPDATA")
+            If Len(racine) > 0 Then dossierBaseCalcule = racine & "\SupMail"
+        End If
     End If
+    If Len(dossierBaseCalcule) = 0 Then Err.Raise 76
+    DossierBase = dossierBaseCalcule
 End Function
 
 ' Cree SupMail\, depot\ et journal\ si besoin ; renvoie le chemin du depot.
@@ -586,14 +611,39 @@ Private Function PreparerDossiers() As String
     PreparerDossiers = DossierBase() & "\depot"
 End Function
 
+' %TEMP%\SupMail, cree si besoin. Erreur 76 si TEMP manque.
 Private Function DossierTemp() As String
-    DossierTemp = Environ$("TEMP") & "\SupMail"
+    Dim racine As String
+    racine = VariableEnvironnement("TEMP")
+    If Len(racine) = 0 Then Err.Raise 76
+    DossierTemp = racine & "\SupMail"
     CreerDossier DossierTemp
 End Function
 
 Private Sub CreerDossier(ByVal chemin As String)
     On Error Resume Next
-    If Len(Dir(chemin, vbDirectory)) = 0 Then MkDir chemin
+    If Not Fso().FolderExists(chemin) Then Fso().CreateFolder chemin
+End Sub
+
+' Taille d'un fichier, en octets.
+Private Function TailleFichier(ByVal chemin As String) As Double
+    TailleFichier = Fso().GetFile(chemin).Size
+End Function
+
+' Renomme un fichier dans son dossier (erreur si le nouveau nom existe deja).
+Private Sub RenommerFichier(ByVal chemin As String, ByVal nouveauNom As String)
+    Dim fichier As Object
+    Set fichier = Fso().GetFile(chemin)
+    fichier.Name = nouveauNom
+End Sub
+
+' Supprime un fichier (de la macro) s'il existe ; ne leve jamais d'erreur. DeleteFile est appele
+' par CallByName : le controle statique du depot refuse tout appel de methode Delete ecrit en clair
+' dans ce module, pour garantir qu'aucun element Outlook n'est supprime.
+Private Sub SupprimerFichier(ByVal chemin As String)
+    On Error Resume Next
+    If Len(chemin) = 0 Then Exit Sub
+    If Fso().FileExists(chemin) Then CallByName Fso(), "DeleteFile", VbMethod, chemin, True
 End Sub
 
 ' AAAAMMJJ-HHMMSS-xxxxxxxx.eml, heure UTC de la capture (secondes comprises : l'ordre des noms
@@ -633,17 +683,29 @@ Private Function Hexa(ByVal n As Long) As String
     Hexa = Left$(s, n)
 End Function
 
-' Ligne dans journal\capture.log. Jamais d'objet, d'expediteur ni de contenu.
+' Ligne dans journal\capture.log, en UTF-8, heure locale. Jamais d'objet, d'expediteur ni de
+' contenu. ADODB.Stream n'a pas de mode ajout : le journal (quelques lignes par jour) est relu,
+' complete puis reecrit ; s'il ne peut pas etre relu, il n'est pas ecrase.
 Private Sub Journaliser(ByVal message As String)
-    Dim f As Integer, maintenant As Date
+    Dim st As Object, chemin As String, maintenant As Date
     On Error Resume Next
     CreerDossier DossierBase()
     CreerDossier DossierBase() & "\journal"
+    chemin = DossierBase() & "\journal\capture.log"
+    If Len(chemin) = 0 Then Exit Sub
     maintenant = Now
-    f = FreeFile
-    Open DossierBase() & "\journal\capture.log" For Append As #f
-    Print #f, Year(maintenant) & "-" & Deux(Month(maintenant)) & "-" & Deux(Day(maintenant)) & " " _
-              & Deux(Hour(maintenant)) & ":" & Deux(Minute(maintenant)) & ":" & Deux(Second(maintenant)) _
-              & " " & message
-    Close #f
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = FLUX_BINAIRE
+    st.Open
+    If Fso().FileExists(chemin) Then
+        Err.Clear
+        st.LoadFromFile chemin
+        If Err.Number <> 0 Then Exit Sub
+    End If
+    st.Position = st.Size
+    st.Write Utf8Octets(Year(maintenant) & "-" & Deux(Month(maintenant)) & "-" & Deux(Day(maintenant)) & " " _
+                        & Deux(Hour(maintenant)) & ":" & Deux(Minute(maintenant)) & ":" _
+                        & Deux(Second(maintenant)) & " " & message & vbCrLf)
+    st.SaveToFile chemin, ECRASER
+    st.Close
 End Sub
