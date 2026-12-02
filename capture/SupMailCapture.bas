@@ -33,12 +33,16 @@ Private Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/m
 Private Const PR_ATTACH_MIME_TAG As String = "http://schemas.microsoft.com/mapi/proptag/0x370E001F"
 Private Const PR_ATTACH_CONTENT_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
 Private Const PR_ATTACHMENT_HIDDEN As String = "http://schemas.microsoft.com/mapi/proptag/0x7FFE000B"
+Private Const PR_SENDER_SMTP_ADDRESS As String = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
+Private Const PR_SMTP_ADDRESS As String = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
 ' Dates (PT_SYSTIME) : PropertyAccessor.GetProperty les rend deja en UTC, a la seconde.
 Private Const PR_MESSAGE_DELIVERY_TIME As String = "http://schemas.microsoft.com/mapi/proptag/0x0E060040"
 Private Const PR_CLIENT_SUBMIT_TIME As String = "http://schemas.microsoft.com/mapi/proptag/0x00390040"
 
 Private Const PJ_PAR_VALEUR As Long = 1        ' olByValue
 Private Const PJ_ELEMENT_INCLUS As Long = 5    ' olEmbeddeditem
+Private Const DESTINATAIRE_A As Long = 1       ' olTo (olRequired pour une reunion)
+Private Const DESTINATAIRE_CC As Long = 2      ' olCC (olOptional pour une reunion)
 Private Const FORMAT_TEXTE_BRUT As Long = 1    ' olFormatPlain
 Private Const ENREGISTRER_ICAL As Long = 8      ' olICal
 ' Type annonce d'un element Outlook joint (fichier .msg).
@@ -309,36 +313,105 @@ Private Function NomChampValide(ByVal nom As String) As Boolean
 End Function
 
 ' En-tetes reconstruits depuis les proprietes de l'element (quand les en-tetes d'origine manquent).
+' To et Cc viennent des destinataires (adresses SMTP), pas de item.To qui ne donne que des noms.
+' Sans adresse SMTP pour l'expediteur, From reste sans adresse et X-SupMail-Expediteur le signale.
 Private Function EntetesSynthetiques(ByVal item As Object) As String
-    Dim s As String, adresse As String, nom As String, idMessage As String
+    Dim s As String, adresse As String, nom As String, idMessage As String, liste As String
     On Error Resume Next
     adresse = AdresseSmtpExpediteur(item)
     nom = item.SenderName
-    If Len(nom) > 0 Then
-        s = "From: " & PhraseEntete(nom) & " <" & adresse & ">" & vbCrLf
-    Else
-        s = "From: <" & adresse & ">" & vbCrLf
-    End If
-    If Len(item.To) > 0 Then s = s & "To: " & MotEncodeEntete(item.To) & vbCrLf
-    If Len(item.CC) > 0 Then s = s & "Cc: " & MotEncodeEntete(item.CC) & vbCrLf
+    s = "From: " & BoiteAuxLettres(nom, adresse) & vbCrLf
+    liste = ""
+    liste = ListeDestinataires(item, DESTINATAIRE_A)
+    If Len(liste) > 0 Then s = s & "To: " & liste & vbCrLf
+    liste = ""
+    liste = ListeDestinataires(item, DESTINATAIRE_CC)
+    If Len(liste) > 0 Then s = s & "Cc: " & liste & vbCrLf
     s = s & "Subject: " & MotEncodeEntete(item.Subject) & vbCrLf
     s = s & "Date: " & DateRfc5322(HeureEnvoi(item)) & vbCrLf
-    idMessage = ProprieteTexte(item.PropertyAccessor, PR_INTERNET_MESSAGE_ID)
+    idMessage = UneLigne(ProprieteTexte(item.PropertyAccessor, PR_INTERNET_MESSAGE_ID))
     If Len(idMessage) > 0 Then s = s & "Message-ID: " & idMessage & vbCrLf
     s = s & "X-SupMail-Entetes: synthetiques" & vbCrLf
+    If Len(adresse) = 0 Then
+        s = s & "X-SupMail-Expediteur: sans-adresse-smtp" & vbCrLf
+        Journaliser "adresse SMTP de l'expediteur introuvable (en-tetes reconstruits)"
+    End If
     EntetesSynthetiques = s
 End Function
 
-' Adresse SMTP de l'expediteur, y compris pour un expediteur Exchange (adresse /O=...).
+' "Nom" <adresse> (mot encode si le nom n'est pas en ASCII), ou <adresse> seule si le nom
+' manque ou repete l'adresse.
+Private Function BoiteAuxLettres(ByVal nom As String, ByVal adresse As String) As String
+    If Len(nom) = 0 Or StrComp(nom, adresse, vbTextCompare) = 0 Then
+        BoiteAuxLettres = "<" & adresse & ">"
+    Else
+        BoiteAuxLettres = PhraseEntete(nom) & " <" & adresse & ">"
+    End If
+End Function
+
+' Adresse SMTP de l'expediteur. Un expediteur Exchange a une adresse X500 ("/O=..."), sans "@" :
+' on essaie l'annuaire (GetExchangeUser), puis PR_SENDER_SMTP_ADDRESS. "" si rien ne convient.
 Private Function AdresseSmtpExpediteur(ByVal item As Object) As String
     Dim adresse As String
     On Error Resume Next
     adresse = item.SenderEmailAddress
-    If item.SenderEmailType = "EX" Then
-        adresse = item.Sender.GetExchangeUser().PrimarySmtpAddress
-        If Len(adresse) = 0 Then adresse = item.SenderEmailAddress
-    End If
+    If Not EstAdresseSmtp(adresse) Then adresse = item.Sender.GetExchangeUser().PrimarySmtpAddress
+    If Not EstAdresseSmtp(adresse) Then adresse = ProprieteTexte(item.PropertyAccessor, PR_SENDER_SMTP_ADDRESS)
+    If Not EstAdresseSmtp(adresse) Then adresse = ""
     AdresseSmtpExpediteur = adresse
+End Function
+
+' Destinataires d'un type (DESTINATAIRE_A ou DESTINATAIRE_CC) en liste RFC 5322, separes par
+' des virgules. Les destinataires sans adresse SMTP sont omis.
+Private Function ListeDestinataires(ByVal item As Object, ByVal typeDestinataire As Long) As String
+    Dim destinataires As Object, r As Object, nom As String, adresse As String, liste As String
+    Dim i As Long, n As Long, t As Long
+    On Error Resume Next
+    Set destinataires = item.Recipients
+    n = 0
+    n = destinataires.Count
+    For i = 1 To n
+        Set r = Nothing
+        t = -1
+        nom = ""
+        adresse = ""
+        Set r = destinataires.item(i)
+        t = r.Type
+        nom = r.Name
+        If t = typeDestinataire Then
+            adresse = AdresseSmtpDestinataire(r)
+            If Len(adresse) > 0 Then
+                If Len(liste) > 0 Then liste = liste & ", "
+                liste = liste & BoiteAuxLettres(nom, adresse)
+            End If
+        End If
+    Next i
+    ListeDestinataires = liste
+End Function
+
+' Adresse SMTP d'un destinataire : PR_SMTP_ADDRESS, puis Address, puis l'annuaire Exchange.
+Private Function AdresseSmtpDestinataire(ByVal r As Object) As String
+    Dim adresse As String
+    On Error Resume Next
+    adresse = ProprieteTexte(r.PropertyAccessor, PR_SMTP_ADDRESS)
+    If Not EstAdresseSmtp(adresse) Then adresse = r.Address
+    If Not EstAdresseSmtp(adresse) Then adresse = r.AddressEntry.GetExchangeUser().PrimarySmtpAddress
+    If Not EstAdresseSmtp(adresse) Then adresse = ""
+    AdresseSmtpDestinataire = adresse
+End Function
+
+' Vrai pour une adresse partie@domaine utilisable dans un en-tete : pas d'adresse X500 ("/O=..."),
+' ni blanc, guillemet, virgule ou chevron.
+Private Function EstAdresseSmtp(ByVal a As String) As Boolean
+    Dim p As Long, i As Long, c As Long
+    EstAdresseSmtp = False
+    p = InStr(a, "@")
+    If p < 2 Or p = Len(a) Or Left$(a, 1) = "/" Then Exit Function
+    For i = 1 To Len(a)
+        c = AscW(Mid$(a, i, 1))
+        If (c >= 0 And c <= 32) Or c = 34 Or c = 44 Or c = 60 Or c = 62 Then Exit Function
+    Next i
+    EstAdresseSmtp = True
 End Function
 
 ' Date RFC 5322 d'une heure deja en UTC, avec noms anglais ecrits en dur (Format() depend de la
