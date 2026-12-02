@@ -1,10 +1,21 @@
-' A coller dans ThisOutlookSession (Alt+F11 > Projet1 > Microsoft Outlook Objets > ThisOutlookSession).
+' A coller dans ThisOutlookSession (Alt+F11 > Projet1 > Microsoft Outlook Objets > ThisOutlookSession),
+' en remplacant l'ancienne version. Si une procedure Application_Startup ou Application_NewMailEx
+' existe deja pour une autre macro, ajouter les lignes SupMail dans celle-ci au lieu d'en creer une
+' deuxieme (Outlook refuse deux procedures du meme nom).
+
+' Au demarrage d'Outlook : exporte les e-mails arrives dans la boite de reception pendant
+' qu'Outlook etait ferme (depuis la derniere capture reussie).
+Private Sub Application_Startup()
+    On Error Resume Next
+    SupMail_Rattraper
+End Sub
+
 ' Outlook appelle cette procedure a chaque arrivee de nouveaux elements dans la boite de reception.
 Private Sub Application_NewMailEx(ByVal EntryIDCollection As String)
     Dim ids() As String, i As Long
+    On Error Resume Next
     ids = Split(EntryIDCollection, ",")
     For i = LBound(ids) To UBound(ids)
-        On Error Resume Next
         SupMail_Capturer Application.Session.GetItemFromID(Trim$(ids(i)))
         Err.Clear
     Next i

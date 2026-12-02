@@ -8,6 +8,9 @@ Attribute VB_Name = "SupMailCapture"
 ' (base64), dans le dossier de depot de SupMail :
 '     %LOCALAPPDATA%\SupMail\depot\AAAAMMJJ-HHMMSS-xxxxxxxx.eml
 '
+' Points d'entree : SupMail_Capturer (appele par Application_NewMailEx), SupMail_Rattraper
+' (Application_Startup : e-mails arrives Outlook ferme) et SupMail_ExporterSelection (Alt+F8).
+'
 ' Regles :
 '   - la macro ne fait que LIRE Outlook : jamais d'enregistrement de l'element, de deplacement,
 '     de suppression ni de changement d'etat lu / non lu ;
@@ -27,6 +30,10 @@ Private Const TAILLE_MAX_PJ As Long = 26214400
 ' Taille visee pour le .eml complet. supmail.exe refuse plus de 25 Mo, et le base64 grossit
 ' les pieces jointes d'environ 37 % : une piece qui ferait depasser ce budget n'est pas exportee.
 Private Const TAILLE_MAX_EML As Double = 25165824
+' Le rattrapage au demarrage reprend un peu avant la derniere capture notee (minutes) : un e-mail
+' synchronise en retard n'est pas perdu, et supmail.exe retire les doublons.
+Private Const MARGE_RATTRAPAGE As Long = 10
+Private Const DOSSIER_RECEPTION As Long = 6     ' olFolderInbox
 
 Private Const PR_TRANSPORT_MESSAGE_HEADERS As String = "http://schemas.microsoft.com/mapi/proptag/0x007D001F"
 Private Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
@@ -184,6 +191,7 @@ Public Function SupMail_Capturer(ByVal item As Object) As Long
     RenommerFichier cheminTemp, nom
     reussi = True
     SupMail_Capturer = CAPTURE_OK
+    NoterCapture recu                                 ' point de depart du prochain rattrapage
 
 Nettoyage:
     On Error Resume Next
@@ -219,6 +227,67 @@ Public Sub SupMail_ExporterSelection()
     Journaliser "exporter la selection : " & Bilan(nbCaptures, nbIgnores, nbEchecs)
 End Sub
 
+' Rattrapage, au demarrage d'Outlook (Application_Startup) ou par Alt+F8 : exporte les elements
+' de la boite de reception recus depuis la derniere capture reussie, moins MARGE_RATTRAPAGE
+' minutes, du plus ancien au plus recent. supmail.exe retire ceux qui etaient deja captures
+' (doublons). A la premiere execution il n'y a pas de point de depart : l'heure actuelle est
+' notee et rien n'est exporte. Ne laisse jamais remonter d'erreur.
+Public Sub SupMail_Rattraper()
+    Dim boite As Object, elements As Object, el As Object, ids As Collection
+    Dim depuis As Date, u As Date, i As Long, etape As String
+    Dim nbCaptures As Long, nbIgnores As Long, nbEchecs As Long
+
+    On Error GoTo Echec
+    etape = "boite de reception"
+    Set boite = Application.Session.GetDefaultFolder(DOSSIER_RECEPTION)
+    If Not LireDerniereCapture(depuis) Then
+        NoterCapture LocalVersUtc(boite.PropertyAccessor, Now)
+        Journaliser "rattrapage : premiere execution, point de depart note"
+        Exit Sub
+    End If
+    depuis = DateAdd("n", -MARGE_RATTRAPAGE, depuis)
+
+    ' Du plus recent au plus ancien, jusqu'au premier element recu avant le point de depart.
+    ' Seuls les EntryID sont gardes (Outlook limite le nombre d'elements ouverts a la fois).
+    etape = "liste"
+    Set elements = boite.Items
+    elements.Sort "[ReceivedTime]", True
+    Set ids = New Collection
+    Set el = elements.GetFirst
+    Do While Not el Is Nothing
+        If LireHeureUtc(el, PR_MESSAGE_DELIVERY_TIME, u) Then
+            If u < depuis Then Exit Do
+            ids.Add el.EntryID
+        End If
+        Set el = elements.GetNext
+    Loop
+    Set el = Nothing
+
+    ' Du plus ancien au plus recent : la derniere capture notee avance dans l'ordre, et un
+    ' rattrapage interrompu (Outlook ferme) reprend au demarrage suivant.
+    etape = "capture"
+    For i = ids.Count To 1 Step -1
+        Set el = ElementParId(ids(i))
+        If el Is Nothing Then
+            nbEchecs = nbEchecs + 1
+        Else
+            Compter SupMail_Capturer(el), nbCaptures, nbIgnores, nbEchecs
+        End If
+        Set el = Nothing
+    Next i
+    Journaliser "rattrapage depuis " & DateIso(depuis) & " : " & Bilan(nbCaptures, nbIgnores, nbEchecs)
+    Exit Sub
+
+Echec:
+    Journaliser "rattrapage : erreur " & Err.Number & " (etape " & etape & ")"
+End Sub
+
+' Element Outlook d'apres son EntryID ; Nothing s'il a disparu entre-temps.
+Private Function ElementParId(ByVal id As String) As Object
+    On Error Resume Next
+    Set ElementParId = Application.Session.GetItemFromID(id)
+End Function
+
 ' Ajoute le resultat d'une capture au bon compteur.
 Private Sub Compter(ByVal resultat As Long, ByRef nbCaptures As Long, ByRef nbIgnores As Long, _
                     ByRef nbEchecs As Long)
@@ -234,6 +303,51 @@ End Sub
 
 Private Function Bilan(ByVal nbCaptures As Long, ByVal nbIgnores As Long, ByVal nbEchecs As Long) As String
     Bilan = nbCaptures & " capture(s), " & nbIgnores & " ignore(s), " & nbEchecs & " echec(s)"
+End Function
+
+' -----------------------------------------------------------------------------
+' Derniere capture reussie (journal\derniere-capture.txt)
+' -----------------------------------------------------------------------------
+
+' Une ligne "AAAA-MM-JJTHH:MM:SSZ" en UTF-8 : heure de reception UTC de l'e-mail le plus recent
+' capture avec succes. C'est le point de depart du rattrapage.
+Private Function FichierEtat() As String
+    FichierEtat = DossierBase() & "\journal\derniere-capture.txt"
+End Function
+
+' False si le fichier manque ou n'a pas le format attendu.
+Private Function LireDerniereCapture(ByRef u As Date) As Boolean
+    Dim t As String
+    LireDerniereCapture = False
+    On Error GoTo Illisible
+    If Not Fso().FileExists(FichierEtat()) Then Exit Function
+    t = Replace(LireFichierUtf8(FichierEtat()), ChrW(65279), "")      ' BOM eventuel
+    t = Trim$(Replace(Replace(t, vbCr, ""), vbLf, ""))
+    If Len(t) <> 20 Or Mid$(t, 5, 1) <> "-" Or Mid$(t, 11, 1) <> "T" Or Right$(t, 1) <> "Z" Then Exit Function
+    u = DateSerial(CInt(Left$(t, 4)), CInt(Mid$(t, 6, 2)), CInt(Mid$(t, 9, 2))) _
+        + TimeSerial(CInt(Mid$(t, 12, 2)), CInt(Mid$(t, 15, 2)), CInt(Mid$(t, 18, 2)))
+    LireDerniereCapture = True
+    Exit Function
+Illisible:
+    LireDerniereCapture = False
+End Function
+
+' Note u (heure de reception UTC d'une capture reussie) s'il est plus recent que la derniere
+' capture notee. Ne leve jamais d'erreur.
+Private Sub NoterCapture(ByVal u As Date)
+    Dim avant As Date
+    On Error GoTo Fin
+    If LireDerniereCapture(avant) Then
+        If u <= avant Then Exit Sub
+    End If
+    EcrireFichierUtf8 FichierEtat(), DateIso(u) & vbCrLf
+Fin:
+End Sub
+
+' AAAA-MM-JJTHH:MM:SSZ d'une heure UTC.
+Private Function DateIso(ByVal u As Date) As String
+    DateIso = Year(u) & "-" & Deux(Month(u)) & "-" & Deux(Day(u)) & "T" & Deux(Hour(u)) & ":" _
+              & Deux(Minute(u)) & ":" & Deux(Second(u)) & "Z"
 End Function
 
 ' -----------------------------------------------------------------------------
@@ -787,6 +901,28 @@ End Function
 Private Sub EcrireTexte(ByVal flux As Object, ByVal s As String)
     If Len(s) > 0 Then flux.WriteText s
 End Sub
+
+' Ecrit un texte dans un fichier, en UTF-8 sans BOM (le fichier est remplace).
+Private Sub EcrireFichierUtf8(ByVal chemin As String, ByVal texte As String)
+    Dim st As Object
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = FLUX_TEXTE
+    st.Charset = "utf-8"
+    st.Open
+    st.WriteText texte
+    SauverSansBom st, chemin
+End Sub
+
+Private Function LireFichierUtf8(ByVal chemin As String) As String
+    Dim st As Object
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = FLUX_TEXTE
+    st.Charset = "utf-8"
+    st.Open
+    st.LoadFromFile chemin
+    LireFichierUtf8 = st.ReadText
+    st.Close
+End Function
 
 ' Copie le flux texte (UTF-8 avec BOM) dans un fichier binaire sans les 3 octets du BOM.
 Private Sub SauverSansBom(ByVal flux As Object, ByVal chemin As String)
