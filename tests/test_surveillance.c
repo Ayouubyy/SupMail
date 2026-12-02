@@ -196,6 +196,28 @@ static void test_import_dossier_accentue(void)
     banc_fermer(&b);
 }
 
+/* Revue : une demande d'arrêt (Ctrl+C) est vue entre deux fichiers d'une même passe, pas seulement
+ * entre deux passes : un gros import ne fait pas attendre l'utilisateur jusqu'au bout. */
+static void test_passe_arret_entre_fichiers(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_arret");
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    deposer_frais(b.depot, "04-pieces-jointes.eml", "b.eml");
+    deposer_frais(b.depot, "07-capture-macro-mail.eml", "c.eml");
+    volatile sig_atomic_t arret = 1;
+    b.ctx.arret = &arret;
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.enregistres + s.quarantaines + s.doublons + s.reessais, 0);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 3);
+    arret = 0;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 3);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 0);
+    banc_fermer(&b);
+}
+
 static void test_surveiller_arret(void)
 {
     Banc b;
@@ -261,5 +283,6 @@ void suite_surveillance(void)
     LANCER(test_nom_neuf);
     LANCER(test_import_sources_intactes);
     LANCER(test_import_dossier_accentue);
+    LANCER(test_passe_arret_entre_fichiers);
     LANCER(test_surveiller_arret);
 }

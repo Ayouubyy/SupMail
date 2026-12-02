@@ -167,7 +167,13 @@ int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats)
     for (size_t i = 0; i < etat->nb_suivis; i++)
         etat->suivis[i].vu = 0;
 
+    int interrompue = 0;
     for (size_t i = 0; i < l.nb; i++) {
+        /* Ctrl+C : on s'arrête entre deux fichiers (le fichier en cours est toujours terminé). */
+        if (ctx->arret != NULL && *ctx->arret) {
+            interrompue = 1;
+            break;
+        }
         const char *nom = l.noms[i];
         Suivi *s = trouver_suivi(etat, nom);
         int nouveau = s == NULL;
@@ -203,14 +209,16 @@ int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats)
         }
         retirer_suivi(etat, s);
     }
-    /* Les fichiers disparus n'ont plus besoin d'être suivis. */
-    for (size_t i = 0; i < etat->nb_suivis;)
+    /* Les fichiers disparus n'ont plus besoin d'être suivis. Après une interruption, les fichiers
+     * non parcourus n'ont pas été vus : on garde leur suivi (stabilité, reprise). */
+    for (size_t i = 0; i < etat->nb_suivis && !interrompue;)
         if (!etat->suivis[i].vu)
             retirer_suivi(etat, &etat->suivis[i]);
         else
             i++;
 
-    signaler_tmp_anciens(etat, depot);
+    if (!interrompue)
+        signaler_tmp_anciens(etat, depot);
     pf_liste_liberer(&l);
     free(depot);
     if (stats != NULL)
@@ -223,6 +231,7 @@ int intake_surveiller(ContexteIntake *ctx, volatile sig_atomic_t *arret)
     EtatPasses *etat = intake_etat_creer();
     if (etat == NULL)
         return SM_ERR_MEMOIRE;
+    ctx->arret = arret;   /* vu aussi entre deux fichiers d'une passe */
     while (!*arret) {
         int code = intake_passe(ctx, etat, NULL);
         if (code != SM_OK)

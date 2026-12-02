@@ -9,6 +9,7 @@
 #ifndef SUPMAIL_TRAITEMENT_H
 #define SUPMAIL_TRAITEMENT_H
 
+#include <signal.h>
 #include <stdint.h>
 
 #include "storage/stockage.h"
@@ -21,9 +22,10 @@ typedef struct {
     int         conserver;         /* 1 : déplacer les fichiers traités dans traites/ au lieu de les supprimer */
     uint64_t    taille_max;
     int64_t     age_min_s;         /* un fichier plus récent est laissé pour la passe suivante */
+    volatile sig_atomic_t *arret;  /* non NULL et non nul (Ctrl+C) : la passe s'arrête avant le fichier suivant */
 } ContexteIntake;
 
-/* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0. */
+/* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0, arret = NULL. */
 void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stockage *s);
 
 /* Crée depot/, quarantaine/, traites/ et journal/ dans le dossier de données. */

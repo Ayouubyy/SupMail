@@ -30,10 +30,12 @@ typedef struct {
 /* Une passe sur depot/. stats peut être NULL. Un fichier n'est traité qu'une fois sa taille et
  * sa date de modification inchangées depuis au moins ctx->age_min_s secondes (vu par les passes
  * précédentes), sauf s'il est marqué prêt ou si age_min_s vaut 0. Une copie qui garde l'ancienne
- * date de modification n'est donc pas lue à moitié. */
+ * date de modification n'est donc pas lue à moitié. Si ctx->arret est posé, la passe s'arrête avant
+ * le fichier suivant (les autres restent dans depot/ pour la prochaine fois). */
 int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats);
 
-/* Passes toutes les secondes jusqu'à ce que *arret devienne non nul (Ctrl+C). */
+/* Passes toutes les secondes jusqu'à ce que *arret devienne non nul (Ctrl+C) ; ctx->arret reçoit arret,
+ * pour que l'arrêt soit vu aussi entre deux fichiers d'une passe. */
 int intake_surveiller(ContexteIntake *ctx, volatile sig_atomic_t *arret);
 
 /* "AAAAMMJJ-HHMMSS-xxxxxxxx.eml" (heure UTC, 8 chiffres hexadécimaux minuscules). */

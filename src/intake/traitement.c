@@ -18,6 +18,7 @@ void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stoc
     c->conserver = 0;
     c->taille_max = SM_TAILLE_MAX_EMAIL;
     c->age_min_s = 2;
+    c->arret = NULL;
 }
 
 int intake_preparer_dossiers(const char *dossier_donnees)
