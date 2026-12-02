@@ -66,6 +66,9 @@ static void test_entetes_repetes(void)
     VERIFIER_EGAL_TEXTE(entetes_trouver(&b, "Received"), "from a");
     if (b.nb == 3)
         VERIFIER_EGAL_TEXTE(b.liste[1].valeur, "from b");
+    VERIFIER_EGAL_TEXTE(entetes_trouver_ieme(&b, "RECEIVED", 0), "from a");
+    VERIFIER_EGAL_TEXTE(entetes_trouver_ieme(&b, "received", 1), "from b");
+    VERIFIER_EGAL_TEXTE(entetes_trouver_ieme(&b, "Received", 2), NULL);
     arene_liberer(a);
 }
 

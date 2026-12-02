@@ -13,4 +13,8 @@
  */
 int date_rfc5322(const char *valeur, int64_t *utc);
 
+/* Date d'un en-tête Received: (RFC 5322 §3.6.7 : « jetons ; date »), donc le texte après le dernier
+ * « ; ». SM_ERR_FORMAT s'il n'y a pas de « ; » ou si la date est illisible. */
+int date_de_received(const char *valeur, int64_t *utc);
+
 #endif

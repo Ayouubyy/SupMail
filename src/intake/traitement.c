@@ -1,6 +1,7 @@
 /* traitement.c — traitement d'un fichier du dépôt (voir traitement.h). */
 #include "intake/traitement.h"
 #include "intake/empreinte.h"
+#include "mime/dates.h"
 #include "mime/email.h"
 #include "mime/html_texte.h"
 #include "util/erreurs.h"
@@ -43,6 +44,30 @@ static char *chemin(const ContexteIntake *ctx, const char *sous, const char *nom
     return r;
 }
 
+/* Date de réception à enregistrer :
+ *   1. X-SupMail-Recu, posé par la macro (e->date_reception, jamais lu dans une copie importée) ;
+ *   2. sinon le premier Received: lisible, le plus haut, posé par le serveur du destinataire :
+ *      un historique importé garde ainsi sa vraie date d'arrivée ;
+ *   3. sinon l'en-tête Date (date d'envoi) ;
+ *   4. sinon maintenant.
+ * Une date des étapes 2 et 3 dans le futur (horloge fausse, en-tête forgé) devient maintenant. */
+static int64_t date_reception(const Email *e)
+{
+    int64_t maintenant = pf_maintenant();
+    if (e == NULL)
+        return maintenant;
+    if (e->date_reception > 0)
+        return e->date_reception;
+    int64_t d = 0;
+    const char *recu;
+    for (size_t i = 0; d <= 0 && (recu = entetes_trouver_ieme(&e->entetes, "Received", i)) != NULL; i++)
+        if (date_de_received(recu, &d) != SM_OK)
+            d = 0;
+    if (d <= 0)
+        d = e->date_envoi;
+    return (d <= 0 || d > maintenant) ? maintenant : d;
+}
+
 /* Champs d'identité d'un e-mail (ou vides si l'e-mail n'a pas pu être lu). */
 static void remplir_identite(EnregistrementEmail *r, const Email *e)
 {
@@ -52,7 +77,7 @@ static void remplir_identite(EnregistrementEmail *r, const Email *e)
     r->domaine = e ? e->domaine : "";
     r->objet = e ? e->objet : "";
     r->date_envoi = e ? e->date_envoi : 0;
-    r->date_reception = (e && e->date_reception != 0) ? e->date_reception : pf_maintenant();
+    r->date_reception = date_reception(e);
     r->avertissements = e ? e->avertissements : 0;
 }
 

@@ -82,8 +82,24 @@ static void test_dates_invalides(void)
     VERIFIER_EGAL_ENTIER(date_rfc5322("19 Nov 2026 10:00 +9999", &utc), SM_ERR_FORMAT);
 }
 
+/* Date d'un en-tête Received: (après le dernier « ; »), pour la date de réception des imports. */
+static void test_dates_received(void)
+{
+    int64_t utc = -1;
+    VERIFIER_EGAL_ENTIER(date_de_received("from mail.supcom.tn (10.0.0.5) by outlook.office365.com;"
+                                          " Thu, 19 Nov 2026 13:05:02 +0000", &utc), SM_OK);
+    VERIFIER_EGAL_ENTIER(utc, 1795093502);
+    utc = -1;
+    VERIFIER_EGAL_ENTIER(date_de_received("from a (using TLS; x) by b with ESMTPS id 1;\t"
+                                          "Thu, 19 Nov 2026 14:05:02 +0100 (CET)", &utc), SM_OK);
+    VERIFIER_EGAL_ENTIER(utc, 1795093502);
+    VERIFIER_EGAL_ENTIER(date_de_received("from a by b", &utc), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(date_de_received("from a by b; hier", &utc), SM_ERR_FORMAT);
+}
+
 void suite_adresses_dates(void)
 {
+    LANCER(test_dates_received);
     LANCER(test_adresse_formes);
     LANCER(test_adresse_plusieurs_et_invalide);
     LANCER(test_dates_formes);

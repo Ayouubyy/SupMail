@@ -157,3 +157,11 @@ int date_rfc5322(const char *valeur, int64_t *utc)
          - (int64_t)decalage * 60;
     return SM_OK;
 }
+
+int date_de_received(const char *valeur, int64_t *utc)
+{
+    const char *point_virgule = strrchr(valeur, ';');
+    if (point_virgule == NULL)
+        return SM_ERR_FORMAT;
+    return date_rfc5322(point_virgule + 1, utc);
+}

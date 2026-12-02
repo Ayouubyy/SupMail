@@ -43,6 +43,10 @@ int entetes_analyser(Arene *a, const char *src, size_t n, int exiger_un_champ,
 /* Valeur du premier champ de ce nom (casse ignorée), NULL s'il est absent. */
 const char *entetes_trouver(const BlocEntetes *b, const char *nom);
 
+/* Valeur du rang-ième champ de ce nom (casse ignorée, rang 0 = le premier, le plus haut), NULL s'il
+ * n'y en a pas autant. Sert aux champs répétés (Received, Authentication-Results). */
+const char *entetes_trouver_ieme(const BlocEntetes *b, const char *nom, size_t rang);
+
 /* Nombre de champs de ce nom (casse ignorée). */
 size_t entetes_compter(const BlocEntetes *b, const char *nom);
 

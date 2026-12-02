@@ -253,7 +253,8 @@ static void test_import_x_supmail_ignores(void)
     VERIFIER(f != NULL);
     if (f != NULL) {
         VERIFIER_EGAL_ENTIER(f->avertissements, AV_X_SUPMAIL_IGNORES);
-        VERIFIER(f->date_reception != 1795093530);   /* X-SupMail-Recu de la fixture */
+        /* Ni X-SupMail-Recu (13:05:30, ignoré) ni Received: dans la fixture : c'est la Date. */
+        VERIFIER_EGAL_ENTIER(f->date_reception, 1795093500);
     }
     arene_liberer(a);
     pf_liste_liberer(&crees);

@@ -79,6 +79,13 @@ static FicheEmail *dernier(Banc *b, Arene *a, size_t *nb_total)
     return f;
 }
 
+static void ecrire_depot(Banc *b, const char *nom, const char *contenu)
+{
+    char *c = chemin3(b->dossier, "depot", nom);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(c, contenu, strlen(contenu)), SM_OK);
+    free(c);
+}
+
 static void test_traitement_enregistre(void)
 {
     Banc b;
@@ -238,22 +245,58 @@ static void test_traitement_extrait_et_date(void)
         VERIFIER(f->extrait[0] != '\0');
         VERIFIER(strchr(f->extrait, '<') == NULL);
     }
+    /* Sans X-SupMail-Recu ni Received:, la date de réception est celle de l'en-tête Date
+     * (19 nov. 2026 13:05:00 UTC), plus « maintenant » (revue : historique importé). */
     deposer_fixture(&b, "01-texte-simple.eml", "b.eml");
     VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_ENREGISTRE);
     f = dernier(&b, a, NULL);
-    if (f != NULL) {
-        int64_t ecart = pf_maintenant() - f->date_reception;
-        VERIFIER(ecart >= 0 && ecart <= 5);
-    }
+    if (f != NULL)
+        VERIFIER_EGAL_ENTIER(f->date_reception, 1795093500);
     arene_liberer(a);
     banc_fermer(&b);
 }
 
-static void ecrire_depot(Banc *b, const char *nom, const char *contenu)
+/* Revue : un historique importé garde sa vraie date de réception. Ordre : X-SupMail-Recu (fichier de
+ * la macro), puis le Received: le plus haut (posé par le serveur du destinataire), puis Date, puis
+ * maintenant. Une date dans le futur (horloge fausse, en-tête forgé) est ramenée à maintenant. */
+static void test_traitement_date_reception(void)
 {
-    char *c = chemin3(b->dossier, "depot", nom);
-    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(c, contenu, strlen(contenu)), SM_OK);
-    free(c);
+    Banc b;
+    banc_ouvrir(&b, "tr_date_reception");
+    Arene *a = arene_creer(0);
+
+    deposer_fixture(&b, "07-capture-macro-mail.eml", "a.eml");     /* X-SupMail-Recu 13:05:30 */
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    FicheEmail *f = dernier(&b, a, NULL);
+    VERIFIER(f != NULL && f->date_reception == 1795093530);
+
+    ecrire_depot(&b, "b.eml", "Received: from x by y; Thu, 19 Nov 2026 13:05:09 +0000\r\n"
+                              "Received: from w by x; Thu, 19 Nov 2026 13:05:01 +0000\r\n"
+                              "From: a@supcom.tn\r\nMessage-ID: <b@x>\r\n"
+                              "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n\r\nb");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_ENREGISTRE);
+    f = dernier(&b, a, NULL);
+    VERIFIER(f != NULL && f->date_reception == 1795093509);
+
+    ecrire_depot(&b, "c.eml", "Received: illisible\r\nFrom: a@supcom.tn\r\nMessage-ID: <c@x>\r\n"
+                              "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n\r\nc");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "c.eml"), RES_ENREGISTRE);
+    f = dernier(&b, a, NULL);
+    VERIFIER(f != NULL && f->date_reception == 1795093500);
+
+    ecrire_depot(&b, "d.eml", "From: a@supcom.tn\r\nMessage-ID: <d@x>\r\n"
+                              "Date: Thu, 19 Nov 2099 13:05:00 +0000\r\n\r\nd");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "d.eml"), RES_ENREGISTRE);
+    f = dernier(&b, a, NULL);
+    VERIFIER(f != NULL && pf_maintenant() - f->date_reception >= 0 && pf_maintenant() - f->date_reception <= 5);
+
+    ecrire_depot(&b, "e.eml", "From: a@supcom.tn\r\nMessage-ID: <e@x>\r\n\r\ne");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "e.eml"), RES_ENREGISTRE);
+    f = dernier(&b, a, NULL);
+    VERIFIER(f != NULL && pf_maintenant() - f->date_reception >= 0 && pf_maintenant() - f->date_reception <= 5);
+
+    arene_liberer(a);
+    banc_fermer(&b);
 }
 
 /* Revue finale n°2 : deux e-mails sans Message-ID, mêmes en-têtes, corps différents → deux lignes. */
@@ -358,4 +401,5 @@ void suite_traitement(void)
     LANCER(test_traitement_trop_profond);
     LANCER(test_traitement_bd_verrouillee);
     LANCER(test_traitement_extrait_et_date);
+    LANCER(test_traitement_date_reception);
 }

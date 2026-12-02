@@ -185,6 +185,14 @@ const char *entetes_trouver(const BlocEntetes *b, const char *nom)
     return NULL;
 }
 
+const char *entetes_trouver_ieme(const BlocEntetes *b, const char *nom, size_t rang)
+{
+    for (size_t i = 0; i < b->nb; i++)
+        if (noms_egaux(b->liste[i].nom, nom) && rang-- == 0)
+            return b->liste[i].valeur;
+    return NULL;
+}
+
 size_t entetes_compter(const BlocEntetes *b, const char *nom)
 {
     size_t total = 0;

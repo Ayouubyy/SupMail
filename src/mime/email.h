@@ -49,7 +49,8 @@ typedef struct {
     char        *domaine;
     char        *objet;            /* décodé, "" si absent */
     int64_t      date_envoi;       /* UTC, 0 si absente ou invalide */
-    int64_t      date_reception;   /* X-SupMail-Recu (fichier de la macro), sinon 0 */
+    int64_t      date_reception;   /* X-SupMail-Recu (fichier de la macro), sinon 0 : l'intake prend
+                                      alors Received:, puis Date, puis l'heure courante */
     char        *texte;            /* corps texte en UTF-8, NULL si absent */
     char        *html;             /* corps HTML en UTF-8 (brut), NULL si absent */
     PieceJointe *pieces;
