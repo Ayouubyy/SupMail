@@ -4,7 +4,7 @@ Chaque `NN-nom.eml` a un `NN-nom.attendu` écrit à la main : le résumé que `e
 Les fichiers gardent leurs octets exacts (`.gitattributes` : `-text`) : tous en CRLF, sauf
 `10-fins-de-ligne-lf.eml` (LF seul). Toutes les personnes et adresses sont fictives.
 
-## Format produit par la macro (07, 08, 09)
+## Format produit par la macro (07, 08, 09, 18)
 
 Correspondance entre les en-têtes et parties écrits par `capture/SupMailCapture.bas` et les fixtures :
 
@@ -14,15 +14,17 @@ Correspondance entre les en-têtes et parties écrits par `capture/SupMailCaptur
 | `X-SupMail-Type-Origine:` (ancien Content-Type) | `NettoyerEntetes` | 07, 08 |
 | `From`, `To`, `Subject`, `Date`, `Message-ID` reconstruits + `X-SupMail-Entetes: synthetiques` | `EntetesSynthetiques` | 09 |
 | `X-SupMail-PJ-Ignoree: nom; raison=taille\|type\|erreur` | `PreparerPiece`, `PreparerInvitation` | 09 |
-| `X-SupMail-Corps: indisponible` (e-mail chiffré) | `SupMail_Capturer` | aucune (voir plus bas) |
-| `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC) | `SupMail_Capturer`, `DateRfc5322Utc` | 07, 08, 09 |
-| `Content-Type: multipart/mixed; boundary="=_SupMail_<16 hex>"` | `SupMail_Capturer`, `Hexa` | 07, 08, 09 |
+| `X-SupMail-Corps: indisponible` (e-mail chiffré : en-têtes seuls, aucune partie) | `SupMail_Capturer`, `LireCorps` | 18 |
+| `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC) | `SupMail_Capturer`, `DateRfc5322Utc` | 07, 08, 09, 18 |
+| `Content-Type: multipart/mixed; boundary="=_SupMail_<16 hex>"` | `SupMail_Capturer`, `Hexa` | 07, 08, 09, 18 |
 | `multipart/alternative` de frontière `<frontière>_alt` : `text/plain` puis `text/html`, UTF-8, base64 | `SupMail_Capturer`, `Base64Utf8` | 07, 08 (texte seul : 09) |
 | Pièce jointe : type MIME annoncé, `Content-Disposition: attachment\|inline; filename="…"` (mot encodé `=?UTF-8?B?…?=` si accents), `Content-ID`, base64 | `EcrirePiece`, `NomParametre`, `Base64Fichier` | 07 |
 | `invitation.ics` en `text/calendar; method=REQUEST; charset=utf-8` | `PreparerInvitation`, `EcrirePiece` | 08 |
 
-`X-SupMail-Corps: indisponible` n'apparaît dans aucune fixture : l'analyseur ne le lit pas en phase 1
-(pas d'avertissement associé), il est seulement conservé dans les en-têtes pour la phase 2.
+La fixture 18 est un e-mail chiffré dont Outlook n'a pas pu lire le corps, écrit à la main dans le
+format de la macro (pas encore vérifié sur un vrai e-mail chiffré) : l'analyseur pose
+`AV_CORPS_INDISPONIBLE`, enregistré avec l'e-mail pour la phase 2. Le numéro 17 est réservé à la
+capture réelle anonymisée (tâche 21).
 
 La fixture 16 est le **même message** que la 07, tel qu'Outlook sur le web l'exporte : elle vérifie que
 les deux chemins donnent la même empreinte (un seul enregistrement).

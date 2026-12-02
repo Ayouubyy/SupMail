@@ -81,6 +81,9 @@ static void test_avertissements_texte(void)
     chaine_vider(&c);
     avertissements_texte(AV_ENTETES_SYNTHETIQUES | AV_PJ_IGNOREE, &c);
     VERIFIER_EGAL_TEXTE(c.donnees, "AV_ENTETES_SYNTHETIQUES,AV_PJ_IGNOREE");
+    chaine_vider(&c);
+    avertissements_texte(AV_PJ_IGNOREE | AV_CORPS_INDISPONIBLE, &c);
+    VERIFIER_EGAL_TEXTE(c.donnees, "AV_PJ_IGNOREE,AV_CORPS_INDISPONIBLE");
     chaine_liberer(&c);
 }
 

@@ -19,7 +19,8 @@ enum {
     AV_BASE64_INVALIDE      = 1u << 6,
     AV_PLUSIEURS_FROM       = 1u << 7,
     AV_ENTETES_SYNTHETIQUES = 1u << 8,
-    AV_PJ_IGNOREE           = 1u << 9
+    AV_PJ_IGNOREE           = 1u << 9,
+    AV_CORPS_INDISPONIBLE   = 1u << 10   /* X-SupMail-Corps: indisponible (corps chiffré, illisible pour Outlook) */
 };
 
 /* Ajoute à sortie la liste "AV_SANS_DATE,AV_UTF8_INVALIDE" (ordre des bits), ou "aucun". */

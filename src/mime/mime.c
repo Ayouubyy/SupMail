@@ -102,6 +102,9 @@ static int remplir_identite(Analyse *an)
         e->avertissements |= AV_ENTETES_SYNTHETIQUES;
     if (entetes_trouver(b, "X-SupMail-PJ-Ignoree") != NULL)
         e->avertissements |= AV_PJ_IGNOREE;
+    const char *corps = entetes_trouver(b, "X-SupMail-Corps");
+    if (corps != NULL && strstr(corps, "indisponible") != NULL)
+        e->avertissements |= AV_CORPS_INDISPONIBLE;
 
     if (e->message_id == NULL || e->de_nom == NULL || e->de_adresse == NULL
         || e->domaine == NULL || e->objet == NULL)

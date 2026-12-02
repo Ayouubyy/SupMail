@@ -251,6 +251,23 @@ static void test_mime_identite(void)
     email_liberer(e);
 }
 
+/* Revue : un e-mail chiffré (S/MIME, IRM) dont Outlook ne lit pas le corps est capturé avec
+ * « X-SupMail-Corps: indisponible » ; la phase 2 doit le voir sans relire les en-têtes. */
+static void test_mime_corps_indisponible(void)
+{
+    const char *s = ENTETES_BASE
+        "X-SupMail-Corps: indisponible\r\nX-SupMail-Capture: 1\r\n"
+        "Content-Type: multipart/mixed; boundary=\"=_SupMail_1\"\r\n\r\n--=_SupMail_1--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e != NULL) {
+        VERIFIER_EGAL_ENTIER(e->avertissements, AV_CORPS_INDISPONIBLE);
+        VERIFIER_EGAL_TEXTE(e->texte, NULL);
+    }
+    email_liberer(e);
+}
+
 static void test_mime_identite_absente(void)
 {
     const char *s = "X-Rien: 1\r\nDate: hier\r\nFrom: personne\r\n\r\ncorps";
@@ -301,4 +318,5 @@ void suite_mime(void)
     LANCER(test_mime_message_rfc822);
     LANCER(test_mime_identite);
     LANCER(test_mime_identite_absente);
+    LANCER(test_mime_corps_indisponible);
 }

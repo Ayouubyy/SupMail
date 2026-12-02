@@ -113,7 +113,9 @@ static void test_cli_importer_puis_lister(void)
     Resultat r;
     char *d = importer_fixtures(&r);
     VERIFIER_EGAL_ENTIER(r.code, 0);
-    VERIFIER(strstr(r.sortie, "16 fichier(s) copi\xC3\xA9(s)") != NULL);
+    /* 17 fixtures (01 à 16, puis 18 ; le numéro 17 est réservé à la capture réelle anonymisée) :
+     * la 13 part en quarantaine, la 16 est un doublon de la 07. */
+    VERIFIER(strstr(r.sortie, "17 fichier(s) copi\xC3\xA9(s)") != NULL);
     VERIFIER(strstr(r.sortie, "1 en quarantaine") != NULL);
     VERIFIER(strstr(r.sortie, "1 doublon(s)") != NULL);
     liberer(&r);
@@ -121,13 +123,13 @@ static void test_cli_importer_puis_lister(void)
     const char *argv[] = { "supmail", "--donnees", d, "lister", "-n", "100" };
     r = lancer(6, argv);
     VERIFIER_EGAL_ENTIER(r.code, 0);
-    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "#"), 15);
+    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "#"), 16);
     size_t recus = 0, quarantaines = 0;
     for (const char *p = r.sortie; (p = strstr(p, "[recu]")) != NULL; p++)
         recus++;
     for (const char *p = r.sortie; (p = strstr(p, "[quarantaine]")) != NULL; p++)
         quarantaines++;
-    VERIFIER_EGAL_ENTIER(recus, 14);
+    VERIFIER_EGAL_ENTIER(recus, 15);
     VERIFIER_EGAL_ENTIER(quarantaines, 1);
     liberer(&r);
     free(d);
