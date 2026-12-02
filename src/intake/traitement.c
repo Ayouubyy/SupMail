@@ -69,7 +69,7 @@ static ResultatTraitement mettre_en_quarantaine(ContexteIntake *ctx, const char 
     Alerte alerte = { "intake", regle, gravite, detail };
     int code = stockage_enregistrer(ctx->stockage, &r, &alerte, 1, NULL);
     if (code != SM_OK && code != SM_ERR_DOUBLON) {
-        journal_ecrire(J_ERREUR, "%s → reessayer (%s)", nom, sm_code_texte(code));
+        journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
         return RES_REESSAYER;
     }
     char *source = chemin(ctx, "depot", nom);
@@ -78,10 +78,10 @@ static ResultatTraitement mettre_en_quarantaine(ContexteIntake *ctx, const char 
     free(source);
     free(dest);
     if (code != SM_OK) {
-        journal_ecrire(J_ERREUR, "%s → reessayer (deplacement en quarantaine : %s)", nom, sm_code_texte(code));
+        journal_ecrire(J_ERREUR, "%s -> reessayer (deplacement en quarantaine : %s)", nom, sm_code_texte(code));
         return RES_REESSAYER;
     }
-    journal_ecrire(J_AVERT, "%s → quarantaine (%s)", nom, regle);
+    journal_ecrire(J_AVERT, "%s -> quarantaine (%s)", nom, regle);
     return RES_QUARANTAINE;
 }
 
@@ -111,7 +111,7 @@ static ResultatTraitement retirer_doublon(ContexteIntake *ctx, const char *nom)
 {
     if (retirer_du_depot(ctx, nom, 0) != SM_OK)
         return RES_REESSAYER;
-    journal_ecrire(J_INFO, "%s → doublon", nom);
+    journal_ecrire(J_INFO, "%s -> doublon", nom);
     return RES_DOUBLON;
 }
 
@@ -127,7 +127,7 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
     uint64_t taille = 0;
     if (pf_taille_fichier(source, &taille) != SM_OK) {
         free(source);
-        journal_ecrire(J_ERREUR, "%s → reessayer (taille illisible)", nom);
+        journal_ecrire(J_ERREUR, "%s -> reessayer (taille illisible)", nom);
         return RES_REESSAYER;
     }
     unsigned char *octets = NULL;
@@ -140,7 +140,7 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
         return mettre_en_quarantaine(ctx, nom, NULL, empreinte, "taille_email", "moyenne", detail);
     }
     if (code != SM_OK) {
-        journal_ecrire(J_ERREUR, "%s → reessayer (%s)", nom, sm_code_texte(code));
+        journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
         return RES_REESSAYER;
     }
 
@@ -160,7 +160,7 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
     }
     free(octets);
     if (code != SM_OK) {
-        journal_ecrire(J_ERREUR, "%s → reessayer (%s)", nom, sm_code_texte(code));
+        journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
         return RES_REESSAYER;
     }
 
@@ -169,7 +169,7 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
     int existe = 0;
     if (empreinte_calculer(e, empreinte) != SM_OK
         || stockage_existe(ctx->stockage, e->message_id, empreinte, &existe) != SM_OK) {
-        journal_ecrire(J_ERREUR, "%s → reessayer (base ou memoire)", nom);
+        journal_ecrire(J_ERREUR, "%s -> reessayer (base ou memoire)", nom);
         email_liberer(e);
         return RES_REESSAYER;
     }
@@ -192,12 +192,12 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
     code = r.extrait ? stockage_enregistrer(ctx->stockage, &r, NULL, 0, NULL) : SM_ERR_MEMOIRE;
     if (code == SM_OK) {
         retirer_du_depot(ctx, nom, ctx->conserver);
-        journal_ecrire(J_INFO, "%s → enregistre", nom);
+        journal_ecrire(J_INFO, "%s -> enregistre", nom);
         resultat = RES_ENREGISTRE;
     } else if (code == SM_ERR_DOUBLON) {
         resultat = retirer_doublon(ctx, nom);
     } else {
-        journal_ecrire(J_ERREUR, "%s → reessayer (%s)", nom, sm_code_texte(code));
+        journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
         resultat = RES_REESSAYER;
     }
     email_liberer(e);

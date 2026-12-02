@@ -312,8 +312,40 @@ static void test_traitement_doublon_non_supprimable(void)
 #endif
 }
 
+/* Revue : supmail.log doit rester lisible dans PowerShell 5.1 et cmd, qui ne lisent pas l'UTF-8
+ * sans BOM : les lignes du journal sont en ASCII (« -> » et non « → »). */
+static void test_traitement_journal_ascii(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_journal");
+    char *log = pf_joindre(b.dossier, "supmail.log");
+    VERIFIER_EGAL_ENTIER(journal_ouvrir(log), SM_OK);
+    deposer_fixture(&b, "01-texte-simple.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    deposer_fixture(&b, "01-texte-simple.eml", "b.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_DOUBLON);
+    deposer_fixture(&b, "13-pas-d-entetes.eml", "c.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "c.eml"), RES_QUARANTAINE);
+    journal_fermer();
+
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(log, 1 << 20, &o, &n), SM_OK);
+    size_t non_ascii = 0;
+    for (size_t i = 0; i < n; i++)
+        non_ascii += o[i] >= 0x80;
+    VERIFIER_EGAL_ENTIER(non_ascii, 0);
+    VERIFIER(o != NULL && strstr((const char *)o, " a.eml -> enregistre\n") != NULL);
+    VERIFIER(o != NULL && strstr((const char *)o, " b.eml -> doublon\n") != NULL);
+    VERIFIER(o != NULL && strstr((const char *)o, " c.eml -> quarantaine (eml_mal_forme)\n") != NULL);
+    free(o);
+    free(log);
+    banc_fermer(&b);
+}
+
 void suite_traitement(void)
 {
+    LANCER(test_traitement_journal_ascii);
     LANCER(test_traitement_sans_message_id_distincts);
     LANCER(test_traitement_fichier_lecture_seule);
     LANCER(test_traitement_doublon_non_supprimable);
