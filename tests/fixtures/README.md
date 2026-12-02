@@ -12,7 +12,7 @@ Correspondance entre les en-têtes et parties écrits par `capture/SupMailCaptur
 |---|---|---|
 | En-têtes Internet d'origine, sans `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding` ni `X-SupMail-*` venus de l'extérieur. Sont aussi retirées les lignes qui ne sont pas des champs (bannière) et les lignes vides du début ; s'il ne reste aucun `From:`, ce sont les en-têtes reconstruits qui sont écrits | `EntetesTransport`, `NettoyerEntetes`, `NomChampValide` | 07, 08 |
 | `X-SupMail-Type-Origine:` (ancien Content-Type) | `NettoyerEntetes` | 07, 08 |
-| `From`, `To`, `Subject`, `Date`, `Message-ID` reconstruits + `X-SupMail-Entetes: synthetiques` | `EntetesSynthetiques` | 09 |
+| `From`, `To`, `Cc`, `Subject`, `Date`, `Message-ID` reconstruits + `X-SupMail-Entetes: synthetiques`. Adresses en `"Nom" <adresse>` (nom entre guillemets s'il est en ASCII, mot encodé sinon ; `<adresse>` seule si le nom manque ou répète l'adresse), `To` et `Cc` tirés des destinataires (adresses SMTP), `Date` à la seconde (`PR_CLIENT_SUBMIT_TIME`). Sans adresse SMTP pour l'expéditeur : `From: "Nom" <>` et `X-SupMail-Expediteur: sans-adresse-smtp` | `EntetesSynthetiques`, `BoiteAuxLettres`, `AdresseSmtpExpediteur`, `ListeDestinataires` | 09 |
 | `X-SupMail-PJ-Ignoree: nom; raison=taille\|type\|erreur` | `PreparerPiece`, `PreparerInvitation` | 09 |
 | `X-SupMail-Corps: indisponible` (e-mail chiffré) | `SupMail_Capturer` | aucune (voir plus bas) |
 | `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC à la seconde, lu dans `PR_MESSAGE_DELIVERY_TIME`) | `SupMail_Capturer`, `HeureReception`, `DateRfc5322` | 07, 08, 09 |
