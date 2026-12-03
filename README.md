@@ -143,8 +143,9 @@ texte d'un e-mail affiché par `lister`, `afficher` ou `analyser` est d'abord d�
 caractères de contrôle et des séquences d'échappement du terminal ; un champ d'une ligne (objet,
 expéditeur, nom de pièce) y reste sur une ligne, même s'il contient un saut de ligne encodé.
 
-Les huit e-mails piégés du §13 sont dans `tests/fixtures/pieges/` (voir
-[tests/fixtures/README.md](tests/fixtures/README.md)) ; `make pieges` les régénère.
+Les e-mails piégés (les sept du §13, plus un `.eml` joint en `application/octet-stream`) sont dans
+`tests/fixtures/pieges/` (voir [tests/fixtures/README.md](tests/fixtures/README.md)) ;
+`make pieges` les régénère.
 
 ## Capture dans Outlook
 

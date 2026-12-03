@@ -107,7 +107,7 @@ done 40 · partial 10 · missing 44
 | 7.2-executables | §7 (unrated) | semaines 3–4 sécurité | done | S |  |  |
 | 7.2-verdict-storage | §7 (unrated) | semaines 3–4 sécurité | done | S |  |  |
 | 7.2-quarantine-strip | §7 (unrated) | semaines 3–4 sécurité | done | M |  |  |
-| 7.2-attached-emails | §7 (derived gap) | semaines 3–4 sécurité | partial | M | 7.2-executables | Nested messages are read up to 4 levels and their attachments go through 7.2; TNEF gets 'non_inspectable'. Left: a .msg attachment (Outlook item the macro could not reopen) is only checked as an OLE2 container (macros); decide between a bounded .msg reader and 'non_inspectable'. |
+| 7.2-attached-emails | §7 (derived gap) | semaines 3–4 sécurité | partial | M | 7.2-executables | Nested messages are read up to 4 levels and their attachments go through 7.2, as are attached emails that mime.c leaves opaque (.eml/.mht as application/octet-stream, message/global, content that starts with email headers); an announced message without a header block gets 'non_inspectable'; TNEF gets 'non_inspectable'. Left: a .msg attachment (Outlook item the macro could not reopen) is only checked as an OLE2 container (macros); decide between a bounded .msg reader and 'non_inspectable'. |
 | 7.2-uninspectable | §7 (derived gap) | semaines 3–4 sécurité | done | S |  |  |
 | 7.3-hidden-html | §7 (unrated) | semaines 6–7 IA locale | done | L |  |  |
 | 7.3-html-comments | §7 (unrated) | semaines 6–7 IA locale | done | S |  |  |
