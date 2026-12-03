@@ -1,12 +1,35 @@
 ' A coller dans ThisOutlookSession (Alt+F11 > Projet1 > Microsoft Outlook Objets > ThisOutlookSession),
-' en remplacant l'ancienne version. Si une procedure Application_Startup ou Application_NewMailEx
-' existe deja pour une autre macro, ajouter les lignes SupMail dans celle-ci au lieu d'en creer une
-' deuxieme (Outlook refuse deux procedures du meme nom).
+' en remplacant l'ancienne version. Les deux lignes "Private" doivent rester en haut du module, avant
+' toute procedure (juste apres "Option Explicit" s'il y en a un) : sinon l'editeur refuse de compiler.
+' Si une procedure Application_Startup ou Application_NewMailEx existe deja pour une autre macro,
+' ajouter les lignes SupMail dans celle-ci au lieu d'en creer une deuxieme (Outlook refuse deux
+' procedures du meme nom).
 
-' Au demarrage d'Outlook : exporte les e-mails arrives dans la boite de reception pendant
-' qu'Outlook etait ferme (depuis la derniere capture reussie).
+' Premier groupe d'envoi/reception ("Tous les comptes") : la fin de sa premiere synchronisation
+' relance le rattrapage SupMail une fois.
+Private WithEvents supMailSynchro As Outlook.SyncObject
+Private supMailRattrapageApresSynchro As Boolean
+
+' Au demarrage d'Outlook : exporte les e-mails arrives dans la boite de reception et le courrier
+' indesirable pendant qu'Outlook etait ferme (depuis le point de depart du rattrapage), puis attend
+' la fin du premier envoi/reception.
 Private Sub Application_Startup()
     On Error Resume Next
+    supMailRattrapageApresSynchro = False
+    Set supMailSynchro = Nothing
+    If Application.Session.SyncObjects.Count > 0 Then
+        Set supMailSynchro = Application.Session.SyncObjects.Item(1)
+    End If
+    SupMail_Rattraper
+End Sub
+
+' Fin d'un envoi/reception. En mode Exchange mis en cache, les e-mails arrives pendant qu'Outlook
+' etait ferme ne sont souvent copies sur le PC qu'a ce moment, sans que NewMailEx les signale :
+' le rattrapage est relance apres la premiere synchronisation, puis plus jamais pendant la session.
+Private Sub supMailSynchro_SyncEnd()
+    On Error Resume Next
+    If supMailRattrapageApresSynchro Then Exit Sub
+    supMailRattrapageApresSynchro = True
     SupMail_Rattraper
 End Sub
 

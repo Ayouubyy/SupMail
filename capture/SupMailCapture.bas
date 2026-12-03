@@ -9,7 +9,8 @@ Attribute VB_Name = "SupMailCapture"
 '     %LOCALAPPDATA%\SupMail\depot\AAAAMMJJ-HHMMSS-xxxxxxxx.eml
 '
 ' Points d'entree : SupMail_Capturer (appele par Application_NewMailEx), SupMail_Rattraper
-' (Application_Startup : e-mails arrives Outlook ferme) et SupMail_ExporterSelection (Alt+F8).
+' (Application_Startup, puis fin du premier envoi/reception : e-mails arrives Outlook ferme ;
+' aussi par Alt+F8) et SupMail_ExporterSelection (Alt+F8).
 '
 ' Regles :
 '   - la macro ne fait que LIRE Outlook : jamais d'enregistrement de l'element, de deplacement,
@@ -30,10 +31,11 @@ Private Const TAILLE_MAX_PJ As Long = 26214400
 ' Taille visee pour le .eml complet. supmail.exe refuse plus de 25 Mo, et le base64 grossit
 ' les pieces jointes d'environ 37 % : une piece qui ferait depasser ce budget n'est pas exportee.
 Private Const TAILLE_MAX_EML As Double = 25165824
-' Le rattrapage au demarrage reprend un peu avant la derniere capture notee (minutes) : un e-mail
-' synchronise en retard n'est pas perdu, et supmail.exe retire les doublons.
+' Le rattrapage reprend un peu avant son point de depart (minutes) : un e-mail synchronise en
+' retard n'est pas perdu, et supmail.exe retire les doublons.
 Private Const MARGE_RATTRAPAGE As Long = 10
 Private Const DOSSIER_RECEPTION As Long = 6     ' olFolderInbox
+Private Const DOSSIER_INDESIRABLES As Long = 23 ' olFolderJunk
 ' Annees plausibles pour une date lue dans Outlook : il met l'an 4501 pour "aucune date"
 ' (brouillon, element jamais remis).
 Private Const ANNEE_MIN As Long = 1980
@@ -81,6 +83,10 @@ Private hasardInitialise As Boolean
 ' Objets et chemins gardes entre deux captures (voir Fso et DossierBase).
 Private fsoPartage As Object
 Private dossierBaseCalcule As String
+' Vrai pendant SupMail_Rattraper. Un rattrapage demande entre-temps (fin de synchronisation pendant
+' celui du demarrage) n'est pas lance en parallele : il est refait juste apres.
+Private rattrapageEnCours As Boolean
+Private rattrapageRedemande As Boolean
 
 ' -----------------------------------------------------------------------------
 ' Points d'entree
@@ -197,7 +203,9 @@ Public Function SupMail_Capturer(ByVal item As Object) As Long
     RenommerFichier cheminTemp, nom
     reussi = True
     SupMail_Capturer = CAPTURE_OK
-    If recuConnu Then NoterCapture recu               ' point de depart du prochain rattrapage
+    ' Le point de depart du rattrapage ne bouge pas ici : seul SupMail_Rattraper le fait avancer,
+    ' apres un parcours complet. Sinon un e-mail capture par NewMailEx ferait sauter ceux, plus
+    ' anciens, qu'aucun parcours n'a encore vus (synchronisation apres un demarrage, une veille).
 
 Nettoyage:
     On Error Resume Next
@@ -233,20 +241,28 @@ Public Sub SupMail_ExporterSelection()
     Journaliser "exporter la selection : " & Bilan(nbCaptures, nbIgnores, nbEchecs)
 End Sub
 
-' Rattrapage, au demarrage d'Outlook (Application_Startup) ou par Alt+F8 : exporte les elements
-' de la boite de reception recus depuis la derniere capture reussie, moins MARGE_RATTRAPAGE
-' minutes, du plus ancien au plus recent. supmail.exe retire ceux qui etaient deja captures
-' (doublons). Sans point de depart valide (premiere execution, ou fichier illisible ou portant une
-' date impossible), l'heure actuelle est notee et rien n'est exporte. Ne laisse jamais remonter
-' d'erreur.
+' Rattrapage : au demarrage d'Outlook (Application_Startup), a la fin du premier envoi/reception
+' (ThisOutlookSession), ou par Alt+F8. Exporte les elements de la boite de reception et du courrier
+' indesirable remis depuis le point de depart (journal\derniere-capture.txt), moins
+' MARGE_RATTRAPAGE minutes. supmail.exe retire ceux qui etaient deja captures (doublons).
+' Le point de depart n'avance qu'ici, une fois le parcours termine, jusqu'a l'heure de remise la
+' plus recente qu'il a vue : un element qu'aucun parcours n'a vu reste dans la fenetre du suivant.
+' Sans point de depart valide (premiere execution, fichier illisible ou portant une date
+' impossible), l'heure actuelle est notee et rien n'est exporte. Ne laisse jamais remonter d'erreur.
 Public Sub SupMail_Rattraper()
-    Dim boite As Object, elements As Object, el As Object, ids As Collection
-    Dim depuis As Date, u As Date, i As Long, etape As String
-    Dim nbCaptures As Long, nbIgnores As Long, nbEchecs As Long
+    Dim ids As Collection, el As Object, i As Long, etape As String
+    Dim depart As Date, depuis As Date, limite As Date, plusRecent As Date
+    Dim nbCaptures As Long, nbIgnores As Long, nbEchecs As Long, erreurIndesirables As Long
 
+    If rattrapageEnCours Then
+        rattrapageRedemande = True
+        Exit Sub
+    End If
+    rattrapageEnCours = True
+    rattrapageRedemande = False
     On Error GoTo Echec
     etape = "point de depart"
-    If Not LireDerniereCapture(depuis) Then
+    If Not LireDerniereCapture(depart) Then
         If Fso().FileExists(FichierEtat()) Then
             etape = "point de depart invalide"
         Else
@@ -258,30 +274,29 @@ Public Sub SupMail_Rattraper()
         Else
             Journaliser "rattrapage : " & etape & ", point de depart non enregistre"
         End If
-        Exit Sub
+        GoTo Fin
     End If
-    depuis = DateAdd("n", -MARGE_RATTRAPAGE, depuis)
-    etape = "boite de reception"
-    Set boite = Application.Session.GetDefaultFolder(DOSSIER_RECEPTION)
+    depuis = DateAdd("n", -MARGE_RATTRAPAGE, depart)
+    limite = DateAdd("d", 1, MaintenantUtc())
+    plusRecent = depart
 
-    ' Du plus recent au plus ancien, jusqu'au premier element recu avant le point de depart.
+    ' Du plus recent au plus ancien, jusqu'au premier element remis avant le point de depart.
     ' Seuls les EntryID sont gardes (Outlook limite le nombre d'elements ouverts a la fois).
-    etape = "liste"
-    Set elements = boite.Items
-    elements.Sort "[ReceivedTime]", True
     Set ids = New Collection
-    Set el = elements.GetFirst
-    Do While Not el Is Nothing
-        If LireHeureUtc(el, PR_MESSAGE_DELIVERY_TIME, u) Then
-            If u < depuis Then Exit Do
-            ids.Add el.EntryID
-        End If
-        Set el = elements.GetNext
-    Loop
-    Set el = Nothing
+    etape = "boite de reception"
+    ListerDepuis DOSSIER_RECEPTION, depuis, limite, ids, plusRecent
+    ' Un compte sans courrier indesirable (ou un dossier illisible) n'empeche pas le rattrapage de
+    ' la boite de reception.
+    etape = "courrier indesirable"
+    On Error Resume Next
+    ListerDepuis DOSSIER_INDESIRABLES, depuis, limite, ids, plusRecent
+    erreurIndesirables = Err.Number
+    On Error GoTo Echec
+    If erreurIndesirables <> 0 Then
+        Journaliser "rattrapage : courrier indesirable illisible (erreur " & erreurIndesirables & ")"
+    End If
 
-    ' Du plus ancien au plus recent : la derniere capture notee avance dans l'ordre, et un
-    ' rattrapage interrompu (Outlook ferme) reprend au demarrage suivant.
+    ' Du plus ancien au plus recent, dossier par dossier.
     etape = "capture"
     For i = ids.Count To 1 Step -1
         Set el = ElementParId(ids(i))
@@ -293,10 +308,44 @@ Public Sub SupMail_Rattraper()
         Set el = Nothing
     Next i
     Journaliser "rattrapage depuis " & DateIso(depuis) & " : " & Bilan(nbCaptures, nbIgnores, nbEchecs)
+
+    ' Parcours termine. Si toutes les captures ont echoue (depot inaccessible, disque plein...), le
+    ' point de depart ne bouge pas et le prochain rattrapage les retente. Un echec isole est dans
+    ' capture.log : l'element se reexporte avec SupMail_ExporterSelection.
+    etape = "point de depart"
+    If plusRecent > depart And (nbEchecs = 0 Or nbCaptures + nbIgnores > 0) Then
+        If Not NoterCapture(plusRecent) Then Journaliser "rattrapage : point de depart non enregistre"
+    End If
+
+Fin:
+    rattrapageEnCours = False
+    If rattrapageRedemande Then SupMail_Rattraper    ' un seul niveau : la demande est effacee au debut
     Exit Sub
 
 Echec:
     Journaliser "rattrapage : erreur " & Err.Number & " (etape " & etape & ")"
+    Resume Fin
+End Sub
+
+' Ajoute a ids les EntryID des elements du dossier par defaut numero (DOSSIER_RECEPTION,
+' DOSSIER_INDESIRABLES) remis depuis depuis, du plus recent au plus ancien. plusRecent recoit la
+' plus recente de leurs heures de remise qui ne depasse pas limite (une heure dans le futur ne doit
+' pas devenir le point de depart). Les erreurs remontent a l'appelant.
+Private Sub ListerDepuis(ByVal numero As Long, ByVal depuis As Date, ByVal limite As Date, _
+                         ByVal ids As Collection, ByRef plusRecent As Date)
+    Dim elements As Object, el As Object, u As Date
+    Set elements = Application.Session.GetDefaultFolder(numero).Items
+    elements.Sort "[ReceivedTime]", True
+    Set el = elements.GetFirst
+    Do While Not el Is Nothing
+        ' Sans heure de remise plausible (brouillon, an 4501 pour Outlook) : ni exporte, ni compte.
+        If HeureRemise(el, u) Then
+            If u < depuis Then Exit Do
+            ids.Add el.EntryID
+            If u <= limite And u > plusRecent Then plusRecent = u
+        End If
+        Set el = elements.GetNext
+    Loop
 End Sub
 
 ' Element Outlook d'apres son EntryID ; Nothing s'il a disparu entre-temps.
@@ -323,11 +372,11 @@ Private Function Bilan(ByVal nbCaptures As Long, ByVal nbIgnores As Long, ByVal 
 End Function
 
 ' -----------------------------------------------------------------------------
-' Derniere capture reussie (journal\derniere-capture.txt)
+' Point de depart du rattrapage (journal\derniere-capture.txt)
 ' -----------------------------------------------------------------------------
 
-' Une ligne "AAAA-MM-JJTHH:MM:SSZ" en UTF-8 : heure de reception UTC de l'e-mail le plus recent
-' capture avec succes. C'est le point de depart du rattrapage.
+' Une ligne "AAAA-MM-JJTHH:MM:SSZ" en UTF-8 : heure de remise UTC la plus recente vue par un
+' rattrapage complet (ou heure de la premiere execution). Seul SupMail_Rattraper l'ecrit.
 Private Function FichierEtat() As String
     FichierEtat = DossierBase() & "\journal\derniere-capture.txt"
 End Function
@@ -355,7 +404,7 @@ Illisible:
     LireDerniereCapture = False
 End Function
 
-' Note u (heure de reception UTC) comme point de depart du prochain rattrapage, s'il est plus recent
+' Note u (heure de remise UTC) comme point de depart du prochain rattrapage, s'il est plus recent
 ' que celui deja note et plausible : annee de ANNEE_MIN a ANNEE_MAX, au plus un jour d'avance sur
 ' l'horloge. Cree journal\ si besoin. True si le fichier, relu, contient bien u. Ne leve jamais
 ' d'erreur.
@@ -576,17 +625,29 @@ Private Function DateRfc5322(ByVal u As Date) As String
                   & Year(u) & " " & Deux(Hour(u)) & ":" & Deux(Minute(u)) & ":" & Deux(Second(u)) & " +0000"
 End Function
 
-' Heure de reception en UTC, a la seconde (X-SupMail-Recu) : PR_MESSAGE_DELIVERY_TIME, sinon
-' ReceivedTime. False si aucune n'est plausible (brouillon, element jamais remis) ou si elle a plus
-' d'un jour d'avance sur l'horloge.
-Private Function HeureReception(ByVal item As Object, ByRef u As Date) As Boolean
+' Heure de remise en UTC, a la seconde : PR_MESSAGE_DELIVERY_TIME, sinon ReceivedTime. False si
+' aucune n'est plausible (brouillon, element jamais remis : Outlook met l'an 4501).
+Private Function HeureRemise(ByVal item As Object, ByRef u As Date) As Boolean
     Dim v As Variant
+    HeureRemise = False
+    On Error GoTo Absente
+    If LireHeureUtc(item, PR_MESSAGE_DELIVERY_TIME, u) Then
+        HeureRemise = True
+    Else
+        v = item.ReceivedTime
+        HeureRemise = HeureLocaleUtc(item.PropertyAccessor, v, u)
+    End If
+    Exit Function
+Absente:
+    HeureRemise = False
+End Function
+
+' Heure de reception pour X-SupMail-Recu : l'heure de remise, si elle existe et n'a pas plus d'un
+' jour d'avance sur l'horloge.
+Private Function HeureReception(ByVal item As Object, ByRef u As Date) As Boolean
     HeureReception = False
     On Error GoTo Absente
-    If Not LireHeureUtc(item, PR_MESSAGE_DELIVERY_TIME, u) Then
-        v = item.ReceivedTime
-        If Not HeureLocaleUtc(item.PropertyAccessor, v, u) Then Exit Function
-    End If
+    If Not HeureRemise(item, u) Then Exit Function
     HeureReception = (u <= DateAdd("d", 1, LocalVersUtc(item.PropertyAccessor, Now)))
     Exit Function
 Absente:
