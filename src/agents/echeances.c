@@ -171,12 +171,15 @@ TypeEvenement evenement_type(const char *titre, const char *description)
     return t;
 }
 
-Priorite echeance_priorite(TypeEvenement t, int64_t debut, int64_t maintenant)
+Priorite echeance_priorite(TypeEvenement t, int64_t debut, int64_t fin, int64_t maintenant)
 {
-    if (debut < maintenant)
+    /* Terminé (fin exclue) ; sans durée, ou fin incohérente, dès que debut est passé. */
+    int termine = fin > debut ? maintenant >= fin : maintenant > debut;
+    if (termine)
         return PRIO_BASSE;
-    /* Écart exact en non signé : debut - maintenant peut dépasser INT64_MAX. */
-    uint64_t delai = (uint64_t)debut - (uint64_t)maintenant;
+    /* En cours : délai nul. À venir : écart exact en non signé, debut - maintenant pouvant
+     * dépasser INT64_MAX. */
+    uint64_t delai = debut <= maintenant ? 0 : (uint64_t)debut - (uint64_t)maintenant;
     switch (t) {
     case EVT_EXAMEN:
         return delai <= 3 * JOUR ? PRIO_HAUTE : delai <= 14 * JOUR ? PRIO_NORMALE : PRIO_BASSE;

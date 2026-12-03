@@ -2,8 +2,8 @@
  * echeances.h — type d'un événement et priorité d'une échéance (agent d, cahier des charges §8, F12).
  *
  * Le type vient de mots-clés du titre, sinon de la description (sans accents ni casse, mots
- * entiers). La priorité est une fonction pure du type, du début et de l'heure courante : on
- * peut la recalculer à tout moment (chaque jour, ou quand la date change).
+ * entiers). La priorité est une fonction pure du type, du début, de la fin et de l'heure
+ * courante : on peut la recalculer à tout moment (chaque jour, ou quand la date change).
  */
 #ifndef SUPMAIL_ECHEANCES_H
 #define SUPMAIL_ECHEANCES_H
@@ -31,14 +31,19 @@ typedef enum { PRIO_HAUTE, PRIO_NORMALE, PRIO_BASSE } Priorite;
 TypeEvenement evenement_type(const char *titre, const char *description);
 
 /*
- * Priorité d'une échéance qui commence à debut (secondes UTC), vue à l'instant maintenant :
- *   examen ou devoir dans 3 jours au plus                   → PRIO_HAUTE
+ * Priorité d'une échéance qui a lieu de debut à fin (secondes UTC ; fin exclue, comme le DTEND
+ * d'un .ics : pour une journée entière, le minuit suivant), vue à l'instant maintenant. Le
+ * délai restant va de maintenant à debut ; il est nul pendant l'événement :
+ *   examen ou devoir dans 3 jours au plus                     → PRIO_HAUTE
  *   examen dans 14 jours au plus, devoir dans 7 jours au plus → PRIO_NORMALE
- *   atelier ou autre dans 2 jours au plus                   → PRIO_NORMALE
- *   le reste, et tout événement déjà commencé               → PRIO_BASSE
- * Les bornes sont incluses (exactement 3 jours → haute).
+ *   atelier ou autre dans 2 jours au plus                     → PRIO_NORMALE
+ *   le reste, et tout événement terminé                       → PRIO_BASSE
+ * Terminé (décision R7) : maintenant >= fin ; sans durée (fin <= debut : une fin antérieure au
+ * début compte comme fin = debut), maintenant > debut. Un examen ou un rendu sur toute une
+ * journée reste donc « haute » jusqu'à minuit. Les bornes sont incluses (exactement 3 jours →
+ * haute).
  */
-Priorite echeance_priorite(TypeEvenement t, int64_t debut, int64_t maintenant);
+Priorite echeance_priorite(TypeEvenement t, int64_t debut, int64_t fin, int64_t maintenant);
 
 /* Noms enregistrés dans la base : "examen", "devoir", "atelier", "autre" ; "haute", "normale",
  * "basse". Une valeur hors de l'énumération donne "autre" / "basse". */

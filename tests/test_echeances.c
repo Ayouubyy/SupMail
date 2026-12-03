@@ -10,56 +10,90 @@
 
 static const int64_t MAINTENANT = 1796292000;   /* 2026-12-03T09:20:00Z */
 
+/* Priorité d'une échéance sans durée (fin = debut). */
+static Priorite ponctuelle(TypeEvenement t, int64_t debut, int64_t maintenant)
+{
+    return echeance_priorite(t, debut, debut, maintenant);
+}
+
 static void test_echeances_priorite_examen(void)
 {
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT, MAINTENANT), PRIO_HAUTE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 3600, MAINTENANT), PRIO_HAUTE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 3 * JOUR, MAINTENANT), PRIO_HAUTE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 3 * JOUR + 1, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 14 * JOUR, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 14 * JOUR + 1, MAINTENANT), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 60 * JOUR, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT + 3600, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT + 3 * JOUR, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT + 3 * JOUR + 1, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT + 14 * JOUR, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT + 14 * JOUR + 1, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT + 60 * JOUR, MAINTENANT), PRIO_BASSE);
 }
 
 static void test_echeances_priorite_devoir(void)
 {
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, MAINTENANT, MAINTENANT), PRIO_HAUTE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, MAINTENANT + 3 * JOUR, MAINTENANT), PRIO_HAUTE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, MAINTENANT + 3 * JOUR + 1, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, MAINTENANT + 7 * JOUR, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, MAINTENANT + 7 * JOUR + 1, MAINTENANT), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, MAINTENANT + 10 * JOUR, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, MAINTENANT, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, MAINTENANT + 3 * JOUR, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, MAINTENANT + 3 * JOUR + 1, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, MAINTENANT + 7 * JOUR, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, MAINTENANT + 7 * JOUR + 1, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, MAINTENANT + 10 * JOUR, MAINTENANT), PRIO_BASSE);
 }
 
 static void test_echeances_priorite_atelier_autre(void)
 {
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_ATELIER, MAINTENANT, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_ATELIER, MAINTENANT + 2 * JOUR, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_ATELIER, MAINTENANT + 2 * JOUR + 1, MAINTENANT), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_AUTRE, MAINTENANT + JOUR, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_AUTRE, MAINTENANT + 2 * JOUR, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_AUTRE, MAINTENANT + 2 * JOUR + 1, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_ATELIER, MAINTENANT, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_ATELIER, MAINTENANT + 2 * JOUR, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_ATELIER, MAINTENANT + 2 * JOUR + 1, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_AUTRE, MAINTENANT + JOUR, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_AUTRE, MAINTENANT + 2 * JOUR, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_AUTRE, MAINTENANT + 2 * JOUR + 1, MAINTENANT), PRIO_BASSE);
     /* Valeur hors énumération : traitée comme « autre ». */
-    VERIFIER_EGAL_ENTIER(echeance_priorite((TypeEvenement)99, MAINTENANT + JOUR, MAINTENANT), PRIO_NORMALE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite((TypeEvenement)-1, MAINTENANT + 5 * JOUR, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle((TypeEvenement)99, MAINTENANT + JOUR, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(ponctuelle((TypeEvenement)-1, MAINTENANT + 5 * JOUR, MAINTENANT), PRIO_BASSE);
 }
 
 static void test_echeances_priorite_passe(void)
 {
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT - 1, MAINTENANT), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, MAINTENANT - JOUR, MAINTENANT), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_ATELIER, MAINTENANT - 3600, MAINTENANT), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_AUTRE, 0, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, MAINTENANT - 1, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, MAINTENANT - JOUR, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_ATELIER, MAINTENANT - 3600, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_AUTRE, 0, MAINTENANT), PRIO_BASSE);
+}
+
+/* Décision R7 : un événement n'est passé qu'une fois terminé (fin exclue, comme DTEND). Pendant
+ * qu'il a lieu, le délai restant est nul. */
+static void test_echeances_priorite_en_cours(void)
+{
+    /* Examen ou rendu sur toute la journée d'aujourd'hui : de minuit à Tunis (23:00Z la veille,
+     * soit 10 h 20 avant MAINTENANT) au minuit suivant. */
+    int64_t minuit = MAINTENANT - (10 * 3600 + 20 * 60);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, minuit, minuit + JOUR, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, minuit, minuit + JOUR, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_ATELIER, minuit, minuit + JOUR, MAINTENANT), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, minuit, minuit + JOUR, minuit), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, minuit, minuit + JOUR, minuit + JOUR - 1), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, minuit, minuit + JOUR, minuit + JOUR), PRIO_BASSE);
+    /* Examen commencé il y a 10 minutes, fini dans 1 h 50 ; puis fini à l'instant. */
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT - 600, MAINTENANT + 6600, MAINTENANT), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT - 7200, MAINTENANT, MAINTENANT), PRIO_BASSE);
+    /* À venir : le délai se compte jusqu'au début, la durée n'y change rien. */
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 5 * JOUR, MAINTENANT + 5 * JOUR + 7200, MAINTENANT), PRIO_NORMALE);
+    /* Fin antérieure au début (incohérente) : comptée comme fin = debut. */
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT - 1, MAINTENANT - 3600, MAINTENANT), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, MAINTENANT + 3600, 0, MAINTENANT), PRIO_HAUTE);
 }
 
 /* Valeurs extrêmes : aucune soustraction ne doit déborder (UBSan le vérifie sous Linux). */
 static void test_echeances_priorite_extremes(void)
 {
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, INT64_MAX, INT64_MIN), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, INT64_MIN, INT64_MAX), PRIO_BASSE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, INT64_MAX, INT64_MAX), PRIO_HAUTE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, INT64_MIN + 1, INT64_MIN), PRIO_HAUTE);
-    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_AUTRE, INT64_MAX, 0), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, INT64_MAX, INT64_MIN), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, INT64_MIN, INT64_MAX), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_EXAMEN, INT64_MAX, INT64_MAX), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_DEVOIR, INT64_MIN + 1, INT64_MIN), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(ponctuelle(EVT_AUTRE, INT64_MAX, 0), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, INT64_MIN, INT64_MAX, 0), PRIO_HAUTE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, INT64_MIN, INT64_MAX, INT64_MAX), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_AUTRE, INT64_MIN, INT64_MAX, INT64_MAX - 1), PRIO_NORMALE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_EXAMEN, INT64_MAX, INT64_MIN, INT64_MIN), PRIO_BASSE);
+    VERIFIER_EGAL_ENTIER(echeance_priorite(EVT_DEVOIR, INT64_MAX, INT64_MIN, INT64_MAX), PRIO_HAUTE);
 }
 
 static void test_echeances_type_titre(void)
@@ -203,6 +237,7 @@ void suite_echeances(void)
     LANCER(test_echeances_priorite_devoir);
     LANCER(test_echeances_priorite_atelier_autre);
     LANCER(test_echeances_priorite_passe);
+    LANCER(test_echeances_priorite_en_cours);
     LANCER(test_echeances_priorite_extremes);
     LANCER(test_echeances_type_titre);
     LANCER(test_echeances_type_mots_entiers);
