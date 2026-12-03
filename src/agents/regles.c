@@ -54,6 +54,10 @@ typedef struct {
 } MotCleIntegre;
 
 /* Écarts à l'annexe (revue de la phase 3, décision R6) :
+ *   - « promo » et « promotion » retirés de PUBLICITÉ (à SUP'COM : l'année, la classe) ;
+ *   - ajoutés, plus longs, donc ils cachent « remise » et « pfe » : « remise des diplômes »,
+ *     « remise des prix » (ÉVÉNEMENT) ; « soutenance de/du pfe », « soutenance pfe » (EXAMEN) ;
+ *     « rapport de/du pfe », « rapport pfe » (DEVOIR) ;
  *   - ajoutés, car un mot de 3 lettres ne perd plus son s : « tps » (DEVOIR), « tds » (COURS),
  *     « dss » (EXAMEN) ; et, car un mot-clé ne perd plus son s : « slide », « diapositive » (COURS). */
 static const MotCleIntegre MOTS_CLES[] = {
@@ -69,6 +73,7 @@ static const MotCleIntegre MOTS_CLES[] = {
     { "remise", CAT_DEVOIR }, { "\xC3\xA0 rendre", CAT_DEVOIR }, { "date limite", CAT_DEVOIR },
     { "deadline", CAT_DEVOIR }, { "projet", CAT_DEVOIR }, { "mini-projet", CAT_DEVOIR },
     { "homework", CAT_DEVOIR }, { "assignment", CAT_DEVOIR }, { "submission", CAT_DEVOIR },
+    { "rapport de pfe", CAT_DEVOIR }, { "rapport du pfe", CAT_DEVOIR }, { "rapport pfe", CAT_DEVOIR },
 
     { "examen", CAT_EXAMEN }, { "ds", CAT_EXAMEN }, { "dss", CAT_EXAMEN },
     { "devoir surveill\xC3\xA9", CAT_EXAMEN }, { "contr\xC3\xB4le", CAT_EXAMEN },
@@ -76,6 +81,8 @@ static const MotCleIntegre MOTS_CLES[] = {
     { "convocation", CAT_EXAMEN }, { "session principale", CAT_EXAMEN },
     { "session de contr\xC3\xB4le", CAT_EXAMEN }, { "calendrier des examens", CAT_EXAMEN },
     { "exam", CAT_EXAMEN }, { "midterm", CAT_EXAMEN }, { "final", CAT_EXAMEN },
+    { "soutenance de pfe", CAT_EXAMEN }, { "soutenance du pfe", CAT_EXAMEN },
+    { "soutenance pfe", CAT_EXAMEN },
 
     { "scolarit\xC3\xA9", CAT_ADMINISTRATION }, { "inscription", CAT_ADMINISTRATION },
     { "r\xC3\xA9inscription", CAT_ADMINISTRATION }, { "attestation", CAT_ADMINISTRATION },
@@ -96,7 +103,8 @@ static const MotCleIntegre MOTS_CLES[] = {
     { "hackathon", CAT_EVENEMENT }, { "s\xC3\xA9minaire", CAT_EVENEMENT },
     { "journ\xC3\xA9" "e", CAT_EVENEMENT }, { "invitation", CAT_EVENEMENT },
     { "webinaire", CAT_EVENEMENT }, { "c\xC3\xA9r\xC3\xA9monie", CAT_EVENEMENT },
-    { "comp\xC3\xA9tition", CAT_EVENEMENT },
+    { "comp\xC3\xA9tition", CAT_EVENEMENT }, { "remise des dipl\xC3\xB4mes", CAT_EVENEMENT },
+    { "remise des prix", CAT_EVENEMENT },
 
     { "stage", CAT_OPPORTUNITE }, { "pfe", CAT_OPPORTUNITE }, { "offre", CAT_OPPORTUNITE },
     { "emploi", CAT_OPPORTUNITE }, { "recrutement", CAT_OPPORTUNITE },
@@ -105,7 +113,7 @@ static const MotCleIntegre MOTS_CLES[] = {
     { "programme d'\xC3\xA9" "change", CAT_OPPORTUNITE }, { "concours", CAT_OPPORTUNITE },
     { "opportunit\xC3\xA9", CAT_OPPORTUNITE },
 
-    { "promo", CAT_PUBLICITE }, { "promotion", CAT_PUBLICITE }, { "r\xC3\xA9" "duction", CAT_PUBLICITE },
+    { "r\xC3\xA9" "duction", CAT_PUBLICITE },
     { "offre sp\xC3\xA9" "ciale", CAT_PUBLICITE }, { "soldes", CAT_PUBLICITE },
     { "newsletter", CAT_PUBLICITE }, { "d\xC3\xA9sabonner", CAT_PUBLICITE },
     { "unsubscribe", CAT_PUBLICITE }, { "publicit\xC3\xA9", CAT_PUBLICITE },

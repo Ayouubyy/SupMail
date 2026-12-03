@@ -368,7 +368,7 @@ static void test_regles_confiance(void)
     VERIFIER(PROCHE(c.confiance, 0.8333f));
 
     /* Égalité : la première catégorie de l'énumération, confiance 0,5. */
-    c = classer(NULL, "a@exemple.tn", "Stage et promo", NULL, NULL, 0);
+    c = classer(NULL, "a@exemple.tn", "Stage et soldes", NULL, NULL, 0);
     VERIFIER_EGAL_ENTIER(c.categorie, CAT_OPPORTUNITE);
     VERIFIER(PROCHE(c.confiance, 0.5f));
 
@@ -514,7 +514,7 @@ static void test_regles_expressions_neutres(void)
 /* Un mot-clé répété ne compte qu'une fois par champ. */
 static void test_regles_une_fois_par_champ(void)
 {
-    Classification c = classer(NULL, "a@exemple.tn", "Stage", "promo promo PROMO promo promos",
+    Classification c = classer(NULL, "a@exemple.tn", "Stage", "gratuit gratuit GRATUIT gratuit gratuits",
                                NULL, 0);
     VERIFIER_EGAL_ENTIER(c.categorie, CAT_OPPORTUNITE);
     VERIFIER(PROCHE(c.confiance, 0.6667f));
@@ -839,6 +839,49 @@ static void test_regles_pluriels(void)
     VERIFIER_EGAL_ENTIER(c.categorie, CAT_PERSONNEL);
 }
 
+/* Mots-clés de l'annexe qui ont un autre sens à SUP'COM : promotion (année), PFE (soutenance,
+ * rapport), remise (des diplômes). */
+static void test_regles_mots_ecole(void)
+{
+    size_t nb = 0;
+    const RegleClassement *defaut = regles_par_defaut(&nb);
+
+    Classification c = classer(NULL, "direction.etudes@supcom.tn", "Information \xC3\xA0 toute la promotion INDP3",
+                               NULL, defaut, nb);
+    VERIFIER(c.categorie != CAT_PUBLICITE);
+    VERIFIER(!a_etiquette(&c, "promotion"));
+    c = classer("BDE", "bde@supcom.tn", "Photo de promotion", NULL, defaut, nb);
+    VERIFIER(c.categorie != CAT_PUBLICITE);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Promo de la semaine"), CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Promotion 2026"), CAT_INCONNU);
+
+    /* Soutenances de PFE : EXAMEN ; rapport de PFE : DEVOIR (3 contre 1 : 0,75). */
+    c = classer(NULL, "direction.etudes@supcom.tn", "Planning des soutenances de PFE", NULL, defaut, nb);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_EXAMEN);
+    VERIFIER(PROCHE(c.confiance, 0.75f));
+    VERIFIER(a_etiquette(&c, "soutenance de pfe"));
+    c = classer(NULL, "direction.etudes@supcom.tn", "D\xC3\xA9p\xC3\xB4t du rapport de PFE", NULL, defaut, nb);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_DEVOIR);
+    VERIFIER(PROCHE(c.confiance, 0.75f));
+    VERIFIER(a_etiquette(&c, "rapport de pfe"));
+    /* Sans préposition, comme dans beaucoup d'objets. */
+    VERIFIER_EGAL_ENTIER(categorie_objet("Planning soutenance PFE"), CAT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Rapports PFE : d\xC3\xA9p\xC3\xB4t"), CAT_DEVOIR);
+    /* Une offre de PFE reste une opportunité. */
+    VERIFIER_EGAL_ENTIER(categorie_objet("Offre de stage PFE"), CAT_OPPORTUNITE);
+
+    /* Remise des diplômes : ÉVÉNEMENT (cérémonie + remise des diplômes, objet et texte : 6 contre 1). */
+    c = classer(NULL, "direction@supcom.tn", "C\xC3\xA9r\xC3\xA9monie de remise des dipl\xC3\xB4mes",
+                "La promotion 2026 est attendue \xC3\xA0 la c\xC3\xA9r\xC3\xA9monie de remise des "
+                "dipl\xC3\xB4mes samedi.", defaut, nb);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_EVENEMENT);
+    VERIFIER(PROCHE(c.confiance, 0.857f));
+    VERIFIER(a_etiquette(&c, "remise des dipl\xC3\xB4mes"));
+    VERIFIER_EGAL_ENTIER(categorie_objet("Remise des prix du hackathon"), CAT_EVENEMENT);
+    /* « remise » seule reste un mot de DEVOIR. */
+    VERIFIER_EGAL_ENTIER(categorie_objet("Remise du projet"), CAT_DEVOIR);
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Entrées hostiles
  * ------------------------------------------------------------------------------------------- */
@@ -1065,6 +1108,7 @@ void suite_regles(void)
     LANCER(test_regles_sans_lien);
     LANCER(test_regles_declenchees);
     LANCER(test_regles_pluriels);
+    LANCER(test_regles_mots_ecole);
     LANCER(test_regles_arguments);
     LANCER(test_regles_regles_invalides);
     LANCER(test_regles_textes_hostiles);
