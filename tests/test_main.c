@@ -46,6 +46,7 @@ void suite_client_ia(void);
 void suite_garde_fou(void);
 void suite_prompt(void);
 void suite_orchestrateur(void);
+void suite_api(void);
 
 int main(int argc, char **argv)
 {
@@ -94,6 +95,7 @@ int main(int argc, char **argv)
     suite_garde_fou();
     suite_prompt();
     suite_orchestrateur();
+    suite_api();
 
     return mt_resume();
 }
