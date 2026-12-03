@@ -198,6 +198,18 @@ static void test_dates_texte_heure_apres_signe(void)
     UNE_DATE("Le 4 décembre après-midi, 14h-16h", JEU3, tunis(2026, 12, 4, 14, 0),
              tunis(2026, 12, 4, 16, 0), 1, "", "");
     UNE_DATE("Lundi 7 décembre soir : 20h", JEU3, tunis(2026, 12, 7, 20, 0), 0, 1, "", "");
+    /* Formulaire d'annonce : « Heure : » et « Lieu : » sur les lignes qui suivent « Date : ». */
+    UNE_DATE("Date : 15/12/2026\nHeure : 10h00\nLieu : Amphi A", JEU3, tunis(2026, 12, 15, 10, 0), 0, 1,
+             "Amphi A", "");
+    UNE_DATE("Objet : soutenance\nDate : mardi 15 décembre\nLieu : salle B12\nHeure : 14h-16h", JEU3,
+             tunis(2026, 12, 15, 14, 0), tunis(2026, 12, 15, 16, 0), 1, "salle B12", "");
+    UNE_DATE("Date : 15/12/2026 à 9h\nLieu : labo 3", JEU3, tunis(2026, 12, 15, 9, 0), 0, 1, "labo 3", "");
+    /* Pas après une phrase, ni après une ligne vide, ni à plus de deux lignes. */
+    UNE_DATE("Le secrétariat sera fermé le 24 décembre.\nHeure : 10h", JEU3, minuit(2026, 12, 24), 0, 0,
+             "", "Le secrétariat sera fermé");
+    UNE_DATE("Date : 15/12/2026\n\nHeure : 10h00", JEU3, minuit(2026, 12, 15), 0, 0, "", "");
+    UNE_DATE("Date : 15/12/2026\nDurée : 2h\nPublic : L3\nHeure : 10h00", JEU3, minuit(2026, 12, 15), 0, 0,
+             "", "");
     /* L'heure avant la date, sur une autre ligne : rien ne les relie. */
     UNE_DATE("Permanence à 14h\nle 4 décembre", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
 }
@@ -677,7 +689,7 @@ static void test_dates_texte_lignes_tres_longues(void)
     static const char *const MOTIFS[] = {
         "a", "1/", "7", " ", "é", "\xFF", "h", "le ", "9h-", "salle ", "de 10h à ", "15/",
         "\xC3\xA9\xCC\x81", "du 3 au ", "à 14h ", "De : 1\n", "Envoyé : le 4 déc.\n",
-        "> le 4 déc.\n", "Le 3 déc. a\n", "Le 3 a écrit :\n",
+        "> le 4 déc.\n", "Le 3 déc. a\n", "Le 3 a écrit :\n", "Date : 4/12\nHeure : 9h\nLieu : bloc 1\n",
     };
     for (size_t i = 0; i < sizeof MOTIFS / sizeof MOTIFS[0]; i++) {
         char *t = repeter(MOTIFS[i], TAILLE);

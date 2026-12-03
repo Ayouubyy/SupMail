@@ -1336,7 +1336,37 @@ typedef struct {
     int          completions;   /* répétitions déjà examinées pour compléter lieu et titre */
 } Sortie;
 
-static void emettre(Sortie *s, const DateLue *d, const Horaire *h)
+/* Champs « Heure : … » et « Lieu : … » des deux lignes qui suivent une ligne « Date : … »
+ * (formulaire d'annonce : « Date : 15/12/2026\nHeure : 10h00\nLieu : Amphi A »), sans ligne vide.
+ * pos : fin de la date (ou de son heure) ; la fin d'une ligne n'est cherchée que sur FENETRE
+ * octets. h vaut NULL si l'heure est déjà connue ; *heure et *a_lieu disent ce qui a été trouvé. */
+static void champs_suivants(const Texte *x, size_t pos, Horaire *h, int *heure, Etendue *lieu,
+                            int *a_lieu)
+{
+    for (int i = 0; i < 2; i++) {
+        size_t reste = x->n - pos;
+        const char *nl = memchr(x->t + pos, '\n', reste < FENETRE ? reste : FENETRE);
+        if (nl == NULL)
+            return;
+        Jeton k, e, v;
+        lire(x, (size_t)(nl - x->t), &k);
+        if (k.type == J_FIN || k.lignes != 1)
+            return;
+        if (sur_la_ligne(x, &k, &e) && est_signe(&e, ':') && sur_la_ligne(x, &e, &v)) {
+            if (h != NULL && !*heure && est_mot(&k, "heure")) {
+                *heure = lire_horaire(x, &v, h);
+            } else if (!*a_lieu && est_mot(&k, "lieu") && lire_lieu(x, &v, &lieu->fin)) {
+                lieu->debut = v.debut;
+                *a_lieu = 1;
+            }
+        }
+        pos = k.debut;
+    }
+}
+
+/* Ajoute la date d (heure h ou NULL). Le lieu est cherché dans la phrase de la date ; à défaut,
+ * champ_lieu (ligne « Lieu : » d'un formulaire) s'il n'est pas NULL. */
+static void emettre(Sortie *s, const DateLue *d, const Horaire *h, const Etendue *champ_lieu)
 {
     DateTexte e;
     memset(&e, 0, sizeof e);
@@ -1380,6 +1410,8 @@ static void emettre(Sortie *s, const DateLue *d, const Horaire *h)
     Etendue lieu;
     if (chercher_lieu(s->x, d->fin, pf, 0, &lieu) || chercher_lieu(s->x, pd, a, 1, &lieu))
         copier_lieu(s->x, &lieu, e.lieu, sizeof e.lieu);
+    else if (champ_lieu != NULL)
+        copier_lieu(s->x, champ_lieu, e.lieu, sizeof e.lieu);
     construire_titre(s->x, pd, pf, s->aujourdhui, e.titre, sizeof e.titre);
 
     if (deja == NULL) {
@@ -1404,7 +1436,7 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
     Texte x = { texte, strlen(texte) };
     Sortie s = { &x, (maintenant + DECALAGE_TUNIS) / 86400, out, nb, 0 };
     Jeton prec[2], j;
-    size_t examinee = 0, saut;
+    size_t examinee = 0, saut, ligne = 0;   /* ligne : premier jeton de la ligne courante */
     int attente = 0;   /* un saut de ligne a été lu dans des blancs coupés par une BARRIERE */
     memset(prec, 0, sizeof prec);
     lire(&x, 0, &j);
@@ -1419,13 +1451,28 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
             lire(&x, saut, &j);
             continue;
         }
+        if (debut_ligne && !attente)
+            ligne = j.debut;
         DateLue d;
         Horaire h, h2;
         const Jeton *dernier = NULL;   /* dernier jeton de l'expression retenue */
         if (lire_date(&x, &j, prec, s.aujourdhui, &d)) {
             int heure = heure_apres(&x, &d.dernier, &h);
             if (heure || !d.faible) {
-                emettre(&s, &d, heure ? &h : NULL);
+                /* « Date : 15/12/2026 » en tête de ligne : « Heure : » et « Lieu : » peuvent suivre
+                   sur les lignes d'après. Leur heure ne déplace pas la lecture (dernier reste la
+                   date) ni la phrase du titre (h2 couvre la date). */
+                Etendue lieu;
+                int champ_heure = 0, champ_lieu = 0;
+                if (d.jour_fin < 0 && est_signe(&prec[0], ':') && est_mot(&prec[1], "date")
+                    && prec[1].debut == ligne)
+                    champs_suivants(&x, heure ? h.fin : d.fin, heure ? NULL : &h2, &champ_heure, &lieu,
+                                    &champ_lieu);
+                if (champ_heure) {
+                    h2.debut = d.debut;
+                    h2.fin = d.fin;
+                }
+                emettre(&s, &d, heure ? &h : champ_heure ? &h2 : NULL, champ_lieu ? &lieu : NULL);
                 dernier = heure ? &h.dernier : &d.dernier;
             }
         } else if (lire_horaire(&x, &j, &h)) {
@@ -1445,10 +1492,10 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
             }
             if (k.type != J_FIN && lignes == 0 && lire_date(&x, &k, avant, s.aujourdhui, &d)) {
                 if (heure_apres(&x, &d.dernier, &h2)) {
-                    emettre(&s, &d, &h2);
+                    emettre(&s, &d, &h2, NULL);
                     dernier = &h2.dernier;
                 } else {
-                    emettre(&s, &d, &h);
+                    emettre(&s, &d, &h, NULL);
                     dernier = &d.dernier;
                 }
             }
