@@ -1,0 +1,170 @@
+# SupMail — conception de la phase 3 (version minimale)
+
+Plan : [../plans/2026-12-03-phase3-version-minimale.md](../plans/2026-12-03-phase3-version-minimale.md).
+Ce document décrit ce que la phase 3 a construit (tour 2 : schéma v3, orchestrateur, API, CLI,
+tests de bout en bout) et les choix faits en route. Le détail de chaque fonction est dans son
+en-tête : on n'en recopie ici que l'essentiel.
+
+## 1. Chaîne de traitement d'un fichier
+
+```
+depot/x.eml
+  │  intake_traiter_fichier (src/intake/traitement.c)
+  ├─ lecture, analyse MIME
+  ├─ doublons : empreinte + empreinte du contenu (§3)
+  ├─ orchestrateur_analyser (src/agents/orchestrateur.c)
+  │    1. sécurité §7.1–§7.5 (+ alertes de l'intake : doublon_different)
+  │    2. agent a : regles_classer (objet et texte nettoyés, règles de la base)
+  │    3. F8 / F9 : SUSPECT, statut final
+  │    4. agenda : parties text/calendar et pièces .ics → ics_analyser
+  │    5. agent d : priorité de chaque événement
+  ├─ quarantaine : copie nettoyée dans quarantaine/ (avant l'écriture en base)
+  └─ orchestrateur_enregistrer : une seule transaction stockage_enregistrer
+       e-mail, pièces, alertes, classification, événements, annulations, usage des règles
+```
+
+Les crochets de la phase 4 (`CrochetsAgents` : sentinelle, classer, evenements) valent NULL en v1 :
+`ContexteIntake.agents` reste NULL tant que la phase 4 ne les branche pas. L'enchaînement ne
+changera pas.
+
+Les règles de classement sont relues dans la base à chaque fichier
+(`orchestrateur_charger_regles`) : une règle ajoutée à la base vaut dès le fichier suivant, sans
+redémarrer `surveiller`.
+
+Toutes les règles de sûreté des fichiers de la phase 1 restent : un fichier ne quitte `depot/`
+qu'une fois sa ligne enregistrée (ou s'il est un doublon), la copie de quarantaine n'écrase
+jamais rien, une erreur de base laisse le fichier en place pour un nouvel essai.
+
+## 2. Statut et classement (F8, F9)
+
+Du plus grave au moins grave :
+
+| Statut | Quand |
+|---|---|
+| `quarantaine` | une couche de sécurité l'a décidé (alerte haute) |
+| `a_verifier` | alerte moyenne, e-mail SUSPECT, ou confiance du classement < 0,6 |
+| `traite` | tout le reste |
+
+- Un e-mail SUSPECT est classé SUSPECT, confiance 1, source `regle`, et aucun agent n'est appelé :
+  seul l'étudiant peut changer ce classement.
+- Une alerte moyenne n'est jamais effacée par un classement sûr.
+- L'intake n'écrit plus le statut `recu` : chaque e-mail enregistré est classé. Les lignes d'avant
+  la v3 gardent le leur et restent « non classées » (`FicheClassification.presente = 0`).
+
+Effet constaté de bout en bout : la couche expéditeur (phase 2) donne `faux_nom` (moyenne) à un
+nom affiché qui contient un nom protégé (« GDG SUP'COM ») avec une adresse extérieure (gmail.com).
+Un tel e-mail de club est donc SUSPECT et arrive dans « À vérifier » ; l'étudiant le reclasse en
+CLUB (`test_bout_en_bout_classement`). Une liste d'expéditeurs connus (phase 5, avec F6) pourra
+l'éviter.
+
+## 3. Doublons au contenu différent (PH1-dedup-before-security)
+
+La clé d'un e-mail est (Message-ID, empreinte des en-têtes : `empreinte.h`). La phase 1 jetait
+un second fichier de même clé sans le lire : un message dont le corps avait changé (ou un faux qui
+reprend le Message-ID d'un vrai) passait sans analyse.
+
+- `empreinte_contenu` : SHA-256 du texte et du HTML décodés, gardé dans `emails.empreinte_contenu`.
+- Même clé et même contenu : doublon, comme avant.
+- Même clé, contenu différent : l'e-mail est gardé sous une clé de variante
+  `empreinte_variante(empreinte, contenu)` = SHA-256(`"supmail-variante-v1\n"` + empreinte + `"\n"`
+  + contenu), analysé entièrement, avec l'alerte `porte/doublon_different` (moyenne) dont le
+  détail ne cite que le numéro de l'e-mail d'origine. Le redéposer est un doublon ; une troisième
+  version a sa propre variante.
+- Ligne d'avant la v3, sans empreinte de contenu : traitée comme un doublon (on ne sait pas
+  comparer, et l'ancien comportement ne perdait rien).
+
+## 4. Agenda
+
+- `ics_analyser` lit chaque partie `text/calendar` et chaque pièce `.ics`, avec la méthode
+  annoncée par le Content-Type (la macro la tire du message Outlook).
+- Mise à jour : même UID, même expéditeur, SEQUENCE plus grande → l'ancien événement est annulé,
+  le nouveau inséré. Une version plus ancienne qui arrive après est insérée déjà annulée.
+- Annulation (`METHOD:CANCEL`, `STATUS:CANCELLED`, `method=CANCEL`) : annule les événements du
+  même UID venus du même expéditeur (adresse comparée sans casse). L'ORGANIZER du fichier n'est
+  pas cru.
+- Un e-mail SUSPECT ou en quarantaine n'ajoute et n'annule rien.
+- La priorité stockée est celle du jour de réception ; l'API la recalcule à chaque affichage
+  (`echeance_priorite(type, debut, fin, maintenant)`).
+- « Supprimer » un événement au tableau de bord le marque annulé ; la ligne reste.
+
+## 5. Schéma v3
+
+Tables ajoutées (`stockage_sqlite.c`, `SCHEMA_V3`) : `classifications` (une par e-mail),
+`evenements`, `regles` (remplie à la création : `scolarite@supcom.tn` → ADMINISTRATION, le domaine
+`supcom.tn`, les noms des clubs → CLUB), `corrections`, `cache_ia` (pour la phase 4). Colonnes
+ajoutées à `emails` : `empreinte_contenu`, `objet_masque`, `ignore`. La date de dernière visite
+du tableau de bord est le réglage `derniere_visite`. Une base v2 est complétée à l'ouverture.
+
+## 6. API JSON
+
+Le contrat complet est dans `src/web/api.h`. En bref :
+
+| Requête | Réponse |
+|---|---|
+| `GET /api/categories` | `{"categories":[{"nom","libelle"}…]}` (10, sans INCONNU) |
+| `GET /api/tableau` | `derniere_visite`, `nouveautes` (11 catégories), `a_faire`, `a_verifier` (50), `quarantaine` (50, avec `alertes`) |
+| `GET /api/emails?statut=&categorie=&page=` | `{"page","pages","total","emails"}`, 50 par page |
+| `GET /api/email/<id>` | `email` (+ `extrait` masqué), `pieces`, `alertes`, `evenements` |
+| `POST /api/email/<id>/categorie` | corps `{"categorie":"EXAMEN"}` → `{"ok":true,"email":…}` |
+| `POST /api/email/<id>/confirmer`, `/ignorer` | `{"ok":true,"email":…}` |
+| `POST /api/evenement/<id>/supprimer` | `{"ok":true}` |
+| `POST /api/visite` | `{"ok":true,"derniere_visite":…}` |
+
+- Dates ISO 8601 à l'heure de Tunis (`+01:00`, sans heure d'été).
+- « À faire » : examens et devoirs non annulés, pas encore terminés, qui commencent dans les
+  7 jours ; triés par priorité, puis début, puis id.
+- Erreurs : `{"erreur":"…"}` avec 400 (identifiant, filtre ou corps invalide), 404 (route ou
+  objet inconnu), 405 (méthode), 413 (corps de plus de 4 Kio), 500 (base, mémoire). Ordre des
+  vérifications : route, méthode, taille, identifiant, corps, existence.
+- Identifiants : 1 à 18 chiffres, sans zéro en tête. Paramètre `page` : 1 à 1 000 000. Filtres
+  vides = pas de filtre ; paramètres inconnus ignorés ; `categorie=INCONNU` liste les e-mails
+  inconnus et jamais classés.
+- JSON du corps lu par cJSON avec sa longueur, sans rien après l'objet ; profondeur bornée par
+  cJSON (1000) et par la taille.
+- Libellés en casse de phrase (« Cours », « Événement »…), pour l'interface.
+- Un e-mail ignoré garde ses événements.
+
+Le serveur (`src/web/serveur.h`, tour 1) applique avant l'API : 127.0.0.1 seulement, Host, jeton
+par démarrage (GET compris), Origin, en-têtes de sécurité, limites HTTP.
+
+## 7. Ligne de commande
+
+- `surveiller [--conserver] [--port N] [--sans-web]` : une seule boucle. Chaque passe dure une
+  seconde, découpée en dix tranches de 100 ms ; dans chaque tranche, `serveur_attendre` sert les
+  requêtes jusqu'à l'échéance. (`serveur_poll` rend la main dès qu'un événement arrive : sous trafic
+  web, des tranches de `serveur_poll(100)` raccourcissaient la passe. `serveur_attendre`, ajouté à
+  `serveur.c`, attend jusqu'à l'heure fixée.) `intake_surveiller_avec` reçoit cette attente.
+- `tableau [--port N]` : le serveur seul, sans le verrou de `surveiller` (il ne fait que lire et
+  corriger ; SQLite en WAL laisse lire pendant une écriture).
+- Port : 1024–65535, ou 0 (port libre, adresse affichée). Ports privilégiés (dont 80) refusés avant
+  tout, code 2. `--port` avec `--sans-web` : code 2. Port pris : message en français, code 1 ;
+  chaque code d'erreur de `serveur_demarrer` a son message.
+- `lister` : catégorie et confiance (ou « non classé »), nombre d'événements, `ignoré`, puis la
+  justification (100 caractères au plus) sur une ligne en retrait. `afficher` : catégorie
+  (confiance, source), étiquettes, justification, `Ignoré`, événements.
+- Tout texte venu d'un e-mail passe par `util/terminal.h` avant d'être écrit.
+- `cli_definir_crochet` : crochet de test appelé à chaque tranche, avec le serveur (NULL avec
+  `--sans-web`) ; un retour non nul arrête comme Ctrl+C.
+
+## 8. Tests
+
+| Fichier | Ce qu'il couvre |
+|---|---|
+| `tests/test_orchestrateur.c` | classement sûr ou faible, texte nettoyé, SUSPECT, alerte moyenne gardée, alertes de l'intake, invitations et annulations, `.ics` illisible, crochets, enregistrement |
+| `tests/test_traitement.c` | doublon au contenu différent, ligne sans empreinte de contenu, règles de la base |
+| `tests/test_api.c` | chaque route, chaque code d'erreur, tri, pagination, filtres, base verrouillée, 400 requêtes au hasard |
+| `tests/test_cli.c` | colonnes de `lister` et `afficher`, ports refusés, port pris, `surveiller` avec et sans tableau de bord, `tableau` à côté d'une surveillance |
+| `tests/test_serveur.c` | `serveur_attendre` (durée, requêtes servies pendant l'attente) |
+| `tests/test_bout_en_bout.c` | fixtures → intake → orchestrateur → base → API, puis le vrai serveur avec le client mongoose |
+
+Les invitations de `tests/fixtures/invitations/` (voir son README) suivent un examen : convocation
+Outlook, report, annulation d'un autre expéditeur (ignorée), annulation usurpée avec une pièce
+exécutable (quarantaine, ignorée), vraie annulation, puis une échéance d'une journée. Deux témoins
+montrent que les annulations ignorées le sont bien à cause de l'expéditeur et du statut SUSPECT.
+
+## 9. Ce qui reste
+
+- L'interface (`index.html`, `app.js`, `style.css`) est écrite à part (branche `p3-ui`) sur ce
+  contrat.
+- Phase 4 : brancher les agents b, c, e, f sur `CrochetsAgents`.
+- Phase 5 : page de réglages (règles, noms protégés, expéditeurs connus), calendrier complet.
