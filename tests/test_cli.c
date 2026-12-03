@@ -321,6 +321,8 @@ static void test_cli_importer_dossier_accentue(void)
     char *d = mt_dossier_temp("cli_accents_donnees");
     const char *argv[] = { "supmail", "--donnees", d, "importer", source };
     Resultat r = lancer(5, argv);
+    if (r.code != 0)
+        printf("    erreurs : %s\n", r.erreurs);
     VERIFIER_EGAL_ENTIER(r.code, 0);
     VERIFIER(strstr(r.sortie, "1 fichier(s) copi\xC3\xA9(s)") != NULL);
     VERIFIER(strstr(r.sortie, "1 enregistr\xC3\xA9(s)") != NULL);

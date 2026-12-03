@@ -26,6 +26,41 @@ static wchar_t *large(const char *s)
     return w;
 }
 
+
+/* Chemin UTF-8 → UTF-16 utilisable par l'API Win32 même au-delà de MAX_PATH (260 caractères) :
+ * si le chemin absolu fait 240 caractères ou plus, il est rendu absolu (GetFullPathNameW, qui résout
+ * aussi les '/' et les '..') puis préfixé par \\?\ (ou \\?\UNC\ pour un partage réseau). Les autres
+ * restent tels quels. malloc ; NULL si invalide ou mémoire insuffisante. */
+static wchar_t *chemin_large(const char *s)
+{
+    wchar_t *w = large(s);
+    if (w == NULL || wcsncmp(w, L"\\\\?\\", 4) == 0)
+        return w;
+    /* La limite porte sur le chemin absolu : un chemin relatif court peut la dépasser une fois
+     * résolu depuis un dossier courant profond. */
+    DWORD n = GetFullPathNameW(w, 0, NULL, NULL);   /* n compte le NUL final */
+    if (n < 240)
+        return w;
+    wchar_t *plein = malloc((size_t)n * sizeof(wchar_t));
+    if (plein == NULL || GetFullPathNameW(w, n, plein, NULL) == 0) {
+        free(plein);
+        return w;   /* conversion impossible : on garde le chemin tel quel */
+    }
+    int unc = plein[0] == L'\\' && plein[1] == L'\\';
+    const wchar_t *prefixe = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+    const wchar_t *reste = unc ? plein + 2 : plein;
+    size_t lg = wcslen(prefixe) + wcslen(reste) + 1;
+    wchar_t *r = malloc(lg * sizeof(wchar_t));
+    if (r != NULL) {
+        wcscpy(r, prefixe);
+        wcscat(r, reste);
+    }
+    free(plein);
+    if (r == NULL)
+        return w;
+    free(w);
+    return r;
+}
 /* UTF-16 → UTF-8 (malloc). */
 static char *etroit(const wchar_t *w)
 {
@@ -59,7 +94,7 @@ int pf_lister(const char *dossier, const char *suffixe, ListeFichiers *liste)
     liste->noms = NULL;
     liste->nb = 0;
     char *motif = pf_joindre(dossier, "*");
-    wchar_t *wmotif = motif ? large(motif) : NULL;
+    wchar_t *wmotif = motif ? chemin_large(motif) : NULL;
     free(motif);
     if (wmotif == NULL)
         return SM_ERR_MEMOIRE;
@@ -124,7 +159,7 @@ void pf_liste_liberer(ListeFichiers *liste)
 
 FILE *pf_fopen(const char *chemin, const char *mode)
 {
-    wchar_t *wchemin = large(chemin);
+    wchar_t *wchemin = chemin_large(chemin);
     wchar_t *wmode = large(mode);
     FILE *f = (wchemin && wmode) ? _wfopen(wchemin, wmode) : NULL;
     free(wchemin);
@@ -134,7 +169,7 @@ FILE *pf_fopen(const char *chemin, const char *mode)
 
 static int attributs(const char *chemin, WIN32_FILE_ATTRIBUTE_DATA *a)
 {
-    wchar_t *w = large(chemin);
+    wchar_t *w = chemin_large(chemin);
     if (w == NULL)
         return 0;
     BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, a);
@@ -183,7 +218,7 @@ int pf_etat_fichier(const char *chemin, uint64_t *taille, int64_t *marque)
 
 int pf_copier_fichier(const char *source, const char *dest)
 {
-    wchar_t *ws = large(source), *wd = large(dest);
+    wchar_t *ws = chemin_large(source), *wd = chemin_large(dest);
     BOOL ok = ws && wd && CopyFileW(ws, wd, TRUE);
     if (ok)
         retirer_lecture_seule(wd);   /* CopyFileW recopie l'attribut ; la copie est à nous */
@@ -194,7 +229,7 @@ int pf_copier_fichier(const char *source, const char *dest)
 
 int pf_renommer(const char *ancien, const char *nouveau)
 {
-    wchar_t *wa = large(ancien), *wn = large(nouveau);
+    wchar_t *wa = chemin_large(ancien), *wn = chemin_large(nouveau);
     BOOL ok = wa && wn && MoveFileExW(wa, wn, 0);   /* sans REPLACE_EXISTING : échoue si nouveau existe */
     free(wa);
     free(wn);
@@ -203,7 +238,7 @@ int pf_renommer(const char *ancien, const char *nouveau)
 
 int pf_supprimer(const char *chemin)
 {
-    wchar_t *w = large(chemin);
+    wchar_t *w = chemin_large(chemin);
     if (w == NULL)
         return SM_ERR_MEMOIRE;
     BOOL ok = DeleteFileW(w);
@@ -222,7 +257,7 @@ int pf_supprimer(const char *chemin)
 
 int pf_existe(const char *chemin)
 {
-    wchar_t *w = large(chemin);
+    wchar_t *w = chemin_large(chemin);
     if (w == NULL)
         return 0;
     DWORD a = GetFileAttributesW(w);
@@ -246,7 +281,7 @@ int pf_creer_dossiers(const char *chemin)
         size_t lg = strlen(copie);
         int est_lecteur = lg == 2 && copie[1] == ':';   /* "C:" */
         if (!est_lecteur && lg > 0) {
-            wchar_t *w = large(copie);
+            wchar_t *w = chemin_large(copie);
             if (w == NULL) {
                 code = SM_ERR_MEMOIRE;
             } else {
@@ -308,7 +343,7 @@ struct Verrou {
 int pf_verrou_prendre(const char *chemin, Verrou **verrou)
 {
     *verrou = NULL;
-    wchar_t *w = large(chemin);
+    wchar_t *w = chemin_large(chemin);
     if (w == NULL)
         return SM_ERR_MEMOIRE;
     /* Partage 0 : tant que ce handle est ouvert, aucun autre ne peut ouvrir le fichier. */
