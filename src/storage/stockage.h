@@ -159,10 +159,11 @@ void stockage_definir_delai_attente(Stockage *s, int ms);
 int stockage_existe(Stockage *s, const char *message_id, const char *empreinte, int *existe);
 
 /* Empreinte du contenu (empreinte_contenu) enregistrée pour (message_id, empreinte), copiée dans
- * hex. SM_OK ; SM_ERR_INTROUVABLE si l'e-mail n'existe pas ou n'a pas d'empreinte de contenu
+ * hex, et identifiant de la ligne dans *id (id peut être NULL ; 0 si la ligne n'existe pas).
+ * SM_OK ; SM_ERR_INTROUVABLE si l'e-mail n'existe pas ou n'a pas d'empreinte de contenu
  * (enregistré avant la v3) : hex vaut alors "" ; SM_ERR_BD. */
 int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *empreinte,
-                               char hex[65]);
+                               char hex[65], int64_t *id);
 
 /*
  * Enregistre en une seule transaction l'e-mail, ses pièces jointes, ses alertes et (v3) sa

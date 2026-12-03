@@ -164,13 +164,22 @@ static void test_cli_importer_puis_lister(void)
     r = lancer(6, argv);
     VERIFIER_EGAL_ENTIER(r.code, 0);
     VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "#"), 17);
-    size_t recus = 0, quarantaines = 0;
-    for (const char *p = r.sortie; (p = strstr(p, "[recu]")) != NULL; p++)
-        recus++;
+    /* Phase 3 : l'orchestrateur classe chaque e-mail (plus aucun « recu »). Deux restent
+     * « a_verifier » : la 09 (pièce non exportée par la macro, alerte moyenne) et la 18 (corps
+     * indisponible : aucun indice, confiance 0,3 < 0,6). */
+    size_t traites = 0, a_verifier = 0, quarantaines = 0, recus = 0;
+    for (const char *p = r.sortie; (p = strstr(p, "[traite]")) != NULL; p++)
+        traites++;
+    for (const char *p = r.sortie; (p = strstr(p, "[a_verifier]")) != NULL; p++)
+        a_verifier++;
     for (const char *p = r.sortie; (p = strstr(p, "[quarantaine]")) != NULL; p++)
         quarantaines++;
-    VERIFIER_EGAL_ENTIER(recus, 16);
+    for (const char *p = r.sortie; (p = strstr(p, "[recu]")) != NULL; p++)
+        recus++;
+    VERIFIER_EGAL_ENTIER(traites, 14);
+    VERIFIER_EGAL_ENTIER(a_verifier, 2);
     VERIFIER_EGAL_ENTIER(quarantaines, 1);
+    VERIFIER_EGAL_ENTIER(recus, 0);
     liberer(&r);
     free(d);
 }
@@ -222,7 +231,7 @@ static void test_cli_afficher(void)
     VERIFIER_EGAL_ENTIER(r.code, 0);
     VERIFIER(strstr(r.sortie, "  - emploi.pdf (application/pdf, 15 octets) [sain]\n") != NULL);
     VERIFIER(strstr(r.sortie, "Objet : Emploi du temps") != NULL);
-    VERIFIER(strstr(r.sortie, "Statut : recu\nSuspect : non\n") != NULL);
+    VERIFIER(strstr(r.sortie, "Statut : traite\nSuspect : non\n") != NULL);
     VERIFIER(strstr(r.sortie, "Extrait :") != NULL);
     liberer(&r);
     free(d);
@@ -284,7 +293,7 @@ static void test_cli_securite(void)
     VERIFIER(l != NULL && strstr(l, "[a_verifier]  PJ:0  SUSPECT") != NULL);
     free(l);
     l = ligne_de(r.sortie, "Couleurs");
-    VERIFIER(l != NULL && strstr(l, "[recu]  PJ:0") != NULL && strstr(l, "SUSPECT") == NULL);
+    VERIFIER(l != NULL && strstr(l, "[traite]  PJ:0") != NULL && strstr(l, "SUSPECT") == NULL);
     free(l);
     VERIFIER(strchr(r.sortie, 0x1b) == NULL && strchr(r.sortie, 0x07) == NULL);
     char id_a[16], id_b[16], id_c[16];

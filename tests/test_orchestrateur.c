@@ -587,7 +587,7 @@ static void test_orchestrateur_enregistrer(void)
         VERIFIER_EGAL_ENTIER(f->nb_pieces, 1);
     }
     char hex[65];
-    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(b.s, "essai@supcom.tn", "empreinte-de-test", hex), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(b.s, "essai@supcom.tn", "empreinte-de-test", hex, NULL), SM_OK);
     VERIFIER_EGAL_TEXTE(hex, o.empreinte_contenu);
     RegleStockee *rs = NULL;
     size_t nb = 0;

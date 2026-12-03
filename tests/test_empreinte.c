@@ -6,6 +6,7 @@
 #include "util/erreurs.h"
 #include "util/sha256.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static void empreinte_de(const char *s, char hex[65])
@@ -253,8 +254,32 @@ static void test_empreinte_contenu_invitation_regeneree(void)
     VERIFIER_EGAL_TEXTE(h1, h2);
 }
 
+/* Clé d'une copie au contenu différent : SHA-256 de "supmail-variante-v1\n" empreinte "\n"
+ * contenu ; elle change avec l'un comme avec l'autre et ne vaut ni l'un ni l'autre. */
+static void test_empreinte_variante(void)
+{
+    const char *e = "1111111111111111111111111111111111111111111111111111111111111111";
+    const char *c1 = "2222222222222222222222222222222222222222222222222222222222222222";
+    const char *c2 = "3333333333333333333333333333333333333333333333333333333333333333";
+    char v1[65], v2[65], v3[65], v4[65], attendu[65];
+    empreinte_variante(e, c1, v1);
+    empreinte_variante(e, c2, v2);
+    empreinte_variante(c2, c1, v3);
+    empreinte_variante(e, c1, v4);
+    VERIFIER_EGAL_ENTIER(strlen(v1), 64);
+    VERIFIER(strcmp(v1, v2) != 0);
+    VERIFIER(strcmp(v1, v3) != 0);
+    VERIFIER_EGAL_TEXTE(v1, v4);
+    VERIFIER(strcmp(v1, e) != 0 && strcmp(v1, c1) != 0);
+    char texte[256];
+    snprintf(texte, sizeof texte, "supmail-variante-v1\n%s\n%s", e, c1);
+    sha256_hex(texte, strlen(texte), attendu);
+    VERIFIER_EGAL_TEXTE(v1, attendu);
+}
+
 void suite_empreinte(void)
 {
+    LANCER(test_empreinte_variante);
     LANCER(test_empreinte_contenu_differe);
     LANCER(test_empreinte_contenu_macro_et_owa);
     LANCER(test_empreinte_contenu_invitation_regeneree);

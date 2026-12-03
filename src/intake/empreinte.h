@@ -54,6 +54,14 @@ int empreinte_calculer(const Email *e, char hex[65]);
  */
 int empreinte_contenu(const Email *e, char hex[65]);
 
+/*
+ * Clé d'une copie au contenu différent (doublon_different, traitement.h) : SHA-256 de
+ *   "supmail-variante-v1\n" empreinte "\n" empreinte_contenu
+ * La copie est enregistrée sous cette clé, avec le même Message-ID : la redéposer donne la même
+ * clé (doublon), une troisième version en donne une autre.
+ */
+void empreinte_variante(const char *empreinte, const char *contenu, char hex[65]);
+
 /* SHA-256 des octets bruts (e-mail illisible mis en quarantaine). */
 void empreinte_brute(const unsigned char *donnees, size_t n, char hex[65]);
 

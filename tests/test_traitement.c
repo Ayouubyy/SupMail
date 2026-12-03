@@ -2,7 +2,9 @@
 #include "mini_test.h"
 #include "outils_courriel.h"
 #include "outils_test.h"
+#include "intake/empreinte.h"
 #include "intake/traitement.h"
+#include "mime/email.h"
 #include "security/securite.h"
 #include "storage/stockage.h"
 #include "util/arene.h"
@@ -100,11 +102,16 @@ static void test_traitement_enregistre(void)
     FicheEmail *f = dernier(&b, a, &nb);
     VERIFIER_EGAL_ENTIER(nb, 1);
     if (f != NULL) {
-        VERIFIER_EGAL_TEXTE(f->statut, "recu");
+        /* Phase 3 : l'orchestrateur classe l'e-mail (règle de la scolarité, confiance >= 0,6). */
+        VERIFIER_EGAL_TEXTE(f->statut, "traite");
         VERIFIER_EGAL_ENTIER(f->nb_pieces, 2);
         VERIFIER_EGAL_TEXTE(f->message_id, "f04@supcom.tn");
         VERIFIER_EGAL_TEXTE(f->objet, "Emploi du temps");
         VERIFIER_EGAL_ENTIER(f->empreinte[0] != '\0', 1);
+        VERIFIER_EGAL_ENTIER(f->classification.presente, 1);
+        VERIFIER_EGAL_ENTIER(f->classification.categorie, CAT_ADMINISTRATION);
+        VERIFIER_EGAL_TEXTE(f->classification.source, "regle");
+        VERIFIER(f->classification.confiance >= 0.6);
     }
     arene_liberer(a);
     banc_fermer(&b);
@@ -700,8 +707,140 @@ static void test_traitement_quarantaine_nom_pris_bd_occupee(void)
     banc_fermer(&b);
 }
 
+/* ---------- Doublon au contenu différent (PH1-dedup-before-security) ---------- */
+
+/* Lignes de la base, de la plus récente à la plus ancienne (dans l'arène a). */
+static ResumeEmail *lignes(Banc *b, Arene *a, size_t *nb)
+{
+    ResumeEmail *r = NULL;
+    *nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_lister(b->stockage, 100, a, &r, nb), SM_OK);
+    return r;
+}
+
+/* Une copie forgée reprend Message-ID, date, expéditeur, objet (et pièces) d'un e-mail déjà
+ * enregistré avec un autre corps : elle n'est pas écartée comme doublon. Elle est gardée sous une
+ * autre clé, analysée entièrement et signalée (porte/doublon_different, moyenne → « a_verifier »).
+ * Redéposer l'une ou l'autre donne un doublon. */
+static void test_traitement_doublon_contenu_different(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_doublon_different");
+    MtPiece p[1] = { { "emploi.pdf", "application/pdf", PDF, sizeof PDF - 1 } };
+    deposer_entetes(&b, "a.eml", ENTETES_FACTURE("v"), "Les cours reprennent lundi.", p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    deposer_entetes(&b, "b.eml", ENTETES_FACTURE("v"), "Payez les frais ici avant ce soir.", p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_ENREGISTRE);
+    VERIFIER(!present(&b, "depot", "b.eml"));
+
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    ResumeEmail *r = lignes(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        FicheEmail *orig = NULL, *copie = NULL;
+        VERIFIER_EGAL_ENTIER(stockage_obtenir(b.stockage, r[1].id, a, &orig), SM_OK);
+        VERIFIER_EGAL_ENTIER(stockage_obtenir(b.stockage, r[0].id, a, &copie), SM_OK);
+        if (orig != NULL && copie != NULL) {
+            VERIFIER_EGAL_TEXTE(copie->message_id, "v@supcom.tn");
+            VERIFIER(strcmp(copie->empreinte, orig->empreinte) != 0);
+            VERIFIER(trouver_alerte(orig, "porte", "doublon_different") == NULL);
+            const FicheAlerte *al = trouver_alerte(copie, "porte", "doublon_different");
+            VERIFIER(al != NULL);
+            if (al != NULL) {
+                VERIFIER_EGAL_TEXTE(al->gravite, "moyenne");
+                /* Le détail renvoie à l'e-mail d'origine par son numéro, sans donnée de l'e-mail. */
+                char attendu[32];
+                snprintf(attendu, sizeof attendu, "n\xC2\xB0%lld", (long long)orig->id);
+                VERIFIER(strstr(al->detail, attendu) != NULL);
+                VERIFIER(strstr(al->detail, "v@supcom.tn") == NULL);
+                VERIFIER(strstr(al->detail, "Facture") == NULL);
+            }
+            VERIFIER_EGAL_TEXTE(copie->statut, "a_verifier");
+            VERIFIER_EGAL_ENTIER(copie->suspect, 0);
+            /* Analysée entièrement : extrait, pièces et verdicts, classement. */
+            VERIFIER_EGAL_TEXTE(copie->extrait, "Payez les frais ici avant ce soir.");
+            VERIFIER_EGAL_ENTIER(copie->nb_pieces, 1);
+            if (copie->nb_pieces == 1)
+                VERIFIER_EGAL_TEXTE(copie->pieces[0].verdict, "sain");
+            VERIFIER_EGAL_ENTIER(copie->classification.presente, 1);
+        }
+    }
+
+    deposer_entetes(&b, "c.eml", ENTETES_FACTURE("v"), "Payez les frais ici avant ce soir.", p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "c.eml"), RES_DOUBLON);
+    deposer_entetes(&b, "d.eml", ENTETES_FACTURE("v"), "Les cours  reprennent\r\nlundi.", p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "d.eml"), RES_DOUBLON);
+    VERIFIER(!present(&b, "depot", "c.eml"));
+    VERIFIER(!present(&b, "depot", "d.eml"));
+    /* Une troisième version est encore gardée à part. */
+    deposer_entetes(&b, "e.eml", ENTETES_FACTURE("v"), "Troisieme version.", p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "e.eml"), RES_ENREGISTRE);
+    lignes(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 3);
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+/* Une ligne enregistrée avant le schéma v3 n'a pas d'empreinte du contenu : on ne peut pas
+ * comparer, l'e-mail est un doublon (comme avant la phase 3). */
+static void test_traitement_doublon_sans_empreinte_contenu(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_doublon_ancien");
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_courriel(&c, ENTETES_FACTURE("w"), "Version A.", NULL, NULL, 0), 0);
+    Email *e = NULL;
+    VERIFIER_EGAL_ENTIER(mime_analyser((const unsigned char *)c.donnees, c.taille, &e), SM_OK);
+    char empreinte[65] = "";
+    if (e != NULL)
+        VERIFIER_EGAL_ENTIER(empreinte_calculer(e, empreinte), SM_OK);
+    EnregistrementEmail r;
+    memset(&r, 0, sizeof r);
+    r.message_id = "w@supcom.tn";
+    r.empreinte = empreinte;
+    r.expediteur = "scolarite@supcom.tn";
+    r.statut = "recu";
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(b.stockage, &r, NULL, 0, NULL), SM_OK);
+    email_liberer(e);
+    chaine_liberer(&c);
+
+    deposer_entetes(&b, "a.eml", ENTETES_FACTURE("w"), "Version B.", NULL, 0);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_DOUBLON);
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    lignes(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+/* Les règles actives de la base classent l'e-mail, et leur usage est compté (F12). */
+static void test_traitement_regles_de_la_base(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_regles_base");
+    deposer_fixture(&b, "04-pieces-jointes.eml", "a.eml");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    Arene *a = arene_creer(0);
+    RegleStockee *regles = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_lister_regles(b.stockage, 0, a, &regles, &nb), SM_OK);
+    int64_t utilisee = 0;
+    for (size_t i = 0; i < nb; i++)
+        if (strcmp(regles[i].valeur, "scolarite@supcom.tn") == 0)
+            utilisee = regles[i].utilisations;
+    VERIFIER_EGAL_ENTIER(utilisee, 1);
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
 void suite_traitement(void)
 {
+    LANCER(test_traitement_doublon_contenu_different);
+    LANCER(test_traitement_doublon_sans_empreinte_contenu);
+    LANCER(test_traitement_regles_de_la_base);
     LANCER(test_traitement_journal_ascii);
     LANCER(test_traitement_sans_message_id_distincts);
     LANCER(test_traitement_fichier_lecture_seule);

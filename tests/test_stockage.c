@@ -721,7 +721,7 @@ static void test_stockage_migration_depuis_v2(void)
         VERIFIER_EGAL_ENTIER(f->nb_alertes, 1);
     }
     char hex[65];
-    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(s, "v2@supcom.tn", "e1", hex), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(s, "v2@supcom.tn", "e1", hex, NULL), SM_ERR_INTROUVABLE);
     VERIFIER_EGAL_TEXTE(hex, "");
     /* Un nouvel e-mail, classé, s'enregistre dans la base migrée. */
     EnregistrementEmail e = exemple("v3@supcom.tn", "e2");
@@ -902,9 +902,12 @@ static void test_stockage_classification_evenements(void)
         }
     }
     char hex[65];
-    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(s, "c1@supcom.tn", "c1", hex), SM_OK);
+    int64_t id_contenu = -1;
+    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(s, "c1@supcom.tn", "c1", hex, &id_contenu), SM_OK);
+    VERIFIER_EGAL_ENTIER(id_contenu, id);
     VERIFIER_EGAL_TEXTE(hex, e.empreinte_contenu);
-    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(s, "c1@supcom.tn", "autre", hex), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_empreinte_contenu(s, "c1@supcom.tn", "autre", hex, &id_contenu), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(id_contenu, 0);
 
     /* Un e-mail sans classification (illisible, ou d'avant la v3). */
     EnregistrementEmail nu = exemple("c2@supcom.tn", "c2");

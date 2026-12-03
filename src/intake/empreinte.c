@@ -202,6 +202,19 @@ int empreinte_contenu(const Email *e, char hex[65])
     return SM_OK;
 }
 
+void empreinte_variante(const char *empreinte, const char *contenu, char hex[65])
+{
+    Sha256 s;
+    sha256_init(&s);
+    ajouter(&s, "supmail-variante-v1\n");
+    ajouter(&s, empreinte ? empreinte : "");
+    ajouter(&s, "\n");
+    ajouter(&s, contenu ? contenu : "");
+    unsigned char condensat[32];
+    sha256_fin(&s, condensat);
+    octets_vers_hex(condensat, 32, hex);
+}
+
 void empreinte_brute(const unsigned char *donnees, size_t n, char hex[65])
 {
     sha256_hex(donnees, n, hex);

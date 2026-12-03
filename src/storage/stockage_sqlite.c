@@ -364,13 +364,15 @@ int stockage_existe(Stockage *s, const char *message_id, const char *empreinte, 
 }
 
 int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *empreinte,
-                               char hex[65])
+                               char hex[65], int64_t *id)
 {
     hex[0] = '\0';
+    if (id != NULL)
+        *id = 0;
     if (s == NULL || empreinte == NULL)
         return SM_ERR_ARGUMENT;
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(s->bd, "SELECT empreinte_contenu FROM emails WHERE message_id = ? AND"
+    if (sqlite3_prepare_v2(s->bd, "SELECT id, empreinte_contenu FROM emails WHERE message_id = ? AND"
                                   " empreinte = ? LIMIT 1", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_text(st, 1, message_id ? message_id : "", -1, SQLITE_TRANSIENT);
@@ -378,7 +380,9 @@ int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *
     int r = sqlite3_step(st);
     int code = r == SQLITE_DONE ? SM_ERR_INTROUVABLE : SM_ERR_BD;
     if (r == SQLITE_ROW) {
-        const unsigned char *t = sqlite3_column_text(st, 0);
+        if (id != NULL)
+            *id = sqlite3_column_int64(st, 0);
+        const unsigned char *t = sqlite3_column_text(st, 1);
         if (t == NULL || t[0] == '\0') {
             code = SM_ERR_INTROUVABLE;
         } else {
