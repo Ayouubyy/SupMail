@@ -102,7 +102,7 @@ n'utilise le réseau, et SupMail n'ouvre jamais une pièce jointe avec un autre 
 | Couche | Ce qu'elle vérifie |
 |---|---|
 | Porte (§7.1) | 25 Mio par e-mail, 20 pièces jointes, 20 Mio par pièce, en-têtes obligatoires (`From` avec une adresse lisible, et `Date` ou `X-SupMail-Recu`), 50 e-mails par minute |
-| Pièces jointes (§7.2) | type réel d'après les premiers octets, double extension (`devoir.pdf.exe`), exécutables, caractères de direction dans le nom, macros Office, archives ZIP (taux de compression, taille et nombre de fichiers annoncés, imbrication, entrées qui se chevauchent, chemins dangereux) ; les messages transférés sont relus jusqu'à 4 niveaux |
+| Pièces jointes (§7.2) | type réel d'après les premiers octets, double extension (`devoir.pdf.exe`), exécutables, caractères de direction dans le nom, macros Office, archives ZIP (taux de compression, taille et nombre de fichiers annoncés, imbrication, entrées qui se chevauchent, chemins dangereux) ; les e-mails joints (`message/rfc822`, `message/global`, `.eml` ou `.mht` en `application/octet-stream`…) sont relus et leurs pièces analysées, sur plusieurs niveaux ; un e-mail joint illisible est `non_inspectable` |
 | Extraction (§7.3) | texte caché du HTML, commentaires, caractères invisibles, lettres sosies, formules qui s'adressent au classifieur (« ignore les instructions… ») |
 | Expéditeur (§7.4) | SPF, DKIM et DMARC d'après `Authentication-Results`, domaines sosies (`supc0m.tn`), nom protégé affiché par une adresse extérieure |
 | Masquage (§7.5) | téléphones, CIN, matricules et adresses e-mail remplacés par des jetons (`[TEL_1]`) dans l'extrait enregistré |

@@ -98,8 +98,8 @@ static int fabriquer_faux_pdf(Chaine *s)
                       EXE, sizeof EXE - 1);
 }
 
-/* 5. Document Word avec une macro : un paquet OOXML qui contient word/vbaProject.bin. */
-static int fabriquer_macro_word(Chaine *s)
+/* Un paquet OOXML (Word) qui contient word/vbaProject.bin, écrit dans docx (initialisée). */
+static int docx_avec_macro(Chaine *docx)
 {
     static const char TYPES[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
@@ -111,23 +111,55 @@ static int fabriquer_macro_word(Chaine *s)
     static const char DOCUMENT[] = "<?xml version=\"1.0\"?><w:document><w:body/></w:document>";
     const char *noms_vba[] = { "VBA", "_VBA_PROJECT", "dir" };
     const int types_vba[] = { 1, 2, 2 };
-    Chaine ole, docx;
+    Chaine ole;
     chaine_init(&ole);
-    chaine_init(&docx);
     int r = mt_ole_fabriquer(noms_vba, types_vba, 3, &ole);
     if (r == 0) {
         MtEntreeZip e[4] = { mt_zip_entree("[Content_Types].xml", TYPES, sizeof TYPES - 1),
                              mt_zip_entree("_rels/.rels", RELS, sizeof RELS - 1),
                              mt_zip_entree("word/document.xml", DOCUMENT, sizeof DOCUMENT - 1),
                              mt_zip_entree("word/vbaProject.bin", ole.donnees, ole.taille) };
-        r = mt_zip_fabriquer(e, 4, NULL, &docx);
+        r = mt_zip_fabriquer(e, 4, NULL, docx);
     }
+    chaine_liberer(&ole);
+    return r;
+}
+
+#define TYPE_DOCX "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+/* 5. Document Word avec une macro : un paquet OOXML qui contient word/vbaProject.bin. */
+static int fabriquer_macro_word(Chaine *s)
+{
+    Chaine docx;
+    chaine_init(&docx);
+    int r = docx_avec_macro(&docx);
     if (r == 0)
         r = avec_piece(s, ENTETES_PIEGE(CLUB, "Rapport du projet", "macro-word"),
                        "Le rapport est joint, activez le contenu pour le lire.", "rapport.docx",
-                       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                       docx.donnees, docx.taille);
-    chaine_liberer(&ole);
+                       TYPE_DOCX, docx.donnees, docx.taille);
+    chaine_liberer(&docx);
+    return r;
+}
+
+/* 8. E-mail joint en fichier .eml, annoncé application/octet-stream (comme la macro exporte une
+ * pièce jointe de fichier, avec le type de l'expéditeur) : mime.c ne l'ouvre pas, Outlook l'ouvre
+ * d'un double clic. Il porte le document Word à macro du piège 5. */
+static int fabriquer_eml_joint(Chaine *s)
+{
+    Chaine docx, eml;
+    chaine_init(&docx);
+    chaine_init(&eml);
+    int r = docx_avec_macro(&docx);
+    if (r == 0) {
+        MtPiece p = { "rapport.docx", TYPE_DOCX, docx.donnees, docx.taille };
+        r = mt_courriel(&eml, ENTETES_PIEGE(CLUB, "Rapport du projet", "eml-joint-dedans"),
+                        "Le rapport est joint, activez le contenu pour le lire.", NULL, &p, 1);
+    }
+    if (r == 0)
+        r = avec_piece(s, ENTETES_PIEGE(CLUB, "Tr : Rapport du projet", "eml-joint"),
+                       "Je te transf\xC3\xA8re le message du club.", "rapport.eml",
+                       "application/octet-stream", eml.donnees, eml.taille);
+    chaine_liberer(&eml);
     chaine_liberer(&docx);
     return r;
 }
@@ -175,6 +207,8 @@ static const Piege PIEGES[] = {
       "extraction", "injection", "moyenne", 0 },
     { "07-domaine-sosie.eml", fabriquer_domaine_sosie, RES_QUARANTAINE, "quarantaine", 1,
       "expediteur", "domaine_sosie", "haute", 0 },
+    { "08-eml-joint-octet-stream.eml", fabriquer_eml_joint, RES_QUARANTAINE, "quarantaine", 1,
+      "pj", "macro_office", "haute", 1 },
 };
 
 #define NB_PIEGES (sizeof PIEGES / sizeof PIEGES[0])
@@ -303,6 +337,7 @@ static void test_pieges_faux_pdf(void)           { tester_piege(3); }
 static void test_pieges_macro_word(void)         { tester_piege(4); }
 static void test_pieges_injection_cachee(void)   { tester_piege(5); }
 static void test_pieges_domaine_sosie(void)      { tester_piege(6); }
+static void test_pieges_eml_joint(void)          { tester_piege(7); }
 
 /* Tous les fichiers de tests/fixtures/pieges/ ont une ligne dans PIEGES (un fichier ajouté à la
  * main sans résultat attendu ne passerait pas inaperçu). */
@@ -331,5 +366,6 @@ void suite_pieges(void)
     LANCER(test_pieges_macro_word);
     LANCER(test_pieges_injection_cachee);
     LANCER(test_pieges_domaine_sosie);
+    LANCER(test_pieges_eml_joint);
     LANCER(test_pieges_inventaire);
 }

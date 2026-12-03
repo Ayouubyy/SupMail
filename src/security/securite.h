@@ -9,12 +9,17 @@
  *      « pj_non_analysee » (moyenne : à vérifier) et verdict « non_analyse » ;
  *   A. le pare-feu des pièces jointes (§7.2, pieces.h), pour chaque pièce, avec un budget de
  *      décompression partagé par tout l'e-mail et les seuils ZIP de la configuration. Les pièces
- *      d'un message transféré sont déjà dans e->pieces (mime.c lit un niveau) ; un message
- *      transféré dans un message transféré, que mime.c garde opaque, est relu ici (mime_analyser)
- *      et ses pièces analysées, jusqu'au niveau SECURITE_NIVEAUX_MESSAGES. Le verdict le plus grave
- *      d'une pièce contenue remonte au message qui la contient (« message transféré : … ») : un
- *      message qui porte un exécutable est lui-même bloqué. Une pièce plus grosse que la limite de
- *      la porte est bloquée sans être lue ;
+ *      d'un message/rfc822 de l'e-mail sont déjà dans e->pieces (mime.c lit un niveau). Tout autre
+ *      message joint, que mime.c garde opaque, est relu ici (mime_analyser) et ses pièces
+ *      analysées : un message dans un message transféré, une pièce de type message/… (global…) ou
+ *      nommée .eml, .mht, .mhtml (la macro exporte une pièce de fichier avec le type annoncé par
+ *      l'expéditeur, souvent application/octet-stream), ou une pièce dont le contenu commence par
+ *      des en-têtes d'e-mail. Au-delà du rang SECURITE_NIVEAUX_MESSAGES, un message n'est plus
+ *      relu : il est bloqué (message_trop_imbrique). Un message qui se présente comme tel (type ou
+ *      extension) mais ne commence pas par un en-tête n'est pas sain : non_inspectable (moyenne).
+ *      Le verdict le plus grave d'une pièce contenue remonte au message qui la contient (« message
+ *      transféré : … ») : un message qui porte un exécutable est lui-même bloqué. Une pièce plus
+ *      grosse que la limite de la porte est bloquée sans être lue ;
  *   C. la vérification de l'expéditeur (§7.4, expediteur.h) ;
  *   B. le pare-feu d'extraction (§7.3, extraction.h) puis le masquage (§7.5, masquage.h) :
  *      l'extrait enregistré est le texte nettoyé (texte caché, commentaires, invisibles, sosies),

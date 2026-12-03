@@ -61,6 +61,17 @@ static int alerte(const Cas *k, const char *couche, const char *regle)
     return 0;
 }
 
+/* Nombre d'alertes (couche, regle) : une pièce analysée deux fois en donnerait deux. */
+static size_t nb_alertes(const Cas *k, const char *couche, const char *regle)
+{
+    size_t nb = 0;
+    for (size_t i = 0; i < k->r.alertes.nb; i++)
+        if (strcmp(k->r.alertes.liste[i].couche, couche) == 0
+            && strcmp(k->r.alertes.liste[i].regle, regle) == 0)
+            nb++;
+    return nb;
+}
+
 /* Le texte est-il de l'UTF-8 valide (raison coupée sans casser un caractère) ? */
 static int utf8_valide(const char *s)
 {
@@ -429,8 +440,140 @@ static void test_securite_piece_de_message_transfere(void)
     }
     VERIFIER_EGAL_TEXTE(k.r.statut, "quarantaine");
     VERIFIER_EGAL_ENTIER(k.r.suspect, 1);
+    /* mime.c a ouvert devoir.eml : il n'est pas relu (sa pièce n'est analysée qu'une fois). */
+    VERIFIER_EGAL_ENTIER(nb_alertes(&k, "pj", "double_extension"), 1);
     cas_liberer(&k);
     chaine_liberer(&fwd);
+}
+
+/* Un e-mail qui porte devoir.pdf.exe (contenu MZ). */
+static void message_avec_exe(Chaine *sortie)
+{
+    chaine_init(sortie);
+    MtPiece dedans[1] = { { "devoir.pdf.exe", "application/octet-stream", EXE, sizeof EXE - 1 } };
+    VERIFIER_EGAL_ENTIER(mt_courriel(sortie, "From: a@supcom.tn\r\nSubject: Devoir\r\n"
+                                             "Date: Mon, 30 Nov 2026 09:00:00 +0100\r\n",
+                                     "Le devoir.", NULL, dedans, 1), 0);
+}
+
+/* Revue : un e-mail joint que mime.c n'ouvre pas passe quand même par le pare-feu des pièces. La
+ * macro exporte une pièce jointe de fichier avec le type annoncé par l'expéditeur : un .eml joint
+ * en application/octet-stream reste opaque pour mime.c, mais Outlook l'ouvre comme un message d'un
+ * double clic. De même message/global, un .mht, ou un contenu d'e-mail sous un autre nom. */
+static void test_securite_message_opaque(void)
+{
+    static const struct {
+        const char *nom, *type;
+    } VARIANTES[] = {
+        { "devoir.eml", "application/octet-stream" },
+        { "Devoir.EML", "application/octet-stream" },
+        { "devoir.eml", "message/global" },
+        { "transfert", "message/global" },
+        { "page.mht", "application/octet-stream" },
+        { "page.mhtml", "text/html" },
+        { "devoir", "application/octet-stream" },     /* reconnu à son contenu */
+        { "devoir.txt", "text/plain" },
+    };
+    Chaine fwd;
+    message_avec_exe(&fwd);
+    for (size_t i = 0; i < sizeof VARIANTES / sizeof VARIANTES[0]; i++) {
+        MtPiece p[2] = {
+            { VARIANTES[i].nom, VARIANTES[i].type, fwd.donnees, fwd.taille },
+            { "emploi.pdf", "application/pdf", PDF, sizeof PDF - 1 },
+        };
+        Cas k;
+        cas(&k, MT_ENTETES_SCOLARITE, "Transfert.", NULL, p, 2, NULL);
+        if (strcmp(k.r.statut, "quarantaine") != 0)
+            printf("    variante %zu (%s, %s) : statut %s\n", i, VARIANTES[i].nom, VARIANTES[i].type,
+                   k.r.statut);
+        VERIFIER_EGAL_TEXTE(k.r.statut, "quarantaine");
+        VERIFIER_EGAL_ENTIER(k.r.suspect, 1);
+        VERIFIER_EGAL_ENTIER(alerte(&k, "pj", "double_extension"), GRAV_HAUTE);
+        VERIFIER_EGAL_ENTIER(nb_alertes(&k, "pj", "double_extension"), 1);
+        VERIFIER_EGAL_ENTIER(k.e->nb_pieces, 2);
+        if (k.r.verdicts != NULL && k.e->nb_pieces == 2) {
+            VERIFIER_EGAL_ENTIER(k.r.verdicts[0].verdict, VERDICT_BLOQUE);
+            VERIFIER(strncmp(k.r.verdicts[0].raison, "message transf\xC3\xA9r\xC3\xA9 : ", 22) == 0);
+            VERIFIER(strstr(k.r.verdicts[0].raison, "double extension") != NULL);
+            VERIFIER_EGAL_ENTIER(k.r.verdicts[1].verdict, VERDICT_SAIN);
+        }
+        cas_liberer(&k);
+    }
+
+    /* Dans un message transféré que mime.c ouvre, puis dans un message relu par securite.c. */
+    MtPiece eml = { "devoir.eml", "application/octet-stream", fwd.donnees, fwd.taille };
+    Chaine relais, haut;
+    chaine_init(&relais);
+    chaine_init(&haut);
+    VERIFIER_EGAL_ENTIER(mt_courriel(&relais, "From: r@supcom.tn\r\nSubject: Relais\r\n"
+                                              "Date: Mon, 30 Nov 2026 09:00:00 +0100\r\n",
+                                     "Relais.", NULL, &eml, 1), 0);
+    MtPiece m1 = { "relais.eml", "message/rfc822", relais.donnees, relais.taille };
+    VERIFIER_EGAL_ENTIER(mt_courriel(&haut, "From: h@supcom.tn\r\nSubject: Haut\r\n"
+                                            "Date: Mon, 30 Nov 2026 09:00:00 +0100\r\n",
+                                     "Haut.", NULL, &m1, 1), 0);
+    for (int niveaux = 1; niveaux <= 2; niveaux++) {
+        MtPiece p[1] = { { "transfert.eml", "message/rfc822",
+                           niveaux == 1 ? relais.donnees : haut.donnees,
+                           niveaux == 1 ? relais.taille : haut.taille } };
+        Cas k;
+        cas(&k, MT_ENTETES_SCOLARITE, "Transfert.", NULL, p, 1, NULL);
+        VERIFIER_EGAL_TEXTE(k.r.statut, "quarantaine");
+        VERIFIER_EGAL_ENTIER(alerte(&k, "pj", "double_extension"), GRAV_HAUTE);
+        VERIFIER_EGAL_ENTIER(nb_alertes(&k, "pj", "double_extension"), 1);
+        long m = piece(&k, "transfert.eml");
+        if (m >= 0 && k.r.verdicts != NULL)
+            VERIFIER_EGAL_ENTIER(k.r.verdicts[m].verdict, VERDICT_BLOQUE);
+        cas_liberer(&k);
+    }
+    chaine_liberer(&haut);
+    chaine_liberer(&relais);
+    chaine_liberer(&fwd);
+}
+
+/* Un e-mail joint qu'on ne sait pas lire (première ligne qui n'est pas un champ d'en-tête) n'est
+ * pas déclaré sain : non_inspectable (moyenne), comme le fait la couche d'extraction. Un fichier
+ * texte qui n'est pas un e-mail reste, lui, une pièce ordinaire. */
+static void test_securite_message_illisible(void)
+{
+    static const char ILLISIBLE[] = "Bonjour\r\nFrom: a@supcom.tn\r\nSubject: Devoir\r\n\r\nLe devoir.\r\n";
+    static const struct {
+        const char *nom, *type;
+    } VARIANTES[] = {
+        { "devoir.eml", "application/octet-stream" },
+        { "devoir.eml", "message/rfc822" },
+        { "transfert", "message/global" },
+    };
+    for (size_t i = 0; i < sizeof VARIANTES / sizeof VARIANTES[0]; i++) {
+        MtPiece p[1] = { { VARIANTES[i].nom, VARIANTES[i].type, ILLISIBLE, sizeof ILLISIBLE - 1 } };
+        Cas k;
+        cas(&k, MT_ENTETES_SCOLARITE, "Transfert.", NULL, p, 1, NULL);
+        VERIFIER_EGAL_ENTIER(alerte(&k, "pj", "non_inspectable"), GRAV_MOYENNE);
+        VERIFIER_EGAL_TEXTE(k.r.statut, "a_verifier");
+        VERIFIER_EGAL_ENTIER(k.r.suspect, 1);
+        if (k.r.verdicts != NULL)
+            VERIFIER_EGAL_ENTIER(k.r.verdicts[0].verdict, VERDICT_NON_INSPECTABLE);
+        for (size_t j = 0; j < k.r.alertes.nb; j++)
+            VERIFIER(strstr(k.r.alertes.liste[j].detail, "devoir") == NULL);
+        cas_liberer(&k);
+    }
+
+    static const char NOTES[] = "Nom: Ben Salah\nSalle: B12\n\nR\xC3\xA9vision du chapitre 3.\n";
+    static const char ICS[] = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:Examen\r\n"
+                              "DTSTART:20261215T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    MtPiece p[2] = {
+        { "notes.txt", "text/plain", NOTES, sizeof NOTES - 1 },
+        { "examen.ics", "text/calendar", ICS, sizeof ICS - 1 },
+    };
+    Cas k;
+    cas(&k, MT_ENTETES_SCOLARITE, "Notes.", NULL, p, 2, NULL);
+    VERIFIER_EGAL_ENTIER(k.r.alertes.nb, 0);
+    VERIFIER_EGAL_TEXTE(k.r.statut, "recu");
+    if (k.r.verdicts != NULL) {
+        VERIFIER_EGAL_ENTIER(k.r.verdicts[0].verdict, VERDICT_SAIN);
+        VERIFIER_EGAL_ENTIER(k.r.verdicts[1].verdict, VERDICT_SAIN);
+    }
+    cas_liberer(&k);
 }
 
 /* Construit n messages transférés les uns dans les autres ; le plus profond porte la pièce p. */
@@ -576,6 +719,8 @@ void suite_securite(void)
     LANCER(test_securite_config_listes);
     LANCER(test_securite_transfere_cache);
     LANCER(test_securite_piece_de_message_transfere);
+    LANCER(test_securite_message_opaque);
+    LANCER(test_securite_message_illisible);
     LANCER(test_securite_messages_imbriques);
     LANCER(test_securite_pieces_ignorees);
     LANCER(test_securite_arguments);

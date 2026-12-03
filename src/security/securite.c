@@ -1,5 +1,6 @@
 /* securite.c — les couches de sécurité enchaînées (voir securite.h). */
 #include "security/securite.h"
+#include "mime/entetes.h"
 #include "mime/mots_encodes.h"
 #include "security/magic.h"
 #include "security/masquage.h"
@@ -168,10 +169,60 @@ typedef struct {
     ListeAlertes         *alertes;
 } PareFeu;
 
-static int examiner_message(PareFeu *pf, const PieceJointe *p, int niveau, VerdictPiece *v);
+static int examiner_message(PareFeu *pf, const PieceJointe *p, int niveau, int annonce,
+                            VerdictPiece *v);
 
-/* Analyse une pièce ; un message transféré que mime.c n'a pas ouvert (niveau > 0) est relu. */
-static int analyser_piece(PareFeu *pf, const PieceJointe *p, int niveau, VerdictPiece *v)
+/* Extensions que Windows ouvre comme un message (Outlook, le navigateur) ; un .msg est un
+ * conteneur OLE2, examiné par pieces.c. */
+static const char *const EXT_MESSAGES[] = { "eml", "mht", "mhtml" };
+
+/* La pièce se présente-t-elle comme un message : type message/… (rfc822, global, news…) ou
+ * extension .eml, .mht, .mhtml ? Un tel message illisible n'est jamais sain. */
+static int annonce_message(const PieceJointe *p)
+{
+    if (p->type_declare != NULL && strncmp(p->type_declare, "message/", 8) == 0)
+        return 1;
+    if (p->nom == NULL)
+        return 0;
+    ExamenNom ex;
+    pieces_examiner_nom(p->nom, strlen(p->nom), &ex);
+    for (size_t i = 0; i < sizeof EXT_MESSAGES / sizeof EXT_MESSAGES[0]; i++)
+        if (strcmp(ex.ext, EXT_MESSAGES[i]) == 0)
+            return 1;
+    return 0;
+}
+
+/* Le contenu de p commence-t-il par un bloc d'en-têtes, lu comme mime.c lit un message transféré
+ * (entetes_analyser, un champ exigé) ? 1 oui, 0 non, -1 si la mémoire manque. Les en-têtes sont
+ * lus dans une arène jetée aussitôt. */
+static int entetes_lisibles(const PieceJointe *p)
+{
+    if (p->donnees == NULL || p->taille == 0)
+        return 0;
+    Arene *a = arene_creer(0);
+    if (a == NULL)
+        return -1;
+    BlocEntetes h;
+    size_t debut = 0;
+    int code = entetes_analyser(a, (const char *)p->donnees, p->taille, 1, &h, &debut);
+    arene_liberer(a);
+    if (code == SM_ERR_MEMOIRE)
+        return -1;
+    return code == SM_OK;
+}
+
+/*
+ * Analyse une pièce, puis, si c'est un message que mime.c n'a pas ouvert, ses propres pièces.
+ * niveau : rang de messages où p serait lu (1 pour une pièce de l'e-mail). direct : p est une pièce
+ * du message que mime.c vient d'analyser (l'e-mail, ou un message relu ici), pas d'un message que
+ * celui-ci contient. mime.c ouvre alors p s'il est message/rfc822 et commence par un en-tête : ses
+ * pièces suivent dans la même liste (« <nom>/… ») et p n'est pas relu ici (son budget ZIP ne compte
+ * qu'une fois). Tout autre message est relu (revue) : un .eml joint en application/octet-stream (la
+ * macro exporte une pièce de fichier avec le type de l'expéditeur), message/global, un message
+ * rfc822 sans en-tête en tête, un message dans un message, ou une pièce dont le contenu est un
+ * e-mail.
+ */
+static int analyser_piece(PareFeu *pf, const PieceJointe *p, int niveau, int direct, VerdictPiece *v)
 {
     memset(v, 0, sizeof *v);
     int code = pieces_analyser_budget(p->nom, p->donnees, p->taille, &pf->budget, v, pf->alertes);
@@ -184,18 +235,31 @@ static int analyser_piece(PareFeu *pf, const PieceJointe *p, int niveau, Verdict
     }
     if (code != SM_OK)
         return code;
-    if (niveau > 0 && est_message(p))
-        code = examiner_message(pf, p, niveau, v);
-    return code;
+    int annonce = annonce_message(p);
+    if (!annonce || (direct && est_message(p))) {
+        int lisible = entetes_lisibles(p);
+        if (lisible < 0)
+            return SM_ERR_MEMOIRE;
+        if (!lisible && !annonce)
+            return SM_OK;              /* pièce ordinaire */
+        if (lisible && annonce)
+            return SM_OK;              /* ouvert par mime.c : ses pièces sont dans la liste */
+    }
+    return examiner_message(pf, p, niveau, annonce, v);
 }
 
-/* Relit le message transféré p (au niveau niveau de messages) et analyse ses pièces : le verdict
- * le plus grave remonte à v. */
-static int examiner_message(PareFeu *pf, const PieceJointe *p, int niveau, VerdictPiece *v)
+/* Relit le message p (rang niveau) et analyse ses pièces : le verdict le plus grave remonte à v.
+ * annonce : p se présente comme un message (annonce_message), et ce qu'on ne sait pas y lire n'est
+ * pas sain. Sinon p n'est relu que parce que son contenu commence par des en-têtes : Windows ne
+ * l'ouvre pas comme un message, et seul un e-mail lu en entier y est examiné. */
+static int examiner_message(PareFeu *pf, const PieceJointe *p, int niveau, int annonce,
+                            VerdictPiece *v)
 {
     VerdictPiece w;
     memset(&w, 0, sizeof w);
     if (niveau > SECURITE_NIVEAUX_MESSAGES) {
+        if (!annonce)
+            return SM_OK;
         if (alertes_ajouter(pf->alertes, "pj", "message_trop_imbrique", GRAV_HAUTE,
                             "message transf\xC3\xA9r\xC3\xA9 au-del\xC3\xA0 de %d niveaux, non ouvert",
                             SECURITE_NIVEAUX_MESSAGES) != SM_OK)
@@ -212,8 +276,23 @@ static int examiner_message(PareFeu *pf, const PieceJointe *p, int niveau, Verdi
     int code = mime_analyser(p->donnees, p->taille, &m);
     if (code == SM_ERR_MEMOIRE)
         return code;
-    if (code == SM_ERR_FORMAT)
-        return SM_OK;                  /* pas un e-mail : déjà analysé comme une pièce opaque */
+    if (code != SM_OK && !annonce) {
+        email_liberer(m);
+        return SM_OK;                  /* pas un e-mail lisible : analysé comme une pièce opaque */
+    }
+    if (code == SM_ERR_FORMAT) {
+        /* Message sans en-tête en tête : Outlook peut l'ouvrir, ses pièces n'ont pas été vues. On
+         * échoue fermé, comme la couche d'extraction (qui ne montre pas son texte). */
+        if (alertes_ajouter(pf->alertes, "pj", "non_inspectable", GRAV_MOYENNE,
+                            "message joint illisible (pas d'en-t\xC3\xAAte en t\xC3\xAAte), "
+                            "pi\xC3\xA8" "ces non inspect\xC3\xA9" "es") != SM_OK)
+            return SM_ERR_MEMOIRE;
+        w.verdict = VERDICT_NON_INSPECTABLE;
+        snprintf(w.raison, sizeof w.raison,
+                 "message illisible, pi\xC3\xA8" "ces non inspect\xC3\xA9" "es");
+        aggraver(v, &w, "message transf\xC3\xA9r\xC3\xA9 : ");
+        return SM_OK;
+    }
     if (code != SM_OK) {
         email_liberer(m);
         if (alertes_ajouter(pf->alertes, "pj", "message_illisible", GRAV_HAUTE,
@@ -225,8 +304,8 @@ static int examiner_message(PareFeu *pf, const PieceJointe *p, int niveau, Verdi
         aggraver(v, &w, "message transf\xC3\xA9r\xC3\xA9 : ");
         return SM_OK;
     }
-    /* Ses pièces : celles d'un message qu'il contient sont déjà là (mime.c lit un niveau) ; un
-     * message dans ce message-là est relu deux niveaux plus bas. */
+    /* Ses pièces : directes (rang niveau + 1), ou d'un message qu'il contient et que mime.c a ouvert
+     * (elles suivent ce message, « <nom>/… », rang niveau + 2). */
     const char *conteneur = NULL;
     size_t lg = 0;
     for (size_t k = 0; code == SM_OK && k < m->nb_pieces; k++) {
@@ -239,7 +318,7 @@ static int examiner_message(PareFeu *pf, const PieceJointe *p, int niveau, Verdi
             conteneur = nom;
             lg = strlen(nom);
         }
-        code = analyser_piece(pf, q, dedans ? niveau + 2 : 0, &w);
+        code = analyser_piece(pf, q, dedans ? niveau + 2 : niveau + 1, !dedans, &w);
         if (code == SM_OK)
             aggraver(v, &w, "message transf\xC3\xA9r\xC3\xA9 : ");
     }
@@ -278,8 +357,9 @@ static int couche_pieces(Arene *a, const Email *e, const ConfigSecurite *c, Rapp
             bloquer_trop_grosse(p, c->porte.pj_max, &r->verdicts[k]);
             continue;
         }
-        /* Un message transféré dans un message transféré : mime.c ne l'a pas ouvert (niveau 2). */
-        int code = analyser_piece(&pf, p, r->conteneurs[k] != 0 ? 2 : 0, &r->verdicts[k]);
+        /* Pièce de l'e-mail (rang 1) ou d'un message transféré que mime.c a ouvert (rang 2). */
+        int dans_message = r->conteneurs[k] != 0;
+        int code = analyser_piece(&pf, p, dans_message ? 2 : 1, !dans_message, &r->verdicts[k]);
         if (code != SM_OK)
             return code;
     }
