@@ -552,16 +552,25 @@
     return { compteurs: recus, depuis: visite };          /* visite enregistrée par un autre onglet */
   }
 
-  /* Une correction de catégorie déplace l'e-mail d'un compteur à l'autre. */
+  /*
+   * Une correction de catégorie déplace l'e-mail d'un compteur à l'autre, sans attendre le
+   * serveur : dans les compteurs de départ s'il est arrivé avant la visite enregistrée, sinon dans
+   * les arrivées que le serveur a comptées (etat.tableau.nouveautes).
+   */
   function deplacerCompteur(ancienne, nouvelle, dateIso) {
-    const n = etat.nouveautes;
-    if (!n.base || ancienne === nouvelle) return;
-    const d = lireDate(dateIso), depuis = lireDate(n.visitePrecedente);
+    const n = etat.nouveautes, t = etat.tableau;
+    if (!t || ancienne === nouvelle || !etat.categories.some((x) => x.nom === nouvelle)) return;
+    const d = lireDate(dateIso);
+    const depuis = lireDate(n.visitePrecedente), visite = lireDate(n.maVisite);
     if (n.visitePrecedente !== null && (!d || !depuis || d.instant <= depuis.instant)) return;
+    const recent = n.maVisite === null || (!!d && !!visite && d.instant > visite.instant);
+    if (!recent && !n.base) return;
+    if (recent && !objet(t.nouveautes)) t.nouveautes = {};
+    const c = recent ? t.nouveautes : n.base;
     const a = ancienne || INCONNU.nom;
-    if (!(n.base[a] > 0)) return;
-    n.base[a]--;
-    n.base[nouvelle] = (n.base[nouvelle] || 0) + 1;
+    if (!(entierPositif(c[a]) && c[a] > 0)) return;
+    c[a]--;
+    c[nouvelle] = (entierPositif(c[nouvelle]) ? c[nouvelle] : 0) + 1;
   }
 
   function dessinerNouveautes(t) {
@@ -993,8 +1002,14 @@
     etat.visite = "en_cours";
     try {
       const r = await api("POST", "/api/visite", {});
-      etat.nouveautes.maVisite = typeof r.derniere_visite === "string" ? r.derniere_visite : null;
-      etat.visite = etat.nouveautes.maVisite !== null ? "faite" : "a_faire";
+      const n = etat.nouveautes;
+      n.maVisite = typeof r.derniere_visite === "string" ? r.derniere_visite : null;
+      etat.visite = n.maVisite !== null ? "faite" : "a_faire";
+      if (n.maVisite !== null && etat.tableau) {
+        /* Ce que le serveur répondrait maintenant : rien de reçu depuis cette visite. */
+        etat.tableau.derniere_visite = n.maVisite;
+        etat.tableau.nouveautes = {};
+      }
     } catch (e) {
       etat.visite = "a_faire";
       signalerConnexion(e);

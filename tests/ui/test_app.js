@@ -665,6 +665,33 @@ test("quarantaine : règles de la porte d'entrée en français", async () => {
   assert.match(exigerCle(p, "q-7").textContent, /E-mail trop gros/);
 });
 
+test("nouveautés : une correction déplace l'e-mail d'un compteur à l'autre, et le reste", async () => {
+  const p = await ouvrirEtAttendre();
+  const select = exigerCle(p, "v-5-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "COURS");
+  await attendre();
+  assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen1$/);
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours4$/);
+  intervalle(p).f();
+  await attendre();
+  assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen1$/, "après l'actualisation");
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours4$/);
+});
+
+test("nouveautés : correction faite avant l'enregistrement de la visite", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  exigerCle(p, "v-5-objet").click();                 /* ligne du tableau, vue masquée */
+  await attendre();
+  const select = exigerCle(p, "d-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "COURS");
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/visite").length, 0);
+  assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen1$/);
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours4$/);
+});
+
 /* ---- Lancement ---- */
 
 (async () => {
