@@ -201,6 +201,7 @@ static void remplir_evenement(Requete *q, cJSON *o, const FicheEvenement *e)
     j_texte(q, o, "priorite", priorite_nom(echeance_priorite(e->type, e->debut, e->fin, q->maintenant)));
     j_texte(q, o, "source", e->source);
     j_booleen(q, o, "annule", e->annule);
+    j_booleen(q, o, "retenu", e->retenu);
 }
 
 static void ajouter_evenements(Requete *q, cJSON *o, const char *cle, const FicheEvenement *e, size_t nb)

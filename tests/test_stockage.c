@@ -1100,6 +1100,169 @@ static void test_stockage_exceptions_serie(void)
     free(chemin);
 }
 
+/* Valeur d'une colonne (annule, retenu…) de l'événement de l'e-mail qui commence à debut. */
+static long long colonne_ev(const char *chemin, int64_t email_id, int64_t debut, const char *col)
+{
+    char sql[192];
+    snprintf(sql, sizeof sql, "SELECT %s FROM evenements WHERE email_id = %lld AND debut = %lld", col,
+             (long long)email_id, (long long)debut);
+    return compter(chemin, sql);
+}
+
+/* E-mail SUSPECT de l'expéditeur, portant les événements et annulations donnés. */
+static int64_t enregistrer_suspect(Stockage *s, const char *mid, const char *expediteur,
+                                   const EnregistrementEvenement *evts, size_t nb,
+                                   const AnnulationEvenement *annulations, size_t nb_annulations)
+{
+    EnregistrementEmail e = exemple(mid, mid);
+    Classification c = classement(CAT_SUSPECT, 1.0f, NULL, "s\xC3\xA9" "curit\xC3\xA9");
+    e.expediteur = expediteur;
+    e.suspect = 1;
+    e.statut = "a_verifier";
+    e.classification = &c;
+    e.evenements = evts;
+    e.nb_evenements = nb;
+    e.annulations = annulations;
+    e.nb_annulations = nb_annulations;
+    int64_t id = 0;
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e, NULL, 0, &id), SM_OK);
+    return id;
+}
+
+/* Revue p3-core : les événements d'un e-mail SUSPECT sont gardés inactifs (annule = 1, retenu = 1)
+ * et rien de ce qu'il porte ne touche aux autres événements : ni ses annulations, ni ses mises à
+ * jour. Un événement retenu ne compte pas comme une version plus récente ; une vraie mise à jour
+ * ou annulation de l'expéditeur le rend définitivement inactif (il ne reviendra pas). */
+static void test_stockage_evenements_retenus(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_retenus", &chemin);
+    const int64_t t = 1797000000, h = 3600;
+    EnregistrementEvenement vrais[2] = {
+        evenement("U-DS", "DS", t, EVT_EXAMEN, 0),
+        evenement("U-TP", "TP", t + 2 * h, EVT_DEVOIR, 0),
+    };
+    int64_t id_vrai = enregistrer_invitation(s, "r0", "prof@gmail.com", vrais, 2, NULL, 0);
+
+    EnregistrementEvenement faux[2] = {
+        evenement("U-EX", "Examen", t + 24 * h, EVT_EXAMEN, 0),
+        evenement("U-DS", "DS d\xC3\xA9plac\xC3\xA9", t + h, EVT_EXAMEN, 5),
+    };
+    AnnulationEvenement annule_tp = { "U-TP", 0, 0 };
+    int64_t id_suspect = enregistrer_suspect(s, "r1", "prof@gmail.com", faux, 2, &annule_tp, 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_vrai, t, "annule"), 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_vrai, t + 2 * h, "annule"), 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_suspect, t + 24 * h, "annule"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_suspect, t + 24 * h, "retenu"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_suspect, t + h, "retenu"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_vrai, t, "retenu"), 0);
+    Arene *a = arene_creer(0);
+    FicheEvenement *ev = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_evenements_a_venir(s, t - h, t + 48 * h, a, &ev, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 2);   /* DS et TP du vrai e-mail seulement */
+    FicheEmail *f = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, id_suspect, a, &f), SM_OK);
+    if (f != NULL && f->nb_evenements == 2) {
+        VERIFIER_EGAL_ENTIER(f->evenements[0].retenu, 1);
+        VERIFIER_EGAL_ENTIER(f->evenements[0].annule, 1);
+    }
+
+    /* Vraie mise à jour (SEQUENCE 1) : la version retenue (5) ne la rend pas périmée. */
+    EnregistrementEvenement v1 = evenement("U-DS", "DS v1", t + 30 * 60, EVT_EXAMEN, 1);
+    int64_t id_v1 = enregistrer_invitation(s, "r2", "prof@gmail.com", &v1, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_v1, t + 30 * 60, "annule"), 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_vrai, t, "annule"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_suspect, t + h, "retenu"), 1);
+
+    /* Vraie mise à jour de l'examen retenu (SEQUENCE plus grande) : il ne reviendra plus. */
+    EnregistrementEvenement ex2 = evenement("U-EX", "Examen v2", t + 48 * h, EVT_EXAMEN, 2);
+    enregistrer_invitation(s, "r3", "prof@gmail.com", &ex2, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_suspect, t + 24 * h, "annule"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_suspect, t + 24 * h, "retenu"), 0);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* Revue p3-core : l'étudiant qui sort un e-mail de SUSPECT rend actifs ses événements retenus
+ * (avec les règles de mise à jour : une version plus récente du même expéditeur l'emporte) ; celui
+ * qui classe un e-mail SUSPECT retient ses événements actifs. Confirmer un e-mail retenu qui n'est
+ * pas SUSPECT (doublon au contenu différent) les rend actifs ; un événement supprimé par
+ * l'étudiant ne revient jamais. */
+static void test_stockage_retenus_corrections(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_retenus_corr", &chemin);
+    const int64_t t = 1797000000, h = 3600;
+    EnregistrementEvenement v0 = evenement("U-DS", "DS", t, EVT_EXAMEN, 0);
+    int64_t id_v0 = enregistrer_invitation(s, "c0", "prof@gmail.com", &v0, 1, NULL, 0);
+    EnregistrementEvenement evs[2] = {
+        evenement("U-DS", "DS d\xC3\xA9plac\xC3\xA9", t + h, EVT_EXAMEN, 3),
+        evenement("U-EX", "Examen", t + 24 * h, EVT_EXAMEN, 0),
+    };
+    int64_t id_s = enregistrer_suspect(s, "c1", "prof@gmail.com", evs, 2, NULL, 0);
+
+    /* SUSPECT → EXAMEN : actifs ; la version 3 remplace la version 0. */
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(s, id_s, CAT_EXAMEN), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + h, "annule"), 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + h, "retenu"), 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + 24 * h, "annule"), 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_v0, t, "annule"), 1);
+    /* EXAMEN → COURS : rien ne change. */
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(s, id_s, CAT_COURS), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + 24 * h, "annule"), 0);
+    /* → SUSPECT : retenus de nouveau ; → EXAMEN : actifs de nouveau. */
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(s, id_s, CAT_SUSPECT), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + h, "annule"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + 24 * h, "retenu"), 1);
+    /* Confirmer un e-mail SUSPECT : ses événements restent retenus. */
+    VERIFIER_EGAL_ENTIER(stockage_confirmer(s, id_s), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + 24 * h, "annule"), 1);
+    /* Un événement retenu supprimé par l'étudiant ne revient pas. */
+    Arene *a = arene_creer(0);
+    FicheEmail *f = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, id_s, a, &f), SM_OK);
+    int64_t id_ex = 0;
+    for (size_t i = 0; f != NULL && i < f->nb_evenements; i++)
+        if (strcmp(f->evenements[i].uid, "U-EX") == 0)
+            id_ex = f->evenements[i].id;
+    VERIFIER_EGAL_ENTIER(stockage_supprimer_evenement(s, id_ex), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(s, id_s, CAT_EXAMEN), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + 24 * h, "annule"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_s, t + h, "annule"), 0);
+
+    /* Un e-mail normal classé SUSPECT par l'étudiant : ses événements quittent « À faire ». */
+    EnregistrementEvenement tp = evenement("U-TP", "TP", t + 2 * h, EVT_DEVOIR, 0);
+    int64_t id_tp = enregistrer_invitation(s, "c2", "autre@supcom.tn", &tp, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(s, id_tp, CAT_SUSPECT), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_tp, t + 2 * h, "annule"), 1);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_tp, t + 2 * h, "retenu"), 1);
+
+    /* Événements retenus par l'orchestrateur (doublon au contenu différent), e-mail non SUSPECT :
+     * confirmer les rend actifs, ignorer non. */
+    EnregistrementEmail d = exemple("c3", "c3");
+    Classification cd = classement(CAT_EXAMEN, 0.9f, NULL, "examen");
+    EnregistrementEvenement dv = evenement("U-AT", "Atelier", t + 3 * h, EVT_EXAMEN, 0);
+    d.expediteur = "club@gmail.com";
+    d.statut = "a_verifier";
+    d.classification = &cd;
+    d.evenements = &dv;
+    d.nb_evenements = 1;
+    d.evenements_retenus = 1;
+    int64_t id_d = 0;
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &d, NULL, 0, &id_d), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_d, t + 3 * h, "retenu"), 1);
+    VERIFIER_EGAL_ENTIER(stockage_ignorer(s, id_d), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_d, t + 3 * h, "annule"), 1);
+    VERIFIER_EGAL_ENTIER(stockage_confirmer(s, id_d), SM_OK);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_d, t + 3 * h, "annule"), 0);
+    VERIFIER_EGAL_ENTIER(colonne_ev(chemin, id_d, t + 3 * h, "retenu"), 0);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
 /* Actions du tableau de bord (F14) et journal des corrections (F15). */
 static void test_stockage_actions(void)
 {
@@ -1416,6 +1579,8 @@ void suite_stockage(void)
     LANCER(test_stockage_annulation);
     LANCER(test_stockage_mise_a_jour_invitation);
     LANCER(test_stockage_exceptions_serie);
+    LANCER(test_stockage_evenements_retenus);
+    LANCER(test_stockage_retenus_corrections);
     LANCER(test_stockage_actions);
     LANCER(test_stockage_chercher_et_compter);
     LANCER(test_stockage_evenements_a_venir);

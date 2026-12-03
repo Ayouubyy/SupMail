@@ -87,7 +87,19 @@ reprend le Message-ID d'un vrai) passait sans analyse.
 - Annulation (`METHOD:CANCEL`, `STATUS:CANCELLED`, `method=CANCEL`) : annule les événements du
   même UID venus du même expéditeur (adresse comparée sans casse). L'ORGANIZER du fichier n'est
   pas cru.
-- Un e-mail SUSPECT ou en quarantaine n'ajoute et n'annule rien.
+- Un e-mail en quarantaine n'ajoute et n'annule rien (ses `.ics` ne sont pas lus).
+- Événements retenus (revue p3-core) : ceux d'un e-mail SUSPECT, classé SUSPECT ou portant une
+  alerte au moins moyenne de l'intake (`doublon_different`) sont enregistrés inactifs
+  (`annule = 1`, `retenu = 1`) : visibles sur la fiche, hors de « À faire », ils ne remplacent
+  rien, et les annulations de l'e-mail ne sont ni appliquées ni gardées. Une version retenue ne
+  compte jamais comme « plus récente » ; une vraie mise à jour ou annulation du même expéditeur
+  qui la vise la rend définitivement inactive. Reclasser l'e-mail hors de SUSPECT (ou confirmer
+  une copie qui n'est pas SUSPECT) rend actifs ses événements retenus, avec les règles de mise à
+  jour, comme s'ils arrivaient à ce moment ; le classer SUSPECT retient ses événements actifs.
+  Les annulations écartées ne sont pas rejouées, et une ancienne version qu'un événement actif
+  avait remplacée ne revient pas quand l'étudiant classe ensuite cet e-mail SUSPECT.
+  (Jusqu'au tour 2, les invitations d'un e-mail SUSPECT non mis en quarantaine étaient jetées :
+  un vrai message d'un club ou d'un enseignant écrivant depuis gmail perdait sa date.)
 - La priorité stockée est celle du jour de réception ; l'API la recalcule à chaque affichage
   (`echeance_priorite(type, debut, fin, maintenant)`).
 - « Supprimer » un événement au tableau de bord le marque annulé ; la ligne reste.
@@ -99,6 +111,10 @@ Tables ajoutées (`stockage_sqlite.c`, `SCHEMA_V3`) : `classifications` (une par
 `supcom.tn`, les noms des clubs → CLUB), `corrections`, `cache_ia` (pour la phase 4). Colonnes
 ajoutées à `emails` : `empreinte_contenu`, `objet_masque`, `ignore`. La date de dernière visite
 du tableau de bord est le réglage `derniere_visite`. Une base v2 est complétée à l'ouverture.
+`evenements` a, en plus des colonnes du §9 du cahier des charges, `exception` et `occurrence`
+(RECURRENCE-ID ; l'index unique est (email_id, uid, exception, occurrence)) et `retenu` (§4).
+Ces colonnes ont été ajoutées au schéma v3 lui-même pendant la revue : la v3 n'a jamais été
+publiée (branche non fusionnée), il n'y a donc pas de base v3 plus ancienne à migrer.
 
 ## 6. API JSON
 
@@ -127,7 +143,9 @@ Le contrat complet est dans `src/web/api.h`. En bref :
 - JSON du corps lu par cJSON avec sa longueur, sans rien après l'objet ; profondeur bornée par
   cJSON (1000) et par la taille.
 - Libellés en casse de phrase (« Cours », « Événement »…), pour l'interface.
-- Un e-mail ignoré garde ses événements.
+- Un e-mail ignoré garde ses événements (retenus compris, qui le restent).
+- `Evenement.retenu` : événement retenu (§4), `annule` vaut alors `true`. `confirmer` et `ignorer`
+  laissent un e-mail en quarantaine en quarantaine (comme le changement de catégorie).
 
 Le serveur (`src/web/serveur.h`, tour 1) applique avant l'API : 127.0.0.1 seulement, Host, jeton
 par démarrage (GET compris), Origin, en-têtes de sécurité, limites HTTP.
@@ -155,8 +173,9 @@ par démarrage (GET compris), Origin, en-têtes de sécurité, limites HTTP.
 
 | Fichier | Ce qu'il couvre |
 |---|---|
-| `tests/test_orchestrateur.c` | classement sûr ou faible, texte nettoyé, SUSPECT, alerte moyenne gardée, alertes de l'intake, invitations et annulations, `.ics` illisible, crochets, enregistrement |
-| `tests/test_traitement.c` | doublon au contenu différent, ligne sans empreinte de contenu, règles de la base |
+| `tests/test_orchestrateur.c` | classement sûr ou faible, texte nettoyé, SUSPECT, alerte moyenne gardée, alertes de l'intake, invitations et annulations, `.ics` illisible, crochets, enregistrement, séries et exceptions, événements retenus (SUSPECT, alerte de l'intake) |
+| `tests/test_traitement.c` | doublon au contenu différent (réunion déplacée comprise, événement retenu puis confirmé), ligne sans empreinte de contenu, règles de la base |
+| `tests/test_stockage.c` | (v3) exceptions d'une série, événements retenus : ni mise à jour ni annulation, corrections, confirmer, ignorer, supprimer |
 | `tests/test_api.c` | chaque route, chaque code d'erreur, tri, pagination, filtres, base verrouillée, 400 requêtes au hasard |
 | `tests/test_cli.c` | colonnes de `lister` et `afficher`, ports refusés, port pris, `surveiller` avec et sans tableau de bord, `tableau` à côté d'une surveillance |
 | `tests/test_serveur.c` | `serveur_attendre` (durée, requêtes servies pendant l'attente) |

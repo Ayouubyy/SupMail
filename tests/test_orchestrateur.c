@@ -714,6 +714,122 @@ static void test_orchestrateur_occurrence_annulee(void)
     base_fermer(&b);
 }
 
+/* E-mail du faux « Pr Mansour - SUP'COM » (adresse gmail : faux_nom, moyenne, SUSPECT). */
+#define FAUX_PROF_ENTETES(mid, objet)                                                        \
+    "From: \"Pr Mansour - SUP'COM\" <mansour.prof@gmail.com>\r\nTo: etudiants@supcom.tn\r\n"  \
+    "Subject: " objet "\r\nDate: Thu, 03 Dec 2026 09:00:00 +0100\r\nMessage-ID: <" mid ">\r\n" \
+    "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n"        \
+    "--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nS\xC3\xA9" "ance de TP.\r\n"
+
+/* Événement unique de l'e-mail id (NULL sinon), dans l'arène. */
+static const FicheEvenement *seul_evenement(Stockage *s, int64_t id, Arene *a)
+{
+    FicheEmail *f = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, id, a, &f), SM_OK);
+    VERIFIER(f != NULL && f->nb_evenements == 1);
+    return (f != NULL && f->nb_evenements == 1) ? &f->evenements[0] : NULL;
+}
+
+/* Revue p3-core : la convocation d'un e-mail SUSPECT qui n'est pas en quarantaine (faux nom
+ * « Pr Mansour - SUP'COM » d'une adresse gmail) n'est plus jetée : elle est gardée inactive
+ * (annule = 1, retenu = 1), hors de « À faire », et ses annulations ne sont pas transmises. Quand
+ * l'étudiant sort l'e-mail de SUSPECT, elle devient active ; quand il l'y remet, elle est de
+ * nouveau retenue. Un e-mail normal que l'étudiant classe SUSPECT perd ses événements actifs. */
+static void test_orchestrateur_suspect_evenements_retenus(void)
+{
+    Base b;
+    base_ouvrir(&b, "orch_retenus");
+    int64_t t0 = utc(2026, 12, 3, 8, 0), debuts[8];
+    int64_t id_vrai = enregistrer_brut(b.s, SERIE_ENTETES("vrai@supcom.tn", "TP r\xC3\xA9seaux")
+                                       SERIE_ICS("REQUEST", "DTSTART:20261207T080000Z\r\n"
+                                                            "DTEND:20261207T100000Z\r\nSEQUENCE:0\r\n"),
+                                       "k-vrai", t0);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 1);
+
+    Email *e = email_brut(FAUX_PROF_ENTETES("faux@gmail.com", "TP r\xC3\xA9seaux avanc\xC3\xA9")
+                          SERIE_ICS("REQUEST", "DTSTART:20261208T080000Z\r\nDTEND:20261208T100000Z\r\n"
+                                               "SEQUENCE:5\r\n"));
+    OptionsOrchestrateur o;
+    options(&o, t0 + 60);
+    o.empreinte = "k-faux";
+    ResultatOrchestrateur r;
+    int64_t id_faux = 0;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.securite.suspect, 1);
+    VERIFIER_EGAL_TEXTE(r.statut, "a_verifier");
+    if (r.classement != NULL)
+        VERIFIER_EGAL_ENTIER(r.classement->categorie, CAT_SUSPECT);
+    VERIFIER_EGAL_ENTIER(r.nb_evenements, 1);
+    VERIFIER_EGAL_ENTIER(r.evenements_retenus, 1);
+    VERIFIER_EGAL_ENTIER(r.enregistrement.evenements_retenus, 1);
+    VERIFIER_EGAL_ENTIER(orchestrateur_enregistrer(b.s, &r, &id_faux), SM_OK);
+    orchestrateur_liberer(&r);
+    email_liberer(e);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 1);
+    VERIFIER_EGAL_ENTIER(debuts[0], utc(2026, 12, 7, 8, 0));
+    Arene *a = arene_creer(0);
+    const FicheEvenement *ev = seul_evenement(b.s, id_faux, a);
+    if (ev != NULL) {
+        VERIFIER_EGAL_ENTIER(ev->annule, 1);
+        VERIFIER_EGAL_ENTIER(ev->retenu, 1);
+        VERIFIER_EGAL_ENTIER(ev->debut, utc(2026, 12, 8, 8, 0));
+    }
+
+    /* Son annulation de la série n'est pas transmise. */
+    Email *c = email_brut(FAUX_PROF_ENTETES("faux-annul@gmail.com", "Annul\xC3\xA9 : TP r\xC3\xA9seaux")
+                          SERIE_ICS("CANCEL", "DTSTART:20261207T080000Z\r\nSEQUENCE:6\r\n"
+                                              "STATUS:CANCELLED\r\n"));
+    o.empreinte = "k-faux-annul";
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(c->arene, c, &o, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.securite.suspect, 1);
+    VERIFIER_EGAL_ENTIER(r.nb_annulations, 0);
+    VERIFIER_EGAL_ENTIER(r.enregistrement.nb_annulations, 0);
+    orchestrateur_liberer(&r);
+    email_liberer(c);
+
+    /* L'étudiant le sort de SUSPECT : l'événement devient actif ; il l'y remet : retenu. */
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(b.s, id_faux, CAT_EXAMEN), SM_OK);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 2);
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(b.s, id_faux, CAT_SUSPECT), SM_OK);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 1);
+    ev = seul_evenement(b.s, id_faux, a);
+    if (ev != NULL)
+        VERIFIER_EGAL_ENTIER(ev->retenu, 1);
+
+    /* Un e-mail normal classé SUSPECT par l'étudiant : son événement quitte « À faire ». */
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(b.s, id_vrai, CAT_SUSPECT), SM_OK);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 0);
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(b.s, id_vrai, CAT_COURS), SM_OK);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 1);
+    arene_liberer(a);
+    base_fermer(&b);
+}
+
+/* Revue p3-core : une alerte moyenne de l'intake (doublon au contenu différent) retient aussi les
+ * événements : une copie forgée de la même convocation ne doit pas remplacer le vrai examen. */
+static void test_orchestrateur_alerte_amont_retient(void)
+{
+    Email *e = email_brut(SERIE_ENTETES("copie@supcom.tn", "TP r\xC3\xA9seaux")
+                          SERIE_ICS("REQUEST", "DTSTART:20261208T080000Z\r\nSEQUENCE:0\r\n"));
+    AlerteSecu amont = { "porte", "doublon_different", GRAV_MOYENNE, "contenu diff\xC3\xA9rent" };
+    OptionsOrchestrateur o;
+    options(&o, utc(2026, 12, 3, 8, 0));
+    o.alertes_amont = &amont;
+    o.nb_alertes_amont = 1;
+    ResultatOrchestrateur r;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.securite.suspect, 0);
+    VERIFIER_EGAL_ENTIER(r.nb_evenements, 1);
+    VERIFIER_EGAL_ENTIER(r.evenements_retenus, 1);
+    orchestrateur_liberer(&r);
+    /* Une alerte basse de l'intake ne retient rien. */
+    amont.gravite = GRAV_BASSE;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.evenements_retenus, 0);
+    orchestrateur_liberer(&r);
+    email_liberer(e);
+}
+
 void suite_orchestrateur(void)
 {
     LANCER(test_orchestrateur_classement_sur);
@@ -730,4 +846,6 @@ void suite_orchestrateur(void)
     LANCER(test_orchestrateur_crochets);
     LANCER(test_orchestrateur_enregistrer);
     LANCER(test_orchestrateur_occurrence_annulee);
+    LANCER(test_orchestrateur_suspect_evenements_retenus);
+    LANCER(test_orchestrateur_alerte_amont_retient);
 }

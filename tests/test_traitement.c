@@ -822,7 +822,27 @@ static void test_traitement_doublon_reunion_differente(void)
         if (copie != NULL) {
             VERIFIER(trouver_alerte(copie, "porte", "doublon_different") != NULL);
             VERIFIER_EGAL_TEXTE(copie->statut, "a_verifier");
+            /* Même UID, même expéditeur, même SEQUENCE : la copie remplacerait le vrai DS. Son
+             * événement est retenu tant que l'étudiant ne l'a pas confirmée. */
+            VERIFIER_EGAL_ENTIER(copie->nb_evenements, 1);
+            if (copie->nb_evenements == 1) {
+                VERIFIER_EGAL_ENTIER(copie->evenements[0].annule, 1);
+                VERIFIER_EGAL_ENTIER(copie->evenements[0].retenu, 1);
+            }
         }
+        FicheEmail *vrai = NULL;
+        VERIFIER_EGAL_ENTIER(stockage_obtenir(b.stockage, r[1].id, a, &vrai), SM_OK);
+        VERIFIER(vrai != NULL && vrai->nb_evenements == 1);
+        if (vrai != NULL && vrai->nb_evenements == 1)
+            VERIFIER_EGAL_ENTIER(vrai->evenements[0].annule, 0);
+        /* Une réunion vraiment déplacée (recapture) : l'étudiant confirme, la copie l'emporte. */
+        VERIFIER_EGAL_ENTIER(stockage_confirmer(b.stockage, r[0].id), SM_OK);
+        VERIFIER_EGAL_ENTIER(stockage_obtenir(b.stockage, r[0].id, a, &copie), SM_OK);
+        if (copie != NULL && copie->nb_evenements == 1)
+            VERIFIER_EGAL_ENTIER(copie->evenements[0].annule, 0);
+        VERIFIER_EGAL_ENTIER(stockage_obtenir(b.stockage, r[1].id, a, &vrai), SM_OK);
+        if (vrai != NULL && vrai->nb_evenements == 1)
+            VERIFIER_EGAL_ENTIER(vrai->evenements[0].annule, 1);
     }
     arene_liberer(a);
     banc_fermer(&b);

@@ -79,6 +79,7 @@ typedef struct {
     size_t             nb_evenements;
     const AnnulationEvenement *annulations; /* annulations portées par cet e-mail */
     size_t             nb_annulations;
+    int                evenements_retenus; /* 1 : événements retenus (voir stockage_enregistrer) */
     const int64_t     *regles_utilisees; /* regles.id dont utilisations augmente de 1 */
     size_t             nb_regles_utilisees;
 } EnregistrementEmail;
@@ -107,6 +108,7 @@ typedef struct {
     char         *source;
     int           sequence;
     int           annule;
+    int           retenu;       /* 1 : retenu, inactif, en attente de l'étudiant (annule vaut 1) */
     int           exception;    /* 1 : une occurrence d'une série (RECURRENCE-ID) */
     int64_t       occurrence;   /* instant de l'occurrence visée (0 sans exception) */
 } FicheEvenement;
@@ -183,8 +185,8 @@ int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *
  *   - Clé d'un événement « ics » : (UID, exception, occurrence). La série et chacune de ses
  *     exceptions (RECURRENCE-ID) sont des événements distincts. Une clé avec UID non vide
  *     n'apparaît qu'une fois par e-mail (le premier est gardé).
- *   - Annulation : les événements « ics » non annulés de ce UID, venus d'un autre e-mail du MÊME
- *     expéditeur (adresse, casse ignorée), passent à annule = 1 : tous (la série et ses
+ *   - Annulation : les événements « ics » non annulés (ou retenus) de ce UID, venus d'un autre
+ *     e-mail du MÊME expéditeur (adresse, casse ignorée), passent à annule = 1 : tous (la série et ses
  *     exceptions) pour une annulation sans exception, ceux de la même occurrence seulement pour
  *     l'annulation d'une occurrence (la série reste). Un e-mail sans adresse n'annule rien. Un
  *     tiers qui connaîtrait l'UID ne peut donc pas effacer un examen.
@@ -192,6 +194,12 @@ int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *
  *     même clé venus d'autres e-mails du même expéditeur et dont la SEQUENCE n'est pas plus
  *     grande ; s'il en existe un de SEQUENCE plus grande, c'est le nouveau qui est enregistré
  *     annulé. Une exception ne remplace donc jamais la série, ni la série une exception.
+ *   - Événements retenus (revue p3-core) : si e->evenements_retenus, e->suspect ou une
+ *     classification SUSPECT, les événements sont enregistrés inactifs (annule = 1, retenu = 1),
+ *     ne remplacent rien, et les annulations de e ne sont ni appliquées ni gardées. Une version
+ *     retenue n'est jamais « plus récente » pour une mise à jour ; une vraie mise à jour ou
+ *     annulation du même expéditeur qui la vise la rend définitivement inactive (retenu = 0).
+ *     stockage_corriger_categorie et stockage_confirmer les rendent actifs.
  *   - Statut et catégorie : ceux de e, tels quels (l'orchestrateur les décide).
  * SM_ERR_DOUBLON si (message_id, empreinte) existe déjà ; SM_ERR_ARGUMENT (catégorie, type,
  * priorité ou source invalide) ; SM_ERR_BD sinon. En cas d'échec, rien n'est écrit.
@@ -256,19 +264,30 @@ int stockage_ecrire_reglage(Stockage *s, const char *cle, const char *valeur);
  * 1, source « utilisateur », étiquettes gardées), une ligne corrections (ancienne catégorie, NULL
  * si l'e-mail n'était pas classé ; nouvelle ; date) est ajoutée, et le statut devient « traite »,
  * sauf « quarantaine » qui reste (le tableau de bord ne sort pas un e-mail de quarantaine).
+ * Événements (revue p3-core) : vers SUSPECT, les événements actifs de l'e-mail sont retenus
+ * (annule = 1, retenu = 1 ; ceux déjà annulés restent annulés) ; vers une autre catégorie, les
+ * événements retenus deviennent actifs, sauf en quarantaine, dans l'ordre d'enregistrement et
+ * avec les règles de mise à jour de stockage_enregistrer (une version plus récente du même
+ * expéditeur l'emporte, sinon ils remplacent les versions de même clé). Les annulations que
+ * l'e-mail portait n'ont pas été gardées : elles ne sont pas rejouées.
  * SM_ERR_ARGUMENT : catégorie invalide ou INCONNU ; SM_ERR_INTROUVABLE : id inconnu ; SM_ERR_BD.
  */
 int stockage_corriger_categorie(Stockage *s, int64_t id, Categorie nouvelle);
 
-/* Confirmer (F14) : statut « traite » (sauf quarantaine), classification gardée, aucune
- * correction. SM_ERR_INTROUVABLE, SM_ERR_BD. */
+/* Confirmer (F14) : statut « traite » (sauf quarantaine : un e-mail en quarantaine y reste),
+ * classification gardée, aucune correction. En une transaction, les événements retenus deviennent
+ * actifs (comme stockage_corriger_categorie) si l'e-mail n'est ni en quarantaine ni classé
+ * SUSPECT (ni, jamais classé, marqué suspect) : c'est le cas d'une copie au contenu différent.
+ * SM_ERR_INTROUVABLE, SM_ERR_BD. */
 int stockage_confirmer(Stockage *s, int64_t id);
 
-/* Ignorer (F14) : drapeau ignore = 1, statut « traite » (sauf quarantaine). Mêmes codes. */
+/* Ignorer (F14) : drapeau ignore = 1, statut « traite » (sauf quarantaine, qui reste). Les
+ * événements retenus le restent. Mêmes codes. */
 int stockage_ignorer(Stockage *s, int64_t id);
 
-/* Supprimer un événement détecté (F14) : annule = 1. La ligne reste : un même UID annulé ne
- * revient pas tant qu'aucune mise à jour n'arrive. SM_ERR_INTROUVABLE si l'événement n'existe pas. */
+/* Supprimer un événement détecté (F14) : annule = 1 (et retenu = 0 : un événement retenu supprimé
+ * ne redevient jamais actif). La ligne reste : un même UID annulé ne revient pas tant qu'aucune
+ * mise à jour n'arrive. SM_ERR_INTROUVABLE si l'événement n'existe pas. */
 int stockage_supprimer_evenement(Stockage *s, int64_t id_evenement);
 
 /* Une correction de l'étudiant, pour les exemples du prompt (F17). */

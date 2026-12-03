@@ -558,9 +558,13 @@ static void afficher_evenements(Arene *a, const FicheEmail *f, FILE *sortie)
             snprintf(quand, sizeof quand, "%s", debut);
         }
         Priorite p = echeance_priorite(e->type, e->debut, e->fin, maintenant);
+        /* Retenu : événement d'un e-mail SUSPECT (ou d'une copie au contenu différent), inactif
+         * tant que l'étudiant ne l'a pas vérifié. */
+        const char *etat = e->retenu ? "  [retenu : \xC3\xA0 v\xC3\xA9rifier]"
+                         : e->annule ? "  [annul\xC3\xA9]" : "";
         fprintf(sortie, "  - %s  %s  (%s, priorit\xC3\xA9 %s)%s%s%s\n", quand, ecran(a, e->titre, 0),
                 evenement_type_nom(e->type), priorite_nom(p), e->lieu[0] ? "  " : "",
-                e->lieu[0] ? ecran(a, e->lieu, 0) : "", e->annule ? "  [annul\xC3\xA9]" : "");
+                e->lieu[0] ? ecran(a, e->lieu, 0) : "", etat);
     }
 }
 

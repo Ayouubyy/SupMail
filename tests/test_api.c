@@ -713,6 +713,44 @@ static void test_api_evenement_supprimer(void)
     banc_fermer(&b);
 }
 
+/* Revue p3-core : l'événement d'un e-mail SUSPECT est retenu ("annule" et "retenu" vrais) et
+ * hors de « À faire » ; le reclasser EXAMEN le rend actif. */
+static void test_api_evenements_retenus(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_evt_retenus");
+    EnregistrementEvenement evts[1] = { evt("ds", "DS Signal", EVT_EXAMEN, b.t0 + JOUR, 7200) };
+    Courriel c = { "a@x", "a_verifier", CAT_SUSPECT, 1.0f, b.t0, 1, NULL, NULL, NULL, 0, evts, 1, NULL, NULL, 0 };
+    int64_t id = ajouter(&b, &c);
+    Reponse r = appeler(&b, "GET", "/api/tableau", NULL);
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(champ(r.json, "a_faire")), 0);
+    liberer(&r);
+    char chemin[64];
+    snprintf(chemin, sizeof chemin, "/api/email/%lld", (long long)id);
+    r = appeler(&b, "GET", chemin, NULL);
+    const cJSON *ev = champ(r.json, "evenements");
+    VERIFIER(cJSON_GetArraySize(ev) == 1);
+    if (cJSON_GetArraySize(ev) == 1) {
+        VERIFIER(vrai(cJSON_GetArrayItem(ev, 0), "annule"));
+        VERIFIER(vrai(cJSON_GetArrayItem(ev, 0), "retenu"));
+    }
+    liberer(&r);
+
+    snprintf(chemin, sizeof chemin, "/api/email/%lld/categorie", (long long)id);
+    r = appeler(&b, "POST", chemin, "{\"categorie\":\"EXAMEN\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    liberer(&r);
+    r = appeler(&b, "GET", "/api/tableau", NULL);
+    const cJSON *af = champ(r.json, "a_faire");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(af), 1);
+    if (cJSON_GetArraySize(af) == 1) {
+        VERIFIER(faux(cJSON_GetArrayItem(af, 0), "annule"));
+        VERIFIER(faux(cJSON_GetArrayItem(af, 0), "retenu"));
+    }
+    liberer(&r);
+    banc_fermer(&b);
+}
+
 static void test_api_visite(void)
 {
     BancApi b;
@@ -848,6 +886,7 @@ void suite_api(void)
     LANCER(test_api_categorie);
     LANCER(test_api_confirmer_ignorer);
     LANCER(test_api_evenement_supprimer);
+    LANCER(test_api_evenements_retenus);
     LANCER(test_api_visite);
     LANCER(test_api_erreurs);
     LANCER(test_api_hasard);

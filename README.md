@@ -71,7 +71,7 @@ supmail [--donnees DOSSIER] <commande> [arguments]
 | `tableau [--port N]` | Sert le tableau de bord seul, sans traiter le dépôt, jusqu'à Ctrl+C. Il peut tourner à côté d'un `surveiller --sans-web`. |
 | `importer <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite. Les fichiers d'origine ne sont pas modifiés. Chaque copie commence par la ligne `X-SupMail-Origine: import` : les en-têtes `X-SupMail-*` d'un fichier importé ne sont pas crus (seule la macro les écrit), et leur présence est signalée (`AV_X_SUPMAIL_IGNORES`). |
 | `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut) : statut, pièces jointes, `SUSPECT` pour un e-mail signalé par le pare-feu, catégorie et confiance (ou « non classé »), nombre d'événements, `ignoré` ; la justification du classement suit sur une ligne en retrait. |
-| `afficher <id>` | Affiche un e-mail enregistré : statut, drapeau suspect, catégorie (confiance, source : `regle`, `ia` ou `utilisateur`), étiquettes, justification, événements (date, type, priorité, lieu, annulé), pièces jointes (verdict, type réel, raison) et alertes. |
+| `afficher <id>` | Affiche un e-mail enregistré : statut, drapeau suspect, catégorie (confiance, source : `regle`, `ia` ou `utilisateur`), étiquettes, justification, événements (date, type, priorité, lieu, annulé ou retenu), pièces jointes (verdict, type réel, raison) et alertes. |
 | `analyser <fichier.eml>` | Analyse un fichier sans rien enregistrer (pratique pour comprendre la structure MIME). |
 
 **Port.** De 1024 à 65535 ; `--port 0` laisse le système choisir un port libre (l'adresse est
@@ -127,7 +127,8 @@ Sur une fiche, l'étudiant peut **changer la catégorie** (la correction est gar
 `utilisateur`), **confirmer** un e-mail à vérifier, l'**ignorer**, ou **supprimer un événement**
 détecté à tort (il reste annulé tant qu'aucune mise à jour de l'invitation n'arrive). Changer la catégorie,
 confirmer et ignorer passent l'e-mail en `traite`, sauf un e-mail en quarantaine, qui y reste : le
-tableau de bord ne sort rien de quarantaine.
+tableau de bord ne sort rien de quarantaine (confirmer ou ignorer un e-mail en quarantaine le
+laisse en quarantaine).
 
 **Classement.** Dix catégories : COURS, DEVOIR, EXAMEN, ADMINISTRATION, CLUB, ÉVÉNEMENT,
 OPPORTUNITÉ, PERSONNEL, PUBLICITÉ et SUSPECT, plus INCONNU quand rien ne reconnaît l'e-mail. Les
@@ -150,9 +151,14 @@ début, fin, journée entière, lieu, type examen / devoir / atelier / autre). F
 (VTIMEZONE), heures UTC, dates seules et lignes pliées sont compris ; une heure sans fuseau est à
 l'heure de Tunis. Une mise à jour (même UID, SEQUENCE plus grande) remplace l'ancienne date ; une
 annulation (`METHOD:CANCEL`, `STATUS:CANCELLED`) annule l'événement. Les deux ne valent que si
-elles viennent du même expéditeur que l'invitation. Un e-mail SUSPECT ou en quarantaine n'ajoute
-et n'annule aucun événement : une fausse convocation n'arrive pas dans « À faire » et n'efface pas
-un vrai examen. La priorité est recalculée à chaque affichage :
+elles viennent du même expéditeur que l'invitation. Un e-mail en quarantaine n'ajoute et n'annule
+aucun événement. Les événements d'un e-mail SUSPECT (ou d'une copie au contenu différent, voir
+« Doublons ») sont **retenus** : gardés sur sa fiche, inactifs (`afficher` : « retenu : à
+vérifier »), hors de « À faire », sans rien remplacer, et ses annulations sont ignorées. Une
+fausse convocation n'arrive donc pas dans « À faire » et n'efface ni ne déplace un vrai examen.
+Quand l'étudiant sort l'e-mail de SUSPECT (ou confirme la copie), ses événements retenus
+deviennent actifs, comme s'ils arrivaient à ce moment ; quand il classe un e-mail SUSPECT, ses
+événements actifs sont retenus. La priorité est recalculée à chaque affichage :
 
 | Type | Haute | Normale | Basse |
 |---|---|---|---|
@@ -166,7 +172,8 @@ même : texte, HTML, octets des pièces jointes et, pour l'`invitation.ics` que 
 chaque capture, les champs de chaque réunion (UID, occurrence, SEQUENCE, annulation, début, fin,
 titre, lieu ; pas les octets du fichier, qui changent quand l'étudiant répond). Si le contenu
 diffère, il est gardé à part, analysé entièrement, et reçoit l'alerte `porte/doublon_different`
-(moyenne) : il arrive dans « À vérifier ».
+(moyenne) : il arrive dans « À vérifier », et ses événements sont retenus jusqu'à ce que
+l'étudiant le confirme.
 
 **Sécurité du tableau de bord** (`src/web/serveur.h`) : écoute sur 127.0.0.1 seulement ; en-tête
 Host vérifié (contre le « DNS rebinding ») ; jeton aléatoire par démarrage, écrit dans la page et

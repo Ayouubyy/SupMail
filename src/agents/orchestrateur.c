@@ -170,6 +170,15 @@ static int alertes_amont_valides(const OptionsOrchestrateur *o)
     return 1;
 }
 
+/* Une alerte de l'intake au moins moyenne (doublon au contenu différent…) ? */
+static int alerte_amont_moyenne(const OptionsOrchestrateur *o)
+{
+    for (size_t i = 0; i < o->nb_alertes_amont; i++)
+        if (o->alertes_amont[i].gravite >= GRAV_MOYENNE)
+            return 1;
+    return 0;
+}
+
 /* ---- Vérification de ce que rendent les crochets ---- */
 
 static int classification_valide(const Classification *c, const char *source)
@@ -421,14 +430,16 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     else
         r->statut = "traite";
 
-    /* 4. Agenda : .ics, puis agent c (crochet evenements). Rien pour un e-mail SUSPECT ou en
-     * quarantaine. */
+    /* 4. Agenda : .ics, puis agent c (crochet evenements, jamais pour un e-mail SUSPECT). Rien pour
+     * un e-mail en quarantaine. Les événements d'un e-mail SUSPECT, classé SUSPECT ou signalé par
+     * une alerte moyenne de l'intake sont retenus (stockage.h) et ses annulations écartées. */
     Agenda g;
     memset(&g, 0, sizeof g);
     g.a = a;
-    if (!rs->suspect && strcmp(r->statut, "quarantaine") != 0) {
+    int retenir = rs->suspect || cl->categorie == CAT_SUSPECT || alerte_amont_moyenne(o);
+    if (strcmp(r->statut, "quarantaine") != 0) {
         code = lire_invitations(a, e, rs, &g);
-        if (code == SM_OK && o->agents.evenements != NULL) {
+        if (code == SM_OK && !rs->suspect && o->agents.evenements != NULL) {
             EnregistrementEvenement *texte = NULL;
             size_t nb_texte = 0;
             code = o->agents.evenements(o->agents.contexte_evenements, a, &entree, &texte, &nb_texte);
@@ -446,8 +457,9 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
         g.evts[i].priorite = echeance_priorite(g.evts[i].type, g.evts[i].debut, g.evts[i].fin, reception);
     r->evenements = g.evts;
     r->nb_evenements = g.nb;
-    r->annulations = g.annulations;
-    r->nb_annulations = g.nb_annulations;
+    r->evenements_retenus = retenir;
+    r->annulations = retenir ? NULL : g.annulations;
+    r->nb_annulations = retenir ? 0 : g.nb_annulations;
 
     /* Enregistrement prêt pour l'étape 6. */
     code = preparer_alertes(a, r);
@@ -468,6 +480,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     en->nb_evenements = r->nb_evenements;
     en->annulations = r->annulations;
     en->nb_annulations = r->nb_annulations;
+    en->evenements_retenus = r->evenements_retenus;
     en->regles_utilisees = r->regles_utilisees;
     en->nb_regles_utilisees = r->nb_regles_utilisees;
     return SM_OK;

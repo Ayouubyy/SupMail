@@ -107,7 +107,8 @@ static const char *const SCHEMA_V3 =
     "  annule   INTEGER NOT NULL DEFAULT 0 CHECK (annule IN (0, 1)),"
     "  maj_le   INTEGER NOT NULL,"
     "  exception  INTEGER NOT NULL DEFAULT 0 CHECK (exception IN (0, 1)),"
-    "  occurrence INTEGER NOT NULL DEFAULT 0"
+    "  occurrence INTEGER NOT NULL DEFAULT 0,"
+    "  retenu     INTEGER NOT NULL DEFAULT 0 CHECK (retenu IN (0, 1))"
     ");"
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_evenements_email_uid"
     "  ON evenements(email_id, uid, exception, occurrence) WHERE uid <> '';"
@@ -607,7 +608,7 @@ static int version_plus_recente(sqlite3 *bd, int64_t id_email, const char *exped
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(bd, "SELECT 1 FROM evenements v WHERE v.uid = ?1 AND v.source = 'ics'"
                                " AND v.exception = ?2 AND v.occurrence = ?3"
-                               " AND v.email_id <> ?4 AND v.sequence > ?5"
+                               " AND v.email_id <> ?4 AND v.sequence > ?5 AND v.retenu = 0"
                                " AND (SELECT expediteur FROM emails WHERE id = v.email_id) = ?6 COLLATE NOCASE"
                                " LIMIT 1", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
@@ -631,8 +632,8 @@ static int annuler_cle(sqlite3 *bd, int64_t id_email, const char *expediteur, co
                        int toute_serie, long long sequence_max, int64_t maintenant)
 {
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = 1, maj_le = ?1 WHERE uid = ?2"
-                               " AND source = 'ics' AND annule = 0 AND email_id <> ?3"
+    if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = 1, retenu = 0, maj_le = ?1 WHERE uid = ?2"
+                               " AND source = 'ics' AND (annule = 0 OR retenu = 1) AND email_id <> ?3"
                                " AND (?4 < 0 OR sequence <= ?4)"
                                " AND (?5 = 1 OR (exception = ?6 AND occurrence = ?7))"
                                " AND (SELECT expediteur FROM emails WHERE id = evenements.email_id)"
@@ -650,13 +651,13 @@ static int annuler_cle(sqlite3 *bd, int64_t id_email, const char *expediteur, co
 }
 
 static int inserer_evenement(sqlite3 *bd, int64_t id_email, const EnregistrementEvenement *ev,
-                             int annule, int64_t maintenant)
+                             int annule, int retenu, int64_t maintenant)
 {
     CleEvenement cle = cle_evenement(ev->uid, ev->exception, ev->occurrence);
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(bd, "INSERT INTO evenements (email_id, uid, titre, debut, fin, journee,"
                                " lieu, type, priorite, source, sequence, annule, maj_le, exception,"
-                               " occurrence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               " occurrence, retenu) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                            -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, id_email);
@@ -673,10 +674,11 @@ static int inserer_evenement(sqlite3 *bd, int64_t id_email, const Enregistrement
     sqlite3_bind_text(st, 9, priorite_nom(ev->priorite), -1, SQLITE_STATIC);
     sqlite3_bind_text(st, 10, ev->source, -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(st, 11, ev->sequence);
-    sqlite3_bind_int(st, 12, annule ? 1 : 0);
+    sqlite3_bind_int(st, 12, (annule || retenu) ? 1 : 0);
     sqlite3_bind_int64(st, 13, maintenant);
     sqlite3_bind_int(st, 14, cle.exception);
     sqlite3_bind_int64(st, 15, cle.occurrence);
+    sqlite3_bind_int(st, 16, retenu ? 1 : 0);
     return executer_insertion(bd, st);
 }
 
@@ -697,28 +699,53 @@ static int cle_deja_vue(const EnregistrementEmail *e, size_t i)
     return 0;
 }
 
+/* Règles de mise à jour d'un événement de l'e-mail id_email qui devient actif (« ics » avec UID,
+ * expéditeur connu) : *perime = 1 si un autre e-mail du même expéditeur a une version de même clé
+ * plus récente (les versions retenues ne comptent pas) ; sinon les versions de même clé dont la
+ * SEQUENCE n'est pas plus grande sont annulées. */
+static int appliquer_mise_a_jour(sqlite3 *bd, int64_t id_email, const char *expediteur,
+                                 const char *uid, const char *source, int exception,
+                                 int64_t occurrence, int sequence, int64_t maintenant, int *perime)
+{
+    *perime = 0;
+    if (uid == NULL || uid[0] == '\0' || source == NULL || strcmp(source, "ics") != 0
+        || expediteur == NULL || expediteur[0] == '\0')
+        return SM_OK;
+    CleEvenement cle = cle_evenement(uid, exception, occurrence);
+    int code = version_plus_recente(bd, id_email, expediteur, &cle, sequence, perime);
+    if (code == SM_OK && !*perime)
+        code = annuler_cle(bd, id_email, expediteur, &cle, 0, sequence < 0 ? 0 : sequence, maintenant);
+    return code;
+}
+
+/* Les événements de l'e-mail sont-ils retenus à l'enregistrement ? */
+static int evenements_a_retenir(const EnregistrementEmail *e)
+{
+    return e->evenements_retenus || e->suspect
+        || (e->classification != NULL && e->classification->categorie == CAT_SUSPECT);
+}
+
 static int enregistrer_evenements(sqlite3 *bd, int64_t id_email, const EnregistrementEmail *e,
                                   int64_t maintenant)
 {
     const char *expediteur = expediteur_connu(e);
+    int retenir = evenements_a_retenir(e);
     int code = SM_OK;
     for (size_t i = 0; code == SM_OK && i < e->nb_evenements; i++) {
         const EnregistrementEvenement *ev = &e->evenements[i];
         if (cle_deja_vue(e, i))
             continue;
-        CleEvenement cle = cle_evenement(ev->uid, ev->exception, ev->occurrence);
         int perime = 0;
-        int suivi = ev->uid != NULL && ev->uid[0] != '\0' && strcmp(ev->source, "ics") == 0
-                 && expediteur != NULL;
-        if (suivi)
-            code = version_plus_recente(bd, id_email, expediteur, &cle, ev->sequence, &perime);
-        if (code == SM_OK && suivi && !perime)
-            code = annuler_cle(bd, id_email, expediteur, &cle, 0, ev->sequence < 0 ? 0 : ev->sequence,
-                               maintenant);
+        /* Un événement retenu ne remplace rien : il ne sera comparé qu'une fois rendu actif. */
+        if (!retenir)
+            code = appliquer_mise_a_jour(bd, id_email, expediteur, ev->uid, ev->source, ev->exception,
+                                         ev->occurrence, ev->sequence, maintenant, &perime);
         if (code == SM_OK)
-            code = inserer_evenement(bd, id_email, ev, perime, maintenant);
+            code = inserer_evenement(bd, id_email, ev, perime, retenir, maintenant);
     }
-    for (size_t i = 0; code == SM_OK && expediteur != NULL && i < e->nb_annulations; i++) {
+    /* Les annulations d'un e-mail dont les événements sont retenus ne sont ni appliquées ni
+     * gardées. */
+    for (size_t i = 0; code == SM_OK && !retenir && expediteur != NULL && i < e->nb_annulations; i++) {
         const AnnulationEvenement *an = &e->annulations[i];
         if (an->uid == NULL || an->uid[0] == '\0')
             continue;
@@ -867,7 +894,7 @@ static Priorite priorite_depuis_nom(const char *nom)
 
 #define COLONNES_EVENEMENT \
     "id, email_id, uid, titre, lieu, debut, fin, journee, type, priorite, source, sequence, annule," \
-    " exception, occurrence"
+    " exception, occurrence, retenu"
 
 static int lire_evenement(Arene *a, sqlite3_stmt *st, FicheEvenement *ev)
 {
@@ -886,6 +913,7 @@ static int lire_evenement(Arene *a, sqlite3_stmt *st, FicheEvenement *ev)
     ev->annule = sqlite3_column_int(st, 12) != 0;
     ev->exception = sqlite3_column_int(st, 13) != 0;
     ev->occurrence = sqlite3_column_int64(st, 14);
+    ev->retenu = sqlite3_column_int(st, 15) != 0;
     return (ev->uid && ev->titre && ev->lieu && ev->source) ? SM_OK : SM_ERR_MEMOIRE;
 }
 
@@ -1327,6 +1355,107 @@ static int marquer_traite(sqlite3 *bd, int64_t id, int ignorer)
     return code;
 }
 
+/* Retient les événements actifs de l'e-mail id (l'étudiant l'a classé SUSPECT). Ceux qui étaient
+ * déjà annulés (supprimés, remplacés) ne sont pas retenus : ils ne reviendront pas. */
+static int retenir_evenements(sqlite3 *bd, int64_t id, int64_t maintenant)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = 1, retenu = 1, maj_le = ?1"
+                               " WHERE email_id = ?2 AND annule = 0", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, maintenant);
+    sqlite3_bind_int64(st, 2, id);
+    return executer_maj(bd, st, NULL);
+}
+
+/* Les événements retenus de l'e-mail id peuvent-ils devenir actifs ? Non en quarantaine, ni pour
+ * un e-mail classé SUSPECT (ou jamais classé et marqué suspect). *expediteur : adresse de
+ * l'expéditeur (malloc, NULL si absente), à libérer. */
+static int etat_activation(sqlite3 *bd, int64_t id, int *possible, char **expediteur)
+{
+    *possible = 0;
+    *expediteur = NULL;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(bd, "SELECT e.statut = 'quarantaine', e.suspect, c.categorie, e.expediteur"
+                               " FROM emails e LEFT JOIN classifications c ON c.email_id = e.id"
+                               " WHERE e.id = ?", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    int r = sqlite3_step(st);
+    int code = r == SQLITE_ROW ? SM_OK : r == SQLITE_DONE ? SM_ERR_INTROUVABLE : SM_ERR_BD;
+    if (r == SQLITE_ROW) {
+        const unsigned char *cat = sqlite3_column_text(st, 2);
+        int suspect = cat != NULL ? strcmp((const char *)cat, categorie_nom(CAT_SUSPECT)) == 0
+                                  : sqlite3_column_int(st, 1) != 0;
+        *possible = sqlite3_column_int(st, 0) == 0 && !suspect;
+        const unsigned char *exp = sqlite3_column_text(st, 3);
+        int n = sqlite3_column_bytes(st, 3);
+        if (exp != NULL && n > 0) {
+            *expediteur = malloc((size_t)n + 1);
+            if (*expediteur == NULL)
+                code = SM_ERR_MEMOIRE;
+            else {
+                memcpy(*expediteur, exp, (size_t)n);
+                (*expediteur)[n] = '\0';
+            }
+        }
+    }
+    sqlite3_finalize(st);
+    return code;
+}
+
+/* Rend actifs les événements retenus de l'e-mail id, dans l'ordre d'enregistrement, avec les
+ * règles de mise à jour (appliquer_mise_a_jour) : comme s'ils arrivaient maintenant. Les
+ * annulations que l'e-mail portait n'ont pas été gardées : elles ne sont pas rejouées. Rien si
+ * l'e-mail est en quarantaine ou SUSPECT. */
+static int rendre_actifs(sqlite3 *bd, int64_t id, int64_t maintenant)
+{
+    int possible = 0;
+    char *expediteur = NULL;
+    int code = etat_activation(bd, id, &possible, &expediteur);
+    /* Chaque tour fait passer une ligne à retenu = 0 : au plus un tour par événement de l'e-mail. */
+    while (code == SM_OK && possible) {
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(bd, "SELECT id, uid, source, sequence, exception, occurrence"
+                                   " FROM evenements WHERE email_id = ? AND retenu = 1"
+                                   " ORDER BY id LIMIT 1", -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+            break;
+        }
+        sqlite3_bind_int64(st, 1, id);
+        int r = sqlite3_step(st);
+        if (r != SQLITE_ROW) {
+            sqlite3_finalize(st);
+            code = r == SQLITE_DONE ? SM_OK : SM_ERR_BD;
+            break;
+        }
+        int64_t id_ev = sqlite3_column_int64(st, 0);
+        int perime = 0;
+        code = appliquer_mise_a_jour(bd, id, expediteur, (const char *)sqlite3_column_text(st, 1),
+                                     (const char *)sqlite3_column_text(st, 2), sqlite3_column_int(st, 4),
+                                     sqlite3_column_int64(st, 5), sqlite3_column_int(st, 3), maintenant,
+                                     &perime);
+        sqlite3_finalize(st);
+        if (code != SM_OK)
+            break;
+        st = NULL;
+        if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = ?1, retenu = 0, maj_le = ?2"
+                                   " WHERE id = ?3 AND retenu = 1", -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+            break;
+        }
+        sqlite3_bind_int(st, 1, perime ? 1 : 0);
+        sqlite3_bind_int64(st, 2, maintenant);
+        sqlite3_bind_int64(st, 3, id_ev);
+        int changes = 0;
+        code = executer_maj(bd, st, &changes);
+        if (code == SM_OK && changes != 1)
+            code = SM_ERR_BD;
+    }
+    free(expediteur);
+    return code;
+}
+
 int stockage_corriger_categorie(Stockage *s, int64_t id, Categorie nouvelle)
 {
     if (s == NULL)
@@ -1375,6 +1504,11 @@ int stockage_corriger_categorie(Stockage *s, int64_t id, Categorie nouvelle)
     }
     if (code == SM_OK)
         code = marquer_traite(s->bd, id, 0);
+    /* SUSPECT : les événements actifs sont retenus ; une autre catégorie rend actifs ceux qui
+     * l'étaient. */
+    if (code == SM_OK)
+        code = nouvelle == CAT_SUSPECT ? retenir_evenements(s->bd, id, maintenant)
+                                       : rendre_actifs(s->bd, id, maintenant);
     if (code == SM_OK)
         code = executer(s->bd, "COMMIT");
     if (code != SM_OK) {
@@ -1386,7 +1520,18 @@ int stockage_corriger_categorie(Stockage *s, int64_t id, Categorie nouvelle)
 
 int stockage_confirmer(Stockage *s, int64_t id)
 {
-    return s != NULL ? marquer_traite(s->bd, id, 0) : SM_ERR_ARGUMENT;
+    if (s == NULL)
+        return SM_ERR_ARGUMENT;
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    int code = marquer_traite(s->bd, id, 0);
+    if (code == SM_OK)
+        code = rendre_actifs(s->bd, id, pf_maintenant());
+    if (code == SM_OK)
+        code = executer(s->bd, "COMMIT");
+    if (code != SM_OK)
+        executer(s->bd, "ROLLBACK");
+    return code;
 }
 
 int stockage_ignorer(Stockage *s, int64_t id)
@@ -1399,8 +1544,10 @@ int stockage_supprimer_evenement(Stockage *s, int64_t id_evenement)
     if (s == NULL)
         return SM_ERR_ARGUMENT;
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(s->bd, "UPDATE evenements SET annule = 1,"
-                                  " maj_le = CASE WHEN annule = 1 THEN maj_le ELSE ? END WHERE id = ?",
+    /* Un événement retenu supprimé ne redevient jamais actif. */
+    if (sqlite3_prepare_v2(s->bd, "UPDATE evenements SET annule = 1, retenu = 0,"
+                                  " maj_le = CASE WHEN annule = 1 AND retenu = 0 THEN maj_le ELSE ? END"
+                                  " WHERE id = ?",
                            -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, pf_maintenant());

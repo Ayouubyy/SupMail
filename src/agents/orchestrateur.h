@@ -22,8 +22,14 @@
  *      (evenement_type). Un événement annulé (METHOD:CANCEL, STATUS:CANCELLED, method=CANCEL)
  *      devient l'annulation de son UID : de toute la série, ou de la seule occurrence visée si
  *      c'est une exception (RECURRENCE-ID) ; stockage.h : seulement les événements du même
- *      expéditeur. Un e-mail SUSPECT ou en quarantaine n'ajoute et n'annule AUCUN événement :
- *      une fausse convocation ne doit pas arriver dans « À faire », ni effacer un vrai examen.
+ *      expéditeur. Un e-mail en quarantaine n'ajoute et n'annule AUCUN événement (ses .ics ne sont
+ *      pas lus). Les événements d'un e-mail SUSPECT, classé SUSPECT ou signalé par une alerte au
+ *      moins moyenne de l'intake (doublon au contenu différent) sont RETENUS
+ *      (evenements_retenus = 1, stockage.h) : gardés inactifs (annule = 1, retenu = 1), hors de
+ *      « À faire », sans remplacer aucun événement, et ses annulations sont écartées
+ *      (nb_annulations = 0) : une fausse convocation ne doit pas arriver dans « À faire », ni
+ *      effacer ou déplacer un vrai examen. L'étudiant qui sort l'e-mail de SUSPECT (ou confirme
+ *      la copie) les rend actifs (stockage_corriger_categorie, stockage_confirmer).
  *      Un .ics illisible donne une alerte basse ics/ics_illisible (ics_limite au-delà des limites
  *      d'ics.h : les événements lus avant sont gardés) ; le statut ne change pas.
  *   5. Agent d : priorite = echeance_priorite(type, debut, fin, maintenant = date de réception),
@@ -135,6 +141,8 @@ typedef struct {
     size_t                   nb_evenements;
     AnnulationEvenement     *annulations;    /* UID annulés, série ou occurrence (arène) */
     size_t                   nb_annulations;
+    int                      evenements_retenus; /* 1 : événements retenus, annulations écartées
+                                                    (étape 4) */
     int64_t                 *regles_utilisees;
     size_t                   nb_regles_utilisees;
     Alerte                  *alertes;        /* toutes les alertes, prêtes pour le stockage */

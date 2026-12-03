@@ -21,9 +21,12 @@
  *                  "categorie"|null,"confiance"|null,"etiquettes":[],"justification"|null,
  *                  "source"|null,"ignore"}
  *   Evenement   = {"id","email_id","titre","debut","fin"|null,"journee","lieu"|null,"type",
- *                  "priorite","source","annule"} ; priorité recalculée à l'affichage
- *                  (echeance_priorite avec maintenant)
- *   Alerte      = {"couche","regle","gravite","detail"}
+ *                  "priorite","source","annule","retenu"} ; priorité recalculée à l'affichage
+ *                  (echeance_priorite avec maintenant). "retenu" : événement d'un e-mail SUSPECT
+ *                  (ou d'une copie au contenu différent) gardé inactif ("annule" vaut alors
+ *                  true) ; reclasser l'e-mail hors de SUSPECT, ou le confirmer s'il n'est pas
+ *                  SUSPECT, le rend actif ; le classer SUSPECT retient ses événements actifs
+ *   Alerte     = {"couche","regle","gravite","detail"}
  *   GET  /api/categories            {"categories":[{"nom":"COURS","libelle":"Cours"}…]} (10)
  *   GET  /api/tableau               {"derniere_visite","nouveautes":{11 noms},"a_faire":[…],
  *                                    "a_verifier":[…],"quarantaine":[EmailResume+"alertes"]}
