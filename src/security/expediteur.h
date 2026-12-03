@@ -46,10 +46,13 @@
  *      Dans un mot fait surtout de lettres latines, un caractère qu'aucune table ne replie peut
  *      valoir n'importe quel caractère ou rien (« Sc<U+0D20>larité »). Un nom de plus de 128 mots
  *      n'est pas lu jusqu'au bout et compte comme une contenance ; un nom protégé de moins de 3
- *      lettres est ignoré. Une adresse (@ ou ＠) d'un domaine de confiance ou sosie autre que le
- *      domaine réel dans le nom (« dsi@supcom.tn » <x@gmail.com>) est une imitation. Une adresse
- *      d'un autre domaine extérieur dans le nom n'est pas signalée (Google Groups écrit
- *      « 'a@yahoo.fr' via Club » <club@googlegroups.com>).
+ *      lettres est ignoré. Une adresse (@, ＠ ou ﹫) dans le nom, autre que le domaine réel, est
+ *      une imitation (haute) si son domaine est de confiance ou sosie (« dsi@supcom.tn »
+ *      <x@gmail.com>), une alerte moyenne s'il s'agit d'un autre domaine qui n'est ni un
+ *      sous-domaine ni un parent du domaine réel (« security@microsoft.com » <x@evil.example>).
+ *      Réécriture d'une liste de diffusion connue (R4 : domaine réel googlegroups.com, groups.io
+ *      ou lists.*, nom de la forme « 'X' via Liste ») : faux_nom au plus moyenne, et l'adresse
+ *      d'origine recopiée dans le nom (« 'a@yahoo.fr' via Club ») n'est pas signalée.
  * Chaque adresse de chaque champ From est vérifiée (groupes de la RFC 6854 compris), dans la limite
  * de 50 adresses prises dans les 100 premiers morceaux, pour borner le temps passé sur un champ
  * hostile. Plusieurs adresses ou champs From sont un signal à part (from_multiple).

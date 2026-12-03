@@ -1319,14 +1319,72 @@ static size_t arobase(const char *s)
     return 0;
 }
 
-/* Le nom affiché contient-il une adresse d'un domaine de confiance ou sosie, autre que le domaine
- * réel ? 1, 0, ou -1 si la mémoire manque. */
-static int adresse_dans_nom(const char *nom, const char *domaine_reel, const ConfigExpediteur *c)
+/* Raison d'un faux nom, de la moins grave à la plus grave : l'alerte faux_nom (une par e-mail)
+ * reprend la plus grave des adresses du From. */
+typedef enum {
+    FN_AUCUN = 0,
+    FN_ADRESSE,      /* moyenne : adresse d'un autre domaine extérieur dans le nom */
+    FN_LISTE,        /* moyenne : nom trompeur relayé par une liste de diffusion connue (R4) */
+    FN_CONTIENT,     /* moyenne : nom protégé parmi d'autres mots */
+    FN_IMITE         /* haute : nom protégé (titres retirés), ou adresse de confiance ou sosie */
+} RaisonFauxNom;
+
+static Gravite gravite_faux_nom(RaisonFauxNom f)
+{
+    return f >= FN_IMITE ? GRAV_HAUTE : GRAV_MOYENNE;
+}
+
+static const char *detail_faux_nom(RaisonFauxNom f)
+{
+    switch (f) {
+    case FN_ADRESSE:
+        return "adresse d'un autre domaine dans le nom affich\xC3\xA9";
+    case FN_LISTE:
+        return "nom affich\xC3\xA9 d'un exp\xC3\xA9" "diteur de confiance, relay\xC3\xA9 par une liste "
+               "de diffusion";
+    case FN_CONTIENT:
+        return "nom affich\xC3\xA9 qui contient un nom prot\xC3\xA9g\xC3\xA9, adresse ext\xC3\xA9rieure";
+    default:
+        return "nom affich\xC3\xA9 d'un exp\xC3\xA9" "diteur de confiance, adresse ext\xC3\xA9rieure";
+    }
+}
+
+/* Le domaine réel est-il celui d'une liste de diffusion connue (R4 : googlegroups.com, groups.io,
+ * lists.*), qui réécrit le From des messages relayés ? */
+static int hote_de_liste(const char *domaine)
+{
+    char d[CANON_MAX];
+    if (!forme_canonique(domaine, d) || !labels_non_vides(d))
+        return 0;
+    return egal_ou_sous_domaine(d, "googlegroups.com") || egal_ou_sous_domaine(d, "groups.io")
+        || strncmp(d, "lists.", 6) == 0;
+}
+
+/* Le nom a-t-il la forme d'une réécriture de liste, « 'X' via Liste » (mot « via » entre deux
+ * blancs, casse ignorée) ? Les octets sont lus un à un : jamais au-delà du NUL final. */
+static int forme_via(const char *nom)
+{
+    for (const char *p = nom; *p != '\0'; p++)
+        if (p > nom && est_blanc(p[-1]) && (p[0] | 0x20) == 'v' && (p[1] | 0x20) == 'i'
+            && (p[2] | 0x20) == 'a' && est_blanc(p[3]))
+            return 1;
+    return 0;
+}
+
+/*
+ * Adresses (@, ＠ ou ﹫) du nom affiché, autres que le domaine réel : FN_IMITE pour un domaine de
+ * confiance ou sosie, FN_ADRESSE pour un autre domaine (au moins deux labels, ni sous-domaine ni
+ * domaine parent du domaine réel), sauf si liste vaut 1 (réécriture d'une liste connue, qui recopie
+ * l'adresse d'origine) ; FN_AUCUN sinon, -1 si la mémoire manque.
+ */
+static int adresse_dans_nom(const char *nom, const char *domaine_reel, const ConfigExpediteur *c,
+                            int liste)
 {
     char reel[CANON_MAX], autre[CANON_MAX];
     int reel_valide = forme_canonique(domaine_reel, reel);
+    int res = FN_AUCUN;
     size_t vues = 0;
-    for (const char *p = nom; *p != '\0' && vues < NOM_ARROBASES_MAX; p++) {
+    for (const char *p = nom; *p != '\0' && vues < NOM_ARROBASES_MAX && res < FN_IMITE; p++) {
         size_t lg = arobase(p);
         if (lg == 0)
             continue;
@@ -1339,56 +1397,49 @@ static int adresse_dans_nom(const char *nom, const char *domaine_reel, const Con
         chaine_init(&dom);
         if (chaine_ajouter(&dom, debut, n) != SM_OK)
             return -1;
-        int res = 0;
-        if (!(reel_valide && forme_canonique(dom.donnees, autre) && strcmp(autre, reel) == 0)) {
-            res = expediteur_domaine_confiance(dom.donnees, c);
-            if (res == 0)
-                res = expediteur_domaine_sosie(dom.donnees, c, NULL);
+        int canon = forme_canonique(dom.donnees, autre);
+        if (!(reel_valide && canon && strcmp(autre, reel) == 0)) {
+            int s = expediteur_domaine_confiance(dom.donnees, c);
+            if (s == 0)
+                s = expediteur_domaine_sosie(dom.donnees, c, NULL);
+            if (s < 0) {
+                chaine_liberer(&dom);
+                return -1;
+            }
+            if (s > 0)
+                res = FN_IMITE;
+            else if (!liste && canon && labels_non_vides(autre) && strchr(autre, '.') != NULL
+                     && !(reel_valide && (egal_ou_sous_domaine(autre, reel)
+                                          || egal_ou_sous_domaine(reel, autre))))
+                res = FN_ADRESSE;
         }
         chaine_liberer(&dom);
-        if (res != 0)
-            return res;
     }
-    return 0;
-}
-
-/* Raison d'un faux nom, de la moins grave à la plus grave : l'alerte faux_nom (une par e-mail)
- * reprend la plus grave des adresses du From. */
-typedef enum {
-    FN_AUCUN = 0,
-    FN_CONTIENT,     /* moyenne : nom protégé parmi d'autres mots */
-    FN_IMITE         /* haute : nom protégé (titres retirés), ou adresse de confiance ou sosie */
-} RaisonFauxNom;
-
-static Gravite gravite_faux_nom(RaisonFauxNom f)
-{
-    return f >= FN_IMITE ? GRAV_HAUTE : GRAV_MOYENNE;
-}
-
-static const char *detail_faux_nom(RaisonFauxNom f)
-{
-    return f >= FN_IMITE
-        ? "nom affich\xC3\xA9 d'un exp\xC3\xA9" "diteur de confiance, adresse ext\xC3\xA9rieure"
-        : "nom affich\xC3\xA9 qui contient un nom prot\xC3\xA9g\xC3\xA9, adresse ext\xC3\xA9rieure";
+    return res;
 }
 
 /* Le nom affiché imite-t-il un expéditeur de confiance (le domaine réel n'en est pas un) ? Raison,
- * ou -1 si la mémoire manque. */
+ * ou -1 si la mémoire manque. Un message relayé par une liste connue (« 'X' via Liste ») est au
+ * plus moyen (R4). */
 static int nom_trompeur(const char *nom, const char *domaine_reel, const ConfigExpediteur *c)
 {
     if (nom == NULL || *nom == '\0')
         return FN_AUCUN;
+    int liste = forme_via(nom) && hote_de_liste(domaine_reel);
     int p = expediteur_nom_protege(nom, c);
     if (p < 0)
         return -1;
-    if (p == NOM_PROTEGE_IMITE)
-        return FN_IMITE;
-    int a = adresse_dans_nom(nom, domaine_reel, c);
-    if (a < 0)
-        return -1;
-    if (a > 0)
-        return FN_IMITE;
-    return p == NOM_PROTEGE_CONTENU ? FN_CONTIENT : FN_AUCUN;
+    int f = p == NOM_PROTEGE_IMITE ? FN_IMITE : p == NOM_PROTEGE_CONTENU ? FN_CONTIENT : FN_AUCUN;
+    if (f < FN_IMITE) {
+        int a = adresse_dans_nom(nom, domaine_reel, c, liste);
+        if (a < 0)
+            return -1;
+        if (a > f)
+            f = a;
+    }
+    if (liste && f != FN_AUCUN)
+        f = FN_LISTE;
+    return f;
 }
 
 /* ======================================================================================

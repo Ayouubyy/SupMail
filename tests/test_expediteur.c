@@ -1180,6 +1180,79 @@ static void test_faux_nom_adresse_dans_le_nom(void)
     alertes_liberer(&l);
 }
 
+/* Vérifie « From: <from> » avec la configuration par défaut : gravité de l'alerte faux_nom
+ * (0 sans alerte) ; le détail ne contient ni le nom ni l'adresse. */
+static int gravite_faux_nom(const char *from)
+{
+    char eml[512];
+    snprintf(eml, sizeof eml, "From: %s\r\n" SUITE_ENTETES, from);
+    ResultatExpediteur r;
+    ListeAlertes l;
+    verifier_eml(eml, &r, &l);
+    const AlerteSecu *a = alerte(&l, "faux_nom");
+    int g = a != NULL ? (int)a->gravite : 0;
+    VERIFIER_EGAL_ENTIER(r.faux_nom, g != 0);
+    if (a != NULL)
+        VERIFIER(strchr(a->detail, '@') == NULL && strstr(a->detail, "SUP") == NULL
+                 && strstr(a->detail, "colarit") == NULL && strstr(a->detail, "icrosoft") == NULL);
+    alertes_liberer(&l);
+    return g;
+}
+
+static void test_faux_nom_adresse_exterieure(void)
+{
+    /* Audit 7.4 : une adresse d'un autre domaine dans le nom affiché est signalée (moyenne) ;
+     * celle d'un domaine de confiance ou sosie reste une imitation (haute). */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"no-reply@microsoftonline.com\" <helpdesk@evil.example>"),
+                         GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"security@microsoft.com\" <x@evil.example>"), GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"PayPal <service@paypal.com>\" <x@evil.example>"), GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"Support (support\xEF\xBC\xA0" "apple.com)\" <x@evil.example>"),
+                         GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"dsi@supcom.tn\" <x@evil.example>"), GRAV_HAUTE);
+    /* Pas une autre adresse : même domaine, sous-domaine ou domaine parent, pas de domaine. */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"x@gmail.com\" <x@gmail.com>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"noreply@github.com\" <notifications@github.com>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"info@company.tn\" <news@mail.company.tn>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"news@mail.company.tn\" <info@company.tn>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"Ahmed @ home\" <a@gmail.com>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"a@b\" <x@gmail.com>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"a@.com\" <x@gmail.com>"), 0);
+    /* Réécriture d'une liste de diffusion connue : l'adresse d'origine n'est pas signalée. */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'jobs@company.tn' via Offres\" <offres@googlegroups.com>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'a@yahoo.fr' via Club\" <club@groups.io>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'a@yahoo.fr' via Club\" <club@lists.example.org>"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'a@yahoo.fr' VIA Club\" <club@ma-liste.googlegroups.com>"), 0);
+    /* … mais seulement d'une liste connue, et sous la forme « 'X' via Liste ». */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'a@yahoo.fr' via Club\" <club@evil.example>"), GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"a@yahoo.fr\" <club@googlegroups.com>"), GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'a@yahoo.fr' via Club\" <club@googlegroups.com.evil.example>"),
+                         GRAV_MOYENNE);
+}
+
+static void test_faux_nom_liste_de_diffusion(void)
+{
+    /* R4 : « 'X' via <liste> » d'une liste connue (googlegroups.com, groups.io, lists.*) est au
+     * plus moyenne, même quand X imite un expéditeur de confiance. */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'Scolarit\xC3\xA9 SUP'COM' via Promo 2027\" "
+                                          "<promo2027@googlegroups.com>"), GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'dsi@supcom.tn' via Promo 2027\" <promo2027@googlegroups.com>"),
+                         GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'dsi@supc0m.tn' via Promo\" <promo@googlegroups.com>"),
+                         GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'Scolarit\xC3\xA9 SUP'COM' via Promo\" <promo@groups.io>"),
+                         GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'Scolarit\xC3\xA9' via INDP3\" <indp3@lists.example.org>"),
+                         GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'Ahmed Ben Salah' via Promo 2027\" <promo2027@googlegroups.com>"),
+                         0);
+    /* Hors liste connue, ou sans « via » : imitation, haute. */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"'dsi@supcom.tn' via Promo\" <promo@evil.example>"), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"Scolarit\xC3\xA9 SUP'COM\" <scolarite@googlegroups.com>"),
+                         GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("\"dsi@supcom.tn\" <promo@googlegroups.com>"), GRAV_HAUTE);
+}
+
 static void test_faux_nom_plusieurs_adresses(void)
 {
     ResultatExpediteur r;
@@ -1295,7 +1368,14 @@ static void test_expediteur_faux_positifs_exterieurs(void)
         { "\"Mohamed Amine Ben Mohamed\" <ma.benmohamed@gmail.com>", 0 },
         { "\"Fatma Zahra Jlassi\" <fz.jlassi@hotmail.fr>", 0 },
         { "\"Ali Ben Ali\" <ali.benali@gmail.com>", 0 },
+        /* Réécritures de Google Groups (listes de promotion) : au plus moyenne (R4) */
+        { "\"'Scolarit\xC3\xA9 SUP'COM' via Promo 2027\" <promo2027@googlegroups.com>", GRAV_MOYENNE },
+        { "\"'dsi@supcom.tn' via Promo 2027\" <promo2027@googlegroups.com>", GRAV_MOYENNE },
+        { "\"'Ahmed Ben Ali' via INDP2 SUP'COM\" <indp2-supcom@googlegroups.com>", GRAV_MOYENNE },
+        { "\"'Ahmed Ben Salah' via Promo 2027\" <promo2027@googlegroups.com>", 0 },
+        { "\"'ahmed@gmail.com' via Club Robotique\" <club-robotique@googlegroups.com>", 0 },
         /* Services en ligne */
+        { "\"noreply@github.com\" <notifications@github.com>", 0 },
         { "Coursera <no-reply@m.mail.coursera.org>", 0 },
         { "\"Google Classroom\" <no-reply@classroom.google.com>", 0 },
         { "\"Ahmed Ben Salah (via Google Classroom)\" <no-reply@classroom.google.com>", 0 },
@@ -1450,6 +1530,8 @@ void suite_expediteur(void)
     LANCER(test_nom_protege_long);
     LANCER(test_faux_nom_dans_un_email);
     LANCER(test_faux_nom_adresse_dans_le_nom);
+    LANCER(test_faux_nom_adresse_exterieure);
+    LANCER(test_faux_nom_liste_de_diffusion);
     LANCER(test_faux_nom_plusieurs_adresses);
     LANCER(test_expediteur_fixtures);
     LANCER(test_expediteur_faux_positifs_exterieurs);
