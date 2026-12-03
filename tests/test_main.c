@@ -38,6 +38,7 @@ void suite_ressources(void);
 void suite_serveur(void);
 void suite_dates_texte(void);
 void suite_garde_fou(void);
+void suite_prompt(void);
 
 int main(int argc, char **argv)
 {
@@ -78,6 +79,7 @@ int main(int argc, char **argv)
     suite_serveur();
     suite_dates_texte();
     suite_garde_fou();
+    suite_prompt();
 
     return mt_resume();
 }
