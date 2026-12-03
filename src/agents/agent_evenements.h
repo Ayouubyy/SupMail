@@ -2,11 +2,15 @@
  * agent_evenements.h — agent c : les événements écrits dans le texte d'un e-mail (cahier des
  * charges F11, §8, §7.6 ; plan de la phase 4).
  *
+ * 0. E-mail signalé (suspect : couches de sécurité, ou quarantaine de la sentinelle) : aucun
+ *    événement, ni de l'IA (jamais appelée, F8) ni des règles (le texte peut être celui d'un
+ *    attaquant : « réglez les frais avant le 5 décembre ») ; nb = nb_regles = 0, suspect = 1.
+ *    Si l'utilisateur libère ensuite l'e-mail, l'orchestrateur rappelle l'agent avec suspect = 0.
  * 1. L'extracteur à règles (dates_texte.h) lit les dates du texte nettoyé et masqué, à partir de
  *    la date d'envoi (« demain », « mardi prochain ») ; une date d'envoi absente, ou à plus d'un
  *    an de la réception (choisie par l'expéditeur), est remplacée par la date de réception. Une
  *    date trouvée à plus de GARDE_ECART_MAX de la réception est écartée (§7.6, comme pour l'IA).
- * 2. Quand l'IA est là (et que l'e-mail n'est pas signalé par la sécurité), elle complète ce
+ * 2. Quand l'IA est là, elle complète ce
  *    résultat : demande gardée (contexte_ia.h, garde_fou_evenements avec la date de réception),
  *    puis fusion :
  *      - un événement de l'IA au même début qu'une date des règles (ou le même jour, l'un des
@@ -67,7 +71,7 @@ typedef struct {
     size_t         contradictions;   /* événements de l'IA écartés (même phrase, autre date) */
     int            ia_utilisee;      /* 1 : une réponse de l'IA acceptée a été fusionnée */
     int            a_verifier;       /* 1 : réponses rejetées par le garde-fou (ia_rejet) */
-    int            suspect;          /* 1 : e-mail signalé : l'IA n'a pas été appelée */
+    int            suspect;          /* 1 : e-mail signalé : ni IA, ni événement (nb = 0) */
     DemandeIa      demande;          /* dernière demande à l'IA */
 } ResultatEvenements;
 

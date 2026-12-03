@@ -401,7 +401,10 @@ static void test_agent_evenements_rejet(void)
     banc_ia_fermer(&b);
 }
 
-/* E-mail signalé : l'IA n'est pas appelée, les règles lisent quand même les dates. */
+/* E-mail signalé (sécurité, ou quarantaine de la sentinelle) : l'IA n'est pas appelée et aucun
+ * événement n'est rendu, pas même ceux des règles : le texte peut être celui d'un attaquant
+ * (« réglez les frais avant le 5 décembre »), rien ne doit aller au tableau de bord. Le même
+ * e-mail non signalé donne ses événements. */
 static void test_agent_evenements_suspect(void)
 {
     BancIa b;
@@ -411,10 +414,22 @@ static void test_agent_evenements_suspect(void)
     banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"Paiement\",\"debut\":\"2026-12-02T09:00\"}]}");
     ResultatEvenements r;
     VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 1, NULL, &r), SM_OK);
-    verifier_s13(&r);
     VERIFIER_EGAL_ENTIER(r.suspect, 1);
+    VERIFIER_EGAL_ENTIER(r.nb, 0);
+    VERIFIER_EGAL_ENTIER(r.nb_regles, 0);
+    VERIFIER_EGAL_ENTIER(r.ia_utilisee, 0);
+    VERIFIER_EGAL_ENTIER(r.demande.issue, IA_ISSUE_SANS_IA);
     VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 0);
     VERIFIER_EGAL_ENTIER(faux_llama_nb_sante(b.f), 0);
+
+    PromptEntree h = entree("Compte", "Votre compte sera suspendu le 5 d\xC3\xA9" "cembre : r\xC3\xA9glez "
+                                      "les frais avant cette date.");
+    ContexteIa sans = b.ctx;
+    sans.client = NULL;
+    VERIFIER_EGAL_ENTIER(agent_evenements(&sans, b.a, &h, envoi(), 1, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb, 0);
+    VERIFIER_EGAL_ENTIER(agent_evenements(&sans, b.a, &h, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb, 1);   /* l'extracteur lit bien la date : seul le drapeau l'écarte */
     banc_ia_fermer(&b);
 }
 

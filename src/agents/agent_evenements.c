@@ -456,6 +456,8 @@ int agent_evenements(const ContexteIa *ctx, Arene *a, const PromptEntree *entree
     if (a == NULL || entree == NULL || !reception_valide(reception))
         return SM_ERR_ARGUMENT;
     out->suspect = suspect != 0;
+    if (out->suspect)
+        return SM_OK;   /* F8 : rien d'un e-mail signalé ne part à l'IA ni au tableau de bord */
 
     const char *objet = entree->objet != NULL ? entree->objet : "";
     char *titre_objet = prompt_neutraliser(a, objet, 1, GARDE_TITRE_POINTS);
@@ -464,8 +466,6 @@ int agent_evenements(const ContexteIa *ctx, Arene *a, const PromptEntree *entree
     reconstruire(out, titre_objet != NULL ? titre_objet : "", objet);
     if (titre_objet == NULL)
         return SM_ERR_MEMOIRE;
-    if (out->suspect)
-        return SM_OK;   /* F8 : rien d'un e-mail signalé ne part à l'IA */
 
     PromptEntree e = preparer(entree, ref, 0, NULL, 0);
     GardeEvenements g;
