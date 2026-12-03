@@ -1,0 +1,98 @@
+/*
+ * extraction.h — pare-feu d'extraction (cahier des charges §7.3).
+ *
+ * Construit le texte d'un e-mail qui sera masqué (§7.5, masquage_extrait), coupé à 1 500
+ * caractères, enregistré puis montré à l'IA. Dans l'ordre :
+ *   1. texte caché retiré du HTML : display:none, attribut hidden, mso-hide:all,
+ *      visibility:hidden, opacity:0, police de 0 ou 1 px (font-size, font, <font size=0>),
+ *      couleur égale (ou presque) à celle du fond, ou transparente (color, bgcolor, background,
+ *      <font color>, <body text>), bloc de hauteur ou de largeur nulle avec overflow:hidden,
+ *      texte rejeté hors de l'écran (text-indent, left/top négatifs) ; styles en ligne et
+ *      règles simples des blocs <style> (balise, .classe, #id et leurs combinaisons, listes
+ *      « a, b » ; les règles dans @media et les sélecteurs à combinateurs sont ignorés) ;
+ *      commentaires HTML retirés, commentaires conditionnels d'Outlook compris ;
+ *   2. caractères invisibles retirés : largeur nulle, contrôles bidi, tiret conditionnel,
+ *      sélecteurs de variante, caractères « tag », caractères de contrôle ; espaces
+ *      spéciales ramenées à l'espace ;
+ *   3. caractères sosies ramenés à l'alphabet latin : pleine chasse, alphanumériques
+ *      mathématiques, lettres cerclées ou encadrées, petites capitales, symboles
+ *      lettres (ℯ, ℓ…), ligatures (ﬁ) ; cyrillique, grec et arménien seulement dans un mot
+ *      qui contient aussi du latin, ou dont toutes les lettres ont un sosie latin (un mot
+ *      russe ordinaire reste intact) ; chiffres arabes orientaux ramenés à 0–9 ;
+ *   4. formules d'injection connues (français et anglais, liste dans formules_injection.inc)
+ *      cherchées sans tenir compte de la casse, des accents, des sosies ni des caractères
+ *      invisibles, dans le texte visible, le texte caché, les commentaires, le texte visible
+ *      et caché mêlés, la partie texte quand le HTML est préféré, les messages transférés,
+ *      l'objet, les noms de pièces jointes et le texte encodé en caractères invisibles :
+ *      l'e-mail est marqué, pas seulement nettoyé.
+ *
+ * Quand l'e-mail a un corps HTML, le texte vient du HTML nettoyé (la partie texte d'une
+ * capture par la macro est le rendu du HTML par Outlook, texte caché compris) ; si le HTML
+ * ne contient aucun texte visible, la partie texte est prise. Le texte des messages
+ * transférés (texte_inclus) suit, comme dans extrait_construire. Le texte rendu est de
+ * l'UTF-8 valide (octets invalides → U+FFFD).
+ *
+ * Alertes, couche "extraction" ; le détail ne cite jamais le texte de l'e-mail (seulement
+ * des nombres, des libellés fixes et des noms de zones) :
+ *   texte_cache    basse    passages de texte caché retirés (et comment ils étaient cachés)
+ *   invisibles     basse    caractères invisibles retirés à l'intérieur de mots latins,
+ *                           caractères « tag », suites de sélecteurs de variante, forçages
+ *                           de sens d'écriture (U+202D, U+202E)
+ *   confusables    basse    caractères sosies ramenés au latin
+ *   injection      moyenne  une seule alerte : la première formule trouvée et les zones
+ */
+#ifndef SUPMAIL_EXTRACTION_H
+#define SUPMAIL_EXTRACTION_H
+
+#include <stddef.h>
+
+#include "mime/email.h"
+#include "security/rapport.h"
+#include "util/arene.h"
+
+typedef struct {
+    char       *texte;               /* corps nettoyé (arène), sans blancs autour, pas coupé */
+    char       *objet;               /* objet nettoyé, sur une seule ligne ("" s'il n'y en a pas) */
+    char      **noms_pieces;         /* noms de pièces jointes nettoyés (une ligne chacun) */
+    size_t      nb_pieces;           /* = e->nb_pieces ; noms_pieces vaut NULL si 0 */
+    int         texte_cache_retire;  /* passages de texte caché (non blanc) retirés du HTML */
+    int         injection;           /* nombre de zones où une formule d'injection a été trouvée */
+    const char *formule;             /* libellé (statique) de la première formule, NULL si aucune */
+    int         confusables;         /* caractères sosies ramenés à l'alphabet latin */
+    int         invisibles;          /* caractères invisibles suspects retirés (voir plus haut) */
+} TexteNettoye;
+
+/*
+ * Nettoie l'e-mail (voir plus haut). alertes peut être NULL. Toute la mémoire rendue vit
+ * dans l'arène a. SM_OK, ou SM_ERR_MEMOIRE (*out est alors remis à zéro, aucune alerte).
+ */
+int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlertes *alertes);
+
+/*
+ * Étapes 2 et 3 sur un texte UTF-8 quelconque (octets invalides → U+FFFD). une_ligne : les
+ * sauts de ligne et tabulations deviennent des espaces, les blancs sont réduits et retirés
+ * autour (objet, nom de fichier, nom affiché). *confusables et *invisibles (si non NULL)
+ * sont augmentés du nombre de caractères concernés. texte NULL → "". NULL si mémoire
+ * insuffisante.
+ */
+char *extraction_nettoyer_texte(Arene *a, const char *texte, int une_ligne, int *confusables,
+                                int *invisibles);
+
+/*
+ * Forme de comparaison d'un texte UTF-8 : sosies ramenés au latin (sans condition de mot),
+ * accents retirés, minuscules ; lettres et chiffres gardés, « : » gardé (entouré d'espaces),
+ * sauts de ligne gardés (un seul à la suite), tout le reste devient une espace (une seule à
+ * la suite, aucune autour d'un saut de ligne ni aux bouts) ; caractères invisibles ignorés.
+ * Ex. « Ѕcolarité SUP'COM » → « scolarite sup com ». texte NULL → "". NULL si mémoire
+ * insuffisante. Utile aussi à la couche 7.4 (noms affichés).
+ */
+char *extraction_normaliser(Arene *a, const char *texte);
+
+/*
+ * Cherche une formule d'injection connue dans un texte UTF-8 quelconque. Renvoie le libellé
+ * (chaîne statique, ex. "ignore les instructions") de la première trouvée, ou NULL s'il n'y
+ * en a pas (ou si la mémoire manque).
+ */
+const char *extraction_formule_injection(const char *texte);
+
+#endif

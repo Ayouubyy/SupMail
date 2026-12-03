@@ -25,6 +25,7 @@ void suite_cli(void);
 void suite_robustesse(void);
 void suite_rapport(void);
 void suite_masquage(void);
+void suite_extraction(void);
 
 int main(int argc, char **argv)
 {
@@ -52,6 +53,7 @@ int main(int argc, char **argv)
     suite_robustesse();
     suite_rapport();
     suite_masquage();
+    suite_extraction();
 
     return mt_resume();
 }
