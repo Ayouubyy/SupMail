@@ -5,9 +5,8 @@
  * (minuscules sans accents), puis chaque position du texte est comparée à la liste triée des
  * suites de jetons : à chaque jeton, l'intervalle des mots-clés encore possibles se resserre par
  * recherche dichotomique, comme dans un arbre préfixe (un jeton du texte qui peut être un pluriel
- * est cherché une seconde fois, sans son s ou x, s'il ne prolonge rien tel qu'il est écrit). Le
- * coût par position est borné par la longueur du plus long mot-clé, quel que soit le nombre de
- * règles.
+ * se lit aussi sans son s ou x final : voir plus_long). Le coût par position est borné par la
+ * longueur du plus long mot-clé (au plus deux lectures), quel que soit le nombre de règles.
  */
 #include "agents/regles.h"
 #include "mime/entetes.h"
