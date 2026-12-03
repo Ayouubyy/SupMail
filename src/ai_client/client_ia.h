@@ -12,16 +12,19 @@
  * Règles :
  *   - adresse de bouclage seulement (127.0.0.0/8 ou « localhost ») : aucune donnée ne quitte la
  *     machine, et pas de résolution DNS ;
- *   - chaque appel a une limite de temps dure (connexion comprise) : CLIENT_IA_DELAI_DEFAUT, ou
- *     la valeur donnée à client_ia_creer ;
+ *   - chaque appel a une limite de temps dure, connexion comprise : CLIENT_IA_DELAI_DEFAUT, ou
+ *     la valeur donnée à client_ia_creer. Pour client_ia_completer, elle couvre l'appel entier,
+ *     vérification /health qui le précède comprise : la complétion n'a que le temps restant, et
+ *     elle n'est pas envoyée s'il reste moins du quart de la limite (IA_CAUSE_DELAI) ;
  *   - au plus CLIENT_IA_MAX_ENTETES octets d'en-têtes et CLIENT_IA_MAX_REPONSE octets de corps,
  *     comptés tels qu'ils arrivent (Content-Length annoncé, ou octets reçus) : au-delà, la
  *     connexion est coupée sans tout lire ;
  *   - disponibilité : /health est interrogé au plus toutes les CLIENT_IA_REVERIFICATION ms ;
  *     200 → disponible, toute autre issue → indisponible. Pendant une complétion, une connexion
- *     refusée ou coupée, un dépassement de délai ou un statut 503 (modèle en cours de
- *     chargement) marquent le serveur indisponible, toute autre réponse complète le marque
- *     disponible (et vaut vérification) ; une réponse trop grosse ou illisible ne change rien.
+ *     refusée ou coupée, un dépassement de délai (ou une complétion pas envoyée faute de temps)
+ *     ou un statut 503 (modèle en cours de chargement) marquent le serveur indisponible, toute
+ *     autre réponse complète le marque disponible (et vaut vérification) ; une réponse trop
+ *     grosse ou illisible ne change rien.
  *     Tant qu'il est marqué indisponible, client_ia_completer n'envoie rien (mode sans IA) ;
  *   - une connexion par appel (« Connection: close »).
  *
@@ -95,7 +98,8 @@ int client_ia_disponible(ClientIa *c);
  *   schema_json           schéma JSON (texte) passé dans response_format, ou NULL (objet JSON
  *                         sans schéma).
  * Commence par client_ia_disponible : si le serveur est marqué indisponible, rien n'est
- * envoyé (IA_CAUSE_INDISPONIBLE).
+ * envoyé (IA_CAUSE_INDISPONIBLE). Le tout tient dans une seule limite de temps (voir plus haut) :
+ * l'appel rend la main au plus tard environ delai_ms après son début.
  * SM_OK ;
  * SM_ERR_ARGUMENT  pointeur NULL, texte qui n'est pas de l'UTF-8 valide, schéma qui n'est pas
  *                  du JSON, appel pendant un autre appel du même client ;
@@ -111,8 +115,12 @@ int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateu
 
 IaCause     client_ia_cause(const ClientIa *c);        /* du dernier appel ; AUCUNE pour NULL */
 int         client_ia_statut_http(const ClientIa *c);  /* du dernier appel, 0 sans réponse */
-uint64_t    client_ia_duree_ms(const ClientIa *c);     /* durée du dernier appel réseau */
 const char *client_ia_cause_texte(IaCause cause);      /* « connexion », « delai »… */
+
+/* Durée du dernier appel, comptée depuis son début : un /health, ou une complétion avec le
+ * /health qui l'a précédée. Un appel refusé avant le contrôle de disponibilité (arguments,
+ * taille, mémoire) ne la change pas. 0 pour NULL. */
+uint64_t    client_ia_duree_ms(const ClientIa *c);
 
 /* Boucle d'événements du client (la sienne ou celle qui lui a été donnée) ; NULL pour NULL.
  * Sert aux tests : un faux serveur y est ajouté. */

@@ -5,7 +5,8 @@
  * celle du client testé. Chaque appel du client fait tourner cette boucle, donc le faux
  * serveur répond pendant l'appel, sans autre fil d'exécution.
  *
- *   GET  /health               réglé par faux_llama_sante (200 {"status":"ok"} au départ) ;
+ *   GET  /health               réglé par faux_llama_sante (200 {"status":"ok"} au départ),
+ *                              retardé par faux_llama_retard_sante ;
  *   POST /v1/chat/completions  les réponses programmées, dans l'ordre, puis la réponse par
  *                              défaut (200, contenu « {} ») ; le corps et le Content-Type de
  *                              la dernière requête sont gardés ;
@@ -48,6 +49,10 @@ const char *faux_llama_url(const FauxLlama *f);    /* « http://127.0.0.1:<port>
  * celle de llama-server ({"error":{"code":503,"message":"Loading model",…}}). Pour FAUX_BRUT,
  * corps est envoyé tel quel. */
 void faux_llama_sante(FauxLlama *f, FauxAction action, int statut, const char *corps);
+
+/* Retard de la réponse de /health (0 au départ) : elle part au premier tour de boucle qui suit
+ * retard_ms après la requête (serveur lent). La requête est comptée dès son arrivée. */
+void faux_llama_retard_sante(FauxLlama *f, unsigned retard_ms);
 
 /* Ajoute une réponse de /v1/chat/completions à la file (copiée ; n octets de corps).
  * SM_OK, SM_ERR_LIMITE (file pleine), SM_ERR_MEMOIRE, SM_ERR_ARGUMENT. */

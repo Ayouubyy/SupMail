@@ -7,6 +7,7 @@
 #include "faux_llama.h"
 #include "util/erreurs.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,7 @@ struct FauxLlama {
     FauxAction            sante_action;
     int                   sante_statut;
     char                 *sante_corps;    /* malloc ou NULL (corps par défaut) */
+    unsigned              sante_retard_ms;
 
     FauxReponse           file[FAUX_LLAMA_FILE];
     size_t                debut, nb;      /* file circulaire */
@@ -99,9 +101,15 @@ static void agir(struct mg_connection *c, FauxAction action, int statut, const c
     }
 }
 
+/* Réponse différée de /health, rangée dans c->data (zéro à l'acceptation de la connexion). */
+typedef struct {
+    uint64_t echeance;      /* mg_millis() à partir duquel répondre */
+    int      en_attente;
+} Differe;
+_Static_assert(sizeof(Differe) <= MG_DATA_SIZE, "Differe tient dans mg_connection::data");
+
 static void sante(FauxLlama *f, struct mg_connection *c)
 {
-    f->nb_sante++;
     const char *corps = f->sante_corps;
     char defaut[160];
     if (corps == NULL) {
@@ -149,12 +157,31 @@ static int vaut(struct mg_str s, const char *texte)
 static void evenement(struct mg_connection *c, int ev, void *donnees)
 {
     FauxLlama *f = c->fn_data;
-    if (f == NULL || !c->is_accepted || ev != MG_EV_HTTP_MSG)
+    if (f == NULL || !c->is_accepted)
+        return;
+    Differe d;
+    if (ev == MG_EV_POLL) {
+        memcpy(&d, c->data, sizeof d);
+        if (d.en_attente && mg_millis() >= d.echeance) {
+            d.en_attente = 0;
+            memcpy(c->data, &d, sizeof d);
+            sante(f, c);
+        }
+        return;
+    }
+    if (ev != MG_EV_HTTP_MSG)
         return;
     struct mg_http_message *hm = donnees;
-    if (vaut(hm->uri, "/health") && vaut(hm->method, "GET"))
-        sante(f, c);
-    else if (vaut(hm->uri, "/v1/chat/completions") && vaut(hm->method, "POST"))
+    if (vaut(hm->uri, "/health") && vaut(hm->method, "GET")) {
+        f->nb_sante++;
+        if (f->sante_retard_ms == 0) {
+            sante(f, c);
+        } else {
+            d.echeance = mg_millis() + f->sante_retard_ms;
+            d.en_attente = 1;
+            memcpy(c->data, &d, sizeof d);   /* pfn_data reste posé jusqu'à la réponse */
+        }
+    } else if (vaut(hm->uri, "/v1/chat/completions") && vaut(hm->method, "POST"))
         completion(f, c, hm);
     else
         repondre(c, 404, "{\"error\":\"introuvable\"}", 23);
@@ -226,6 +253,12 @@ void faux_llama_sante(FauxLlama *f, FauxAction action, int statut, const char *c
     f->sante_statut = statut;
     free(f->sante_corps);
     f->sante_corps = corps != NULL ? copier(corps, strlen(corps)) : NULL;
+}
+
+void faux_llama_retard_sante(FauxLlama *f, unsigned retard_ms)
+{
+    if (f != NULL)
+        f->sante_retard_ms = retard_ms;
 }
 
 int faux_llama_programmer(FauxLlama *f, FauxAction action, int statut, const char *corps, size_t n)

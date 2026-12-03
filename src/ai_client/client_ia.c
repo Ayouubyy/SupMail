@@ -30,6 +30,9 @@
 
 #define TRANCHE_MS     50     /* attente maximale d'un tour de boucle */
 #define SURSIS_MS      1000   /* après la limite : attente de la fermeture, par prudence */
+/* Après /health, la complétion ne part que s'il reste au moins 1/RESTE_MIN_DIVISEUR de la
+ * limite de temps de l'appel (2,5 s sur 10 s) : en deçà, elle ne pourrait pas finir. */
+#define RESTE_MIN_DIVISEUR 4
 
 typedef enum { ETAT_INCONNU = 0, ETAT_DISPONIBLE, ETAT_INDISPONIBLE } EtatServeur;
 
@@ -300,17 +303,18 @@ static void evenement(struct mg_connection *conn, int ev, void *donnees)
 }
 
 /*
- * Envoie la requête (n octets) et attend la réponse complète, au plus c->delai_ms, puis la
- * fermeture de la connexion. Renvoie la cause (AUCUNE : réponse complète dans e->corps,
- * statut dans e->statut). e->corps est à libérer par l'appelant.
+ * Envoie la requête (n octets) et attend la réponse complète, au plus jusqu'à c->delai_ms
+ * après debut (valeur de mg_millis au début de l'appel public : un appel qui fait deux
+ * échanges n'a qu'une limite), puis la fermeture de la connexion. Renvoie la cause (AUCUNE :
+ * réponse complète dans e->corps, statut dans e->statut). e->corps est à libérer par
+ * l'appelant. c->duree_ms reçoit le temps écoulé depuis debut.
  */
-static IaCause echanger(ClientIa *c, const char *requete, size_t n, Echange *e)
+static IaCause echanger(ClientIa *c, uint64_t debut, const char *requete, size_t n, Echange *e)
 {
     memset(e, 0, sizeof *e);
     chaine_init(&e->corps);
     e->requete = requete;
     e->n = n;
-    uint64_t debut = mg_millis();
     c->en_cours = 1;
     struct mg_connection *conn = mg_http_connect(c->boucle, c->url, evenement, e);
     if (conn == NULL) {
@@ -383,9 +387,10 @@ void client_ia_liberer(ClientIa *c)
     free(c);
 }
 
-int client_ia_verifier(ClientIa *c)
+/* GET /health, dans la limite de temps de l'appel commencé à debut. */
+static int verifier_depuis(ClientIa *c, uint64_t debut)
 {
-    if (c == NULL || c->en_cours)
+    if (c->en_cours)
         return 0;
     Chaine requete;
     chaine_init(&requete);
@@ -395,7 +400,7 @@ int client_ia_verifier(ClientIa *c)
     c->statut = 0;
     if (!requete.echec) {
         Echange e;
-        cause = echanger(c, requete.donnees, requete.taille, &e);
+        cause = echanger(c, debut, requete.donnees, requete.taille, &e);
         if (cause == IA_CAUSE_AUCUNE && e.statut != 200)
             cause = IA_CAUSE_HTTP;
         chaine_liberer(&e.corps);
@@ -406,17 +411,26 @@ int client_ia_verifier(ClientIa *c)
     return c->etat == ETAT_DISPONIBLE;
 }
 
-int client_ia_disponible(ClientIa *c)
+/* client_ia_disponible, dans la limite de temps de l'appel commencé à debut. */
+static int disponible_depuis(ClientIa *c, uint64_t debut)
 {
-    if (c == NULL)
-        return 0;
     if (c->etat != ETAT_INCONNU) {
         uint64_t t = maintenant(c);
         /* Horloge qui recule : l'état n'est plus daté, il est revérifié. */
         if (t >= c->verifie_ms && t - c->verifie_ms < CLIENT_IA_REVERIFICATION)
             return c->etat == ETAT_DISPONIBLE;
     }
-    return client_ia_verifier(c);
+    return verifier_depuis(c, debut);
+}
+
+int client_ia_verifier(ClientIa *c)
+{
+    return c != NULL ? verifier_depuis(c, mg_millis()) : 0;
+}
+
+int client_ia_disponible(ClientIa *c)
+{
+    return c != NULL ? disponible_depuis(c, mg_millis()) : 0;
 }
 
 /* Corps JSON de la requête de complétion (cJSON_free), NULL si la mémoire manque. */
@@ -479,6 +493,7 @@ static IaCause extraire_contenu(const Chaine *corps, Chaine *contenu)
 int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateur,
                         const char *schema_json, Chaine *contenu)
 {
+    uint64_t debut = mg_millis();      /* une limite de temps pour tout l'appel, /health compris */
     if (c == NULL || systeme == NULL || utilisateur == NULL || contenu == NULL || c->en_cours)
         return SM_ERR_ARGUMENT;
     chaine_vider(contenu);
@@ -502,10 +517,22 @@ int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateu
         return SM_ERR_LIMITE;
     }
 
-    if (!client_ia_disponible(c)) {
+    if (!disponible_depuis(c, debut)) {
         cJSON_free(json);
         c->cause = IA_CAUSE_INDISPONIBLE;
         c->statut = 0;
+        c->duree_ms = ecoule_ms(debut);
+        return SM_ERR_ES;
+    }
+    uint32_t ecoule = ecoule_ms(debut);
+    if (ecoule >= c->delai_ms || c->delai_ms - ecoule < c->delai_ms / RESTE_MIN_DIVISEUR) {
+        /* /health a pris presque toute la limite : rien n'est envoyé, et le serveur trop lent
+         * est marqué indisponible, comme après un délai dépassé pendant la complétion. */
+        cJSON_free(json);
+        noter(c, ETAT_INDISPONIBLE);
+        c->cause = IA_CAUSE_DELAI;
+        c->statut = 0;
+        c->duree_ms = ecoule;
         return SM_ERR_ES;
     }
 
@@ -519,7 +546,7 @@ int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateu
     IaCause cause = IA_CAUSE_MEMOIRE;
     if (!requete.echec) {
         Echange e;
-        cause = echanger(c, requete.donnees, requete.taille, &e);
+        cause = echanger(c, debut, requete.donnees, requete.taille, &e);
         if (cause == IA_CAUSE_CONNEXION || cause == IA_CAUSE_DELAI) {
             noter(c, ETAT_INDISPONIBLE);
         } else if (cause == IA_CAUSE_AUCUNE) {

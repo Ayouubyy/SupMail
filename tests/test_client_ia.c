@@ -362,6 +362,62 @@ static void test_client_ia_delai(void)
     banc_fermer(&b);
 }
 
+/* Une seule limite de temps pour tout l'appel de complétion, la vérification /health qui le
+ * précède comprise (premier appel, puis toutes les 60 s). */
+#define DELAI_APPEL 1000
+
+static void test_client_ia_delai_appel_entier(void)
+{
+    Chaine contenu;
+    chaine_init(&contenu);
+    Banc b;
+
+    /* 1. /health lent (300 ms), complétion servie : la durée rendue compte les deux. */
+    if (banc_ouvrir(&b, DELAI_APPEL)) {
+        faux_llama_retard_sante(b.f, 300);
+        VERIFIER_EGAL_ENTIER(faux_llama_programmer_contenu(b.f, CONTENU), SM_OK);
+        VERIFIER_EGAL_ENTIER(client_ia_completer(b.c, SYSTEME, UTILISATEUR, SCHEMA, &contenu),
+                             SM_OK);
+        VERIFIER_EGAL_TEXTE(contenu.donnees, CONTENU);
+        VERIFIER(client_ia_duree_ms(b.c) >= 300 - 40 && client_ia_duree_ms(b.c) < DELAI_APPEL);
+        banc_fermer(&b);
+    }
+
+    /* 2. /health lent (400 ms), complétion muette : délai dépassé DELAI_APPEL ms après le début
+     * de l'appel, pas 400 ms plus tard. */
+    if (banc_ouvrir(&b, DELAI_APPEL)) {
+        faux_llama_retard_sante(b.f, 400);
+        faux_llama_programmer(b.f, FAUX_MUET, 0, NULL, 0);
+        uint64_t t0 = mg_millis();
+        completer_echec(&b, SM_ERR_ES, IA_CAUSE_DELAI);
+        uint64_t duree = mg_millis() - t0;
+        VERIFIER(duree >= DELAI_APPEL - 40 && duree < DELAI_APPEL + 300);
+        VERIFIER(client_ia_duree_ms(b.c) >= DELAI_APPEL - 40 &&
+                 client_ia_duree_ms(b.c) < DELAI_APPEL + 300);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 1);
+        VERIFIER_EGAL_ENTIER(client_ia_disponible(b.c), 0);
+        banc_fermer(&b);
+    }
+
+    /* 3. /health si lent (800 ms) qu'il reste moins du quart de la limite : la complétion ne
+     * part pas, elle ne pourrait pas finir. Comme pour un délai dépassé pendant la complétion,
+     * le serveur est marqué indisponible. */
+    if (banc_ouvrir(&b, DELAI_APPEL)) {
+        faux_llama_retard_sante(b.f, 800);
+        uint64_t t0 = mg_millis();
+        completer_echec(&b, SM_ERR_ES, IA_CAUSE_DELAI);
+        uint64_t duree = mg_millis() - t0;
+        VERIFIER(duree >= 800 - 40 && duree < DELAI_APPEL);
+        VERIFIER(client_ia_duree_ms(b.c) >= 800 - 40 && client_ia_duree_ms(b.c) < DELAI_APPEL);
+        VERIFIER_EGAL_ENTIER(client_ia_statut_http(b.c), 0);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 0);
+        VERIFIER_EGAL_ENTIER(client_ia_disponible(b.c), 0);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_sante(b.f), 1);
+        banc_fermer(&b);
+    }
+    chaine_liberer(&contenu);
+}
+
 /* Réponse trop grosse, sous toutes ses formes ; la limite exacte passe. */
 static void test_client_ia_trop_gros(void)
 {
@@ -859,6 +915,7 @@ void suite_client_ia(void)
     LANCER(test_client_ia_sans_schema);
     LANCER(test_client_ia_http_500);
     LANCER(test_client_ia_delai);
+    LANCER(test_client_ia_delai_appel_entier);
     LANCER(test_client_ia_trop_gros);
     LANCER(test_client_ia_trop_gros_sans_fin);
     LANCER(test_client_ia_formes_http);
