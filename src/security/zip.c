@@ -761,7 +761,7 @@ int zip_inspecter_budget(const unsigned char *d, size_t n, int profondeur, Budge
 {
     if (d == NULL || budget == NULL || info == NULL || alertes == NULL)
         return SM_ERR_ARGUMENT;
-    return inspecter(d, n, profondeur, budget, info, alertes);
+    return inspecter(d, n, profondeur < 1 ? 1 : profondeur, budget, info, alertes);
 }
 
 int zip_inspecter(const unsigned char *d, size_t n, int profondeur, InfoZip *info,

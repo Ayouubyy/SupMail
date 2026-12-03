@@ -670,6 +670,12 @@ static void test_pieces_zip_imbrication(void)
                          SM_ERR_LIMITE);
     VERIFIER(alerte(&l, "zip_imbrication") != NULL);
     alertes_liberer(&l);
+    /* Profondeur de départ inférieure à 1 : comptée comme 1 (pas de niveau gagné). */
+    x.nom = "milieu.zip";
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&x, 1, NULL, &externe), 0);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&externe, 0, &b, &info, &l), SM_ERR_LIMITE);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&externe, -5, &b, &info, &l), SM_ERR_LIMITE);
+    alertes_liberer(&l);
 
     /* Contenu interdit dans une archive imbriquée. */
     e.nom = "setup.exe";

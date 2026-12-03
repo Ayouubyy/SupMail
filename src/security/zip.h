@@ -55,8 +55,8 @@ typedef struct {
 } InfoZip;
 
 /*
- * Inspecte l'archive d[0..n). profondeur : 1 pour une pièce jointe, +1 par archive imbriquée ;
- * au-delà de ZIP_PROFONDEUR_MAX l'archive est rejetée. Ajoute les alertes de la couche "pj"
+ * Inspecte l'archive d[0..n). profondeur : 1 pour une pièce jointe (moins de 1 compte comme 1),
+ * +1 par archive imbriquée ; au-delà de ZIP_PROFONDEUR_MAX l'archive est rejetée. Ajoute les alertes de la couche "pj"
  * (au plus une par règle et par archive). Renvoie :
  *   SM_OK          aucune alerte haute (une alerte moyenne « non inspectable » reste possible) ;
  *   SM_ERR_FORMAT  archive mal formée ou non prise en charge (ZIP64, plusieurs volumes, méthode) ;
