@@ -14,7 +14,8 @@ typedef enum { EVT_EXAMEN, EVT_DEVOIR, EVT_ATELIER, EVT_AUTRE } TypeEvenement;
 typedef enum { PRIO_HAUTE, PRIO_NORMALE, PRIO_BASSE } Priorite;
 
 /*
- * Type d'après les mots-clés (sans accents ni casse, mots entiers, pluriel en -s accepté) :
+ * Type d'après les mots-clés (sans accents ni casse, mots entiers, pluriel en -s accepté ; des
+ * chiffres collés séparent les mots : « DS1 », « TP2 » sont reconnus, « DSP2 » non) :
  *   examen, DS, devoir surveillé, contrôle, partiel, rattrapage, exam, midterm    → EVT_EXAMEN
  *   TP, devoir, rendu, remise, compte rendu, date limite, homework, assignment,
  *   deadline, submission                                                          → EVT_DEVOIR

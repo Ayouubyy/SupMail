@@ -106,6 +106,24 @@ static void test_echeances_type_mots_entiers(void)
     VERIFIER_EGAL_ENTIER(evenement_type("TP/DS", NULL), EVT_EXAMEN);
 }
 
+/* Titres numérotés, l'usage courant à SUP'COM : le numéro collé au mot-clé ne le cache pas. */
+static void test_echeances_type_numerote(void)
+{
+    VERIFIER_EGAL_ENTIER(evenement_type("DS1 Traitement du signal", NULL), EVT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(evenement_type("DS2 Analyse", NULL), EVT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(evenement_type("Planning des DS2", NULL), EVT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(evenement_type("TP3", NULL), EVT_DEVOIR);
+    VERIFIER_EGAL_ENTIER(evenement_type("TP2 Réseaux", NULL), EVT_DEVOIR);
+    VERIFIER_EGAL_ENTIER(evenement_type("Compte rendu TP2", NULL), EVT_DEVOIR);
+    VERIFIER_EGAL_ENTIER(evenement_type("Examen2 de probabilités", NULL), EVT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(evenement_type("2DS", NULL), EVT_EXAMEN);
+    /* Toujours des mots entiers : des lettres collées ne suffisent pas. */
+    VERIFIER_EGAL_ENTIER(evenement_type("DSP2 en pratique", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("STP1", NULL), EVT_AUTRE);
+    /* Alternance lettre/chiffre maximale, accents compris : aucun débordement. */
+    VERIFIER_EGAL_ENTIER(evenement_type("a1é2ß3æ4Œ5 ds6", NULL), EVT_EXAMEN);
+}
+
 /* L'ordre décide : examen avant devoir avant atelier. */
 static void test_echeances_type_ordre(void)
 {
@@ -162,6 +180,7 @@ void suite_echeances(void)
     LANCER(test_echeances_priorite_extremes);
     LANCER(test_echeances_type_titre);
     LANCER(test_echeances_type_mots_entiers);
+    LANCER(test_echeances_type_numerote);
     LANCER(test_echeances_type_ordre);
     LANCER(test_echeances_type_description);
     LANCER(test_echeances_type_hostile);

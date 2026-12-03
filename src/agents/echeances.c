@@ -64,17 +64,24 @@ static uint32_t decoder(const unsigned char *s, size_t l)
     return cp;
 }
 
+static int est_chiffre(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
 /*
  * Texte normalisé : lettres et chiffres sans accents ni majuscules, tout le reste réduit à un
- * espace, avec un espace au début et à la fin (« Contrôle n°2 » → « controle n 2 »). Chaque
- * point de code donne au plus autant d'octets qu'il en occupe. NULL si mémoire insuffisante.
+ * espace, avec un espace au début et à la fin (« Contrôle n°2 » → « controle n 2 »). Un espace
+ * sépare aussi lettres et chiffres collés (« DS1 » → « ds 1 », « 2A » → « 2 a ») : un titre
+ * numéroté garde son mot-clé. Chaque point de code de l octets donne au plus l octets, plus un
+ * espace devant : 2 octets par octet lu au plus. NULL si mémoire insuffisante.
  */
 static char *normaliser(const char *texte)
 {
     size_t n = strlen(texte);
-    if (n > SIZE_MAX - 3)
+    if (n > (SIZE_MAX - 3) / 2)
         return NULL;
-    char *sortie = malloc(n + 3);
+    char *sortie = malloc(2 * n + 3);
     if (sortie == NULL)
         return NULL;
     const unsigned char *s = (const unsigned char *)texte;
@@ -90,6 +97,8 @@ static char *normaliser(const char *texte)
                 sortie[j++] = ' ';
             continue;
         }
+        if (sortie[j - 1] != ' ' && est_chiffre(sortie[j - 1]) != est_chiffre(r[0]))
+            sortie[j++] = ' ';
         for (; *r != '\0'; r++)
             sortie[j++] = *r;
     }
