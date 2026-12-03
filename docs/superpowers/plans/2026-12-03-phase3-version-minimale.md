@@ -48,8 +48,8 @@
   - `examen` within 14 days, or `devoir` within 7 days → `normale`;
   - `atelier` or `autre` within 2 days → `normale`;
   - everything else → `basse`;
-  - past events → `basse`.
-  - It's a pure function of (type, start, now).
+  - past events → `basse`; an event is past only once it has ended (DTEND excluded; all-day: the next midnight), and the time left is 0 while it runs (ruling R7).
+  - It's a pure function of (type, start, end, now).
 - **Schema v3** (after Phase 2's v2):
   - `classifications(email_id PK, categorie, etiquettes TEXT /* "a,b,c" */, confiance REAL, justification, source CHECK in ('regle','ia','utilisateur'), maj_le)`
   - `evenements(id, email_id, uid, titre, debut, fin, journee INTEGER, lieu, type CHECK, priorite CHECK, source CHECK in ('ics','texte','utilisateur'), annule INTEGER DEFAULT 0, maj_le)`, plus a unique index on (email_id, uid) when uid isn't empty
@@ -121,7 +121,7 @@
   typedef struct { char uid[256]; char *titre, *lieu, *description; int64_t debut, fin; int journee; int annule; TypeEvenement type; } EvenementIcs; /* strings in the arena */
   int ics_analyser(Arene *a, const unsigned char *d, size_t n, const char *methode_annoncee /* Content-Type method or NULL */, EvenementIcs **evts, size_t *nb);
   TypeEvenement evenement_type(const char *titre, const char *description);
-  Priorite echeance_priorite(TypeEvenement t, int64_t debut, int64_t maintenant);
+  Priorite echeance_priorite(TypeEvenement t, int64_t debut, int64_t fin, int64_t maintenant);
   ```
   Tests: fixture 08's ICS (empty VCALENDAR → 0 events), a real-shaped Outlook invitation with VTIMEZONE (W. Central Africa / Africa/Tunis), UTC, a date-only value, folded lines, escapes, CANCEL, DURATION, limits, and the priority table.
 - **R1-c:** vendor mongoose 7.24 and cJSON 1.7.19 (record the version and SHA-256 in `third_party/*/VERSION`; Makefile: vendored code with `-w -std=gnu11`, plus `-lws2_32 -liphlpapi` on Windows).
