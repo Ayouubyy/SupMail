@@ -41,6 +41,9 @@
  * Année absente : la première date valide à partir de la veille de `maintenant` (un e-mail de
  * décembre qui parle du « 10 janvier » vise l'année suivante ; « 29 février » vise la prochaine
  * année bissextile). Les jours relatifs partent de la date de `maintenant` à Tunis.
+ * Limite connue (règle du plan) : une date passée écrite sans année (« les notes du DS du 28
+ * novembre », envoyé le 3 décembre) tombe l'année suivante, à près d'un an, et le garde « plus
+ * d'un an » ne l'écarte pas. Prendre plutôt l'occurrence la plus proche est à décider avec le plan.
  *
  * Le texte peut être hostile : octets UTF-8 invalides ignorés, aucune allocation, coût linéaire
  * en la taille du texte (le titre et le lieu ne regardent que quelques centaines d'octets autour
