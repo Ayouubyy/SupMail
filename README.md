@@ -16,9 +16,9 @@ Les couches de sécurité, le classement, l'IA locale, le calendrier et le table
 ## Installation (Windows)
 
 1. Installer MSYS2 : `winget install --id MSYS2.MSYS2 -e`
-2. Ouvrir le terminal **MSYS2 UCRT64** et installer le compilateur :
+2. Ouvrir le terminal **MSYS2 UCRT64** et installer le compilateur et zlib (liée statiquement) :
    ```
-   pacman -S --needed mingw-w64-ucrt-x86_64-gcc make
+   pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib make
    ```
 3. Dans ce terminal, aller dans le dossier du projet et compiler :
    ```
