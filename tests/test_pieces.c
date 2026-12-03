@@ -967,6 +967,60 @@ static void test_pieces_zip_ooxml_macros(void)
     VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS);
     alertes_liberer(&l);
 
+    /* Rapport zippé dont le docx contient un graphique Excel (xlsx incorporé) : un document OOXML
+     * n'est pas un niveau d'archive, zip → docx → xlsx est accepté. */
+    {
+        Chaine xlsx, rapport, zip;
+        chaine_init(&xlsx);
+        chaine_init(&rapport);
+        chaine_init(&zip);
+        VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, NULL, NULL, &xlsx), 0);
+        VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/embeddings/Feuille1.xlsx", &xlsx,
+                                            &rapport), 0);
+        MtEntreeZip r = mt_zip_entree("rendu/rapport.docx", rapport.donnees, rapport.taille);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&r, 1, NULL, &zip), 0);
+        VERIFIER_EGAL_ENTIER(inspecter(&zip, &info, &l), SM_OK);
+        VERIFIER_EGAL_ENTIER(l.nb, 0);
+        /* zip → zip → docx : deux niveaux d'archives seulement. */
+        MtEntreeZip z = mt_zip_entree("rendu.zip", zip.donnees, zip.taille);
+        Chaine zip2;
+        chaine_init(&zip2);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&z, 1, NULL, &zip2), 0);
+        VERIFIER_EGAL_ENTIER(inspecter(&zip2, &info, &l), SM_OK);
+        VERIFIER_EGAL_ENTIER(l.nb, 0);
+        /* Mais un ZIP ordinaire caché dans ce docx serait un troisième niveau d'archive. */
+        Chaine interne;
+        chaine_init(&interne);
+        MtEntreeZip a = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&a, 1, NULL, &interne), 0);
+        VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/media/image1.png", &interne,
+                                            &rapport), 0);
+        r = mt_zip_entree("rendu/rapport.docx", rapport.donnees, rapport.taille);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&r, 1, NULL, &zip), 0);
+        z = mt_zip_entree("rendu.zip", zip.donnees, zip.taille);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&z, 1, NULL, &zip2), 0);
+        VERIFIER_EGAL_ENTIER(inspecter(&zip2, &info, &l), SM_ERR_LIMITE);
+        VERIFIER(alerte(&l, "zip_imbrication") != NULL);
+        alertes_liberer(&l);
+
+        /* Documents OOXML emboîtés sans fin : plafond de ZIP_NIVEAUX_MAX niveaux en tout. */
+        VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, NULL, NULL, &xlsx), 0);
+        for (int k = 0; k < ZIP_NIVEAUX_MAX; k++) {
+            VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/embeddings/objet.docx", &xlsx,
+                                                &rapport), 0);
+            chaine_vider(&xlsx);
+            chaine_ajouter(&xlsx, rapport.donnees, rapport.taille);
+        }
+        VERIFIER_EGAL_ENTIER(inspecter(&xlsx, &info, &l), SM_ERR_LIMITE);
+        VERIFIER(alerte(&l, "zip_imbrication") != NULL);
+        alertes_liberer(&l);
+        chaine_liberer(&interne);
+        chaine_liberer(&zip2);
+        chaine_liberer(&xlsx);
+        chaine_liberer(&rapport);
+        chaine_liberer(&zip);
+    }
+
     /* Projet VBA renommé : retrouvé par le contenu (conteneur OLE2 avec _VBA_PROJECT). */
     VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/donnees.bin", &ole, &docx), 0);
     VERIFIER_EGAL_ENTIER(inspecter(&docx, &info, &l), SM_ERR_LIMITE);

@@ -84,9 +84,10 @@ static const struct {
 typedef struct {
     ListeAlertes *alertes;
     BudgetZip    *budget;
-    int           profondeur;
-    unsigned      vues;   /* bit r : règle r déjà signalée pour cette archive */
-    int           code;   /* le pire code rencontré */
+    int           profondeur;   /* niveaux d'archives (un document OOXML ne compte pas) */
+    int           niveau;       /* niveaux de ZIP, documents OOXML compris */
+    unsigned      vues;         /* bit r : règle r déjà signalée pour cette archive */
+    int           code;         /* le pire code rencontré */
 } Contexte;
 
 /* Ordre de gravité des codes : mémoire > format > limite > OK. */
@@ -594,8 +595,14 @@ static int dans(const char *type, const char *const *liste, size_t nb)
     return 0;
 }
 
-static int inspecter(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
-                     InfoZip *info, ListeAlertes *alertes);
+static int inspecter(const unsigned char *d, size_t n, int profondeur, int niveau,
+                     BudgetZip *budget, InfoZip *info, ListeAlertes *alertes);
+
+static void signaler_imbrication(Contexte *c)
+{
+    signaler(c, R_IMBRICATION, "archives imbriqu\xC3\xA9" "es sur plus de %d niveaux",
+             ZIP_PROFONDEUR_MAX);
+}
 
 /* Contrôles sur le contenu d'une entrée, d'après son aperçu (lg octets ; complet si c'est toute
  * l'entrée). */
@@ -619,14 +626,18 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
     if (strcmp(type, "inconnu") == 0 || strcmp(type, "texte") == 0)
         autre = pieces_archive_autre(apercu, lg);
     int archive = autre != NULL || dans(type, ARCHIVES, sizeof ARCHIVES / sizeof ARCHIVES[0]);
-    if (archive && c->profondeur + 1 > ZIP_PROFONDEUR_MAX) {
-        signaler(c, R_IMBRICATION, "archives imbriqu\xC3\xA9" "es sur plus de %d niveaux",
-                 ZIP_PROFONDEUR_MAX);
+    if (archive && strcmp(type, "zip") != 0) {
+        if (c->profondeur + 1 > ZIP_PROFONDEUR_MAX)
+            signaler_imbrication(c);
+        else
+            signaler(c, R_NON_INSPECTABLE, "archive %s imbriqu\xC3\xA9" "e non inspectable",
+                     autre != NULL ? autre : type);
         return;
     }
-    if (archive && strcmp(type, "zip") != 0) {
-        signaler(c, R_NON_INSPECTABLE, "archive %s imbriqu\xC3\xA9" "e non inspectable",
-                 autre != NULL ? autre : type);
+    /* Un ZIP imbriqué n'est jugé qu'une fois son répertoire lu (document OOXML ou archive),
+     * sauf si le plafond de niveaux est déjà atteint. */
+    if (archive && c->niveau + 1 > ZIP_NIVEAUX_MAX) {
+        signaler_imbrication(c);
         return;
     }
     if (!archive && strcmp(type, "ole") != 0)
@@ -643,7 +654,8 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
     }
     if (archive) {
         InfoZip sous;
-        int r = inspecter(contenu, taille, c->profondeur + 1, c->budget, &sous, c->alertes);
+        int r = inspecter(contenu, taille, c->profondeur + 1, c->niveau + 1, c->budget, &sous,
+                          c->alertes);
         if (sous.a_macro_vba)
             info->a_macro_vba = 1;
         fixer_code(c, r);
@@ -696,16 +708,17 @@ static void inspecter_contenu(Contexte *c, const unsigned char *d, const Entree 
 
 /* ---------- Point d'entrée ---------- */
 
-static int inspecter(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
-                     InfoZip *info, ListeAlertes *alertes)
+/* profondeur : niveaux d'archives, celle-ci comprise si ce n'est pas un document OOXML ; niveau :
+ * niveaux de ZIP, celui-ci compris. */
+static int inspecter(const unsigned char *d, size_t n, int profondeur, int niveau,
+                     BudgetZip *budget, InfoZip *info, ListeAlertes *alertes)
 {
     memset(info, 0, sizeof *info);
-    Contexte c = { alertes, budget, profondeur, 0, SM_OK };
+    Contexte c = { alertes, budget, profondeur, niveau, 0, SM_OK };
     char t1[32], t2[32];
 
-    if (profondeur > ZIP_PROFONDEUR_MAX) {
-        signaler(&c, R_IMBRICATION, "archives imbriqu\xC3\xA9" "es sur plus de %d niveaux",
-                 ZIP_PROFONDEUR_MAX);
+    if (niveau > ZIP_NIVEAUX_MAX) {
+        signaler_imbrication(&c);
         return c.code;
     }
     size_t fin = 0;
@@ -748,9 +761,17 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, BudgetZip
     if (e == NULL)
         return SM_ERR_MEMOIRE;
     if (lire_repertoire(&c, d, debut_cd, taille_cd, e, nb, info)) {
-        verifier_plages(&c, d, debut_cd, e, nb);
-        if (c.code == SM_OK)
-            inspecter_contenu(&c, d, e, nb, info);
+        /* Un document OOXML n'est pas un niveau d'archive : ses membres restent au niveau de
+         * l'archive qui le contient. */
+        if (info->ooxml)
+            c.profondeur--;
+        if (c.profondeur > ZIP_PROFONDEUR_MAX) {
+            signaler_imbrication(&c);
+        } else {
+            verifier_plages(&c, d, debut_cd, e, nb);
+            if (c.code == SM_OK)
+                inspecter_contenu(&c, d, e, nb, info);
+        }
     }
     free(e);
     return c.code;
@@ -761,7 +782,9 @@ int zip_inspecter_budget(const unsigned char *d, size_t n, int profondeur, Budge
 {
     if (d == NULL || budget == NULL || info == NULL || alertes == NULL)
         return SM_ERR_ARGUMENT;
-    return inspecter(d, n, profondeur < 1 ? 1 : profondeur, budget, info, alertes);
+    if (profondeur < 1)
+        profondeur = 1;
+    return inspecter(d, n, profondeur, profondeur, budget, info, alertes);
 }
 
 int zip_inspecter(const unsigned char *d, size_t n, int profondeur, InfoZip *info,

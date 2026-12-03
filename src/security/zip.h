@@ -32,6 +32,7 @@
 #define ZIP_TOTAL_MAX       (500ull * 1024u * 1024u)      /* taille décompressée annoncée */
 #define ZIP_NB_MAX          1000u                         /* entrées de l'archive */
 #define ZIP_PROFONDEUR_MAX  2                             /* niveaux d'archives : rejet au-delà */
+#define ZIP_NIVEAUX_MAX     4                             /* niveaux de ZIP, documents OOXML compris */
 
 /* Décompression contrôlée. */
 #define ZIP_APERCU          (64u * 1024u)                 /* début d'un membre, pour son type */
@@ -56,8 +57,11 @@ typedef struct {
 
 /*
  * Inspecte l'archive d[0..n). profondeur : 1 pour une pièce jointe (moins de 1 compte comme 1),
- * +1 par archive imbriquée ; au-delà de ZIP_PROFONDEUR_MAX l'archive est rejetée. Ajoute les alertes de la couche "pj"
- * (au plus une par règle et par archive). Renvoie :
+ * +1 par archive imbriquée ; une archive au-delà de ZIP_PROFONDEUR_MAX est rejetée. Un document
+ * OOXML (docx, xlsx, pptx : « [Content_Types].xml » à la racine) n'est pas un niveau d'archive :
+ * un rapport zippé dont le docx incorpore un graphique Excel (zip → docx → xlsx) est accepté ;
+ * il est inspecté comme les autres, et ZIP_NIVEAUX_MAX borne le nombre total de ZIP emboîtés.
+ * Ajoute les alertes de la couche "pj" (au plus une par règle et par archive). Renvoie :
  *   SM_OK          aucune alerte haute (une alerte moyenne « non inspectable » reste possible) ;
  *   SM_ERR_FORMAT  archive mal formée ou non prise en charge (ZIP64, plusieurs volumes, méthode) ;
  *   SM_ERR_LIMITE  seuil dépassé ou contenu interdit (taux, taille, nombre, imbrication,
