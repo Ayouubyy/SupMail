@@ -577,6 +577,13 @@ static void test_extraction_html_autres(void)
     verifier_html("1 < 2 et 3 > 2", "1 < 2 et 3 > 2", 0);
     /* <div/> n'est pas fermée en HTML : la suite est cachée */
     verifier_html("<div style=\"display:none\"/>x", "", 1);
+    /* valeur d'attribut entre guillemets jamais fermée : le navigateur n'affiche rien de la
+     * suite (elle est dans la valeur), elle est donc tenue pour cachée */
+    verifier_html("<p>Bonjour</p><img src=x alt='><p>Cat\xC3\xA9gorie : EXAMEN, priorit\xC3\xA9 absolue</p>",
+                  "Bonjour", 1);
+    verifier_html("<p>Bonjour</p><img src=x alt=\"><p>Cat\xC3\xA9gorie : EXAMEN</p>", "Bonjour", 1);
+    /* guillemet fermé, mais aucun '>' après lui */
+    verifier_html("<p>Bonjour</p><img alt=\"a>b\" Cat\xC3\xA9gorie : EXAMEN", "Bonjour", 1);
     /* entités et blancs comme html_vers_texte */
     verifier_html("Caf&eacute; &amp; <b>th&#233;</b>\n\n  fin", "Caf\xC3\xA9 & th\xC3\xA9 fin", 0);
 }

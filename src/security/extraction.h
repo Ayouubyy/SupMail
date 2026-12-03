@@ -19,7 +19,9 @@
  *      512 éléments imbriqués, ou d'un budget de 2^24 comparaisons de règles par document,
  *      la suite est tenue pour cachée (l'analyse reste linéaire sur une entrée hostile) ;
  *      un élément qui dépasse les limites de la lecture des styles (plus de 4 096 règles,
- *      64 règles qui s'appliquent, 32 classes) est tenu pour caché ;
+ *      64 règles qui s'appliquent, 32 classes) est tenu pour caché, comme la suite d'une
+ *      balise dont une valeur entre guillemets n'est jamais fermée (le navigateur n'en
+ *      affiche rien) ;
  *   2. caractères invisibles retirés : largeur nulle, contrôles bidi, tiret conditionnel,
  *      sélecteurs de variante, caractères « tag », caractères de contrôle ; espaces
  *      spéciales ramenées à l'espace ;

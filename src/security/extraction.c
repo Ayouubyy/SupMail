@@ -1678,7 +1678,8 @@ typedef struct {
     unsigned char perdus[NB_SEAUX];  /* seaux de règles perdues (REGLES_MAX atteint) */
     int         universelles;    /* des règles visent toute balise (clé « * ») */
     int         memoire;         /* une allocation a échoué */
-    int         jamais_fermee;   /* une balise reste ouverte jusqu'à la fin : la suite est cachée */
+    int         jamais_fermee;   /* une valeur d'attribut reste ouverte jusqu'à la fin (fin_simple
+                                    vient d'être posé) : la suite est cachée */
     Chaine      ident;           /* identifiant de l'élément courant (car_nom) */
 } AnalyseHtml;
 
@@ -2637,6 +2638,8 @@ static unsigned raison_cache(const AnalyseHtml *h)
         return R_IMBRICATION;
     if (h->regles_epuisees)
         return R_REGLES;
+    if (h->jamais_fermee)
+        return R_BALISE;
     const Etat *e = &h->pile[h->profondeur - 1];
     if (e->raisons != 0)
         return e->raisons;
@@ -3100,6 +3103,7 @@ static void analyser_html(AnalyseHtml *h)
             i++;
             continue;
         }
+        int simple_avant = h->fin_simple;
         size_t g = ouvrante || fermante ? fin_balise(h, i) : prochain(s, n, '>', i, &h->chevron);
         if (g >= n) {                  /* jamais fermée : du texte (« Salle <B12 ») */
             plus_de_chevron = 1;
@@ -3107,6 +3111,11 @@ static void analyser_html(AnalyseHtml *h)
             continue;
         }
         texte_html(h, s + debut_texte, i - debut_texte);
+        /* La balise a un guillemet jamais fermé (ou plus aucun '>' après lui) : pour le
+         * navigateur, tout le reste du document est dans sa valeur et rien ne s'affiche. La
+         * suite est tenue pour cachée (elle reste cherchée comme texte caché). */
+        if (h->fin_simple && !simple_avant)
+            h->jamais_fermee = 1;
         size_t suite = g + 1;
         if (ouvrante || fermante) {
             size_t j = i + (fermante ? 2 : 1);
