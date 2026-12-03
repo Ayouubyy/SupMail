@@ -34,6 +34,8 @@ void suite_expediteur(void);
 void suite_regles(void);
 void suite_echeances(void);
 void suite_ics(void);
+void suite_ressources(void);
+void suite_serveur(void);
 
 int main(int argc, char **argv)
 {
@@ -70,6 +72,8 @@ int main(int argc, char **argv)
     suite_regles();
     suite_echeances();
     suite_ics();
+    suite_ressources();
+    suite_serveur();
 
     return mt_resume();
 }

@@ -10,10 +10,15 @@
 BUILD ?= build
 CC = gcc
 
-CFLAGS_BASE = -std=c11 -Wall -Wextra -Wpedantic -O2 -g -Isrc -Ithird_party/sqlite -MMD -MP
+# -isystem : les en-têtes de mongoose et cJSON ne sont pas soumis à nos avertissements.
+CFLAGS_BASE = -std=c11 -Wall -Wextra -Wpedantic -O2 -g -Isrc -Ithird_party/sqlite \
+              -isystem third_party/mongoose -isystem third_party/cjson -MMD -MP
 CFLAGS ?= $(CFLAGS_BASE) -Werror
 SQLITE_FLAGS ?= -std=c11 -O2 -g -w -MMD -MP -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
                 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_FOREIGN_KEYS=1
+# mongoose et cJSON : compilés tels quels, sans avertissements ; options MG_ENABLE_* par défaut,
+# sans TLS (le serveur n'écoute que sur 127.0.0.1).
+TIERS_FLAGS ?= -std=gnu11 -O2 -g -w -MMD -MP
 LDFLAGS ?=
 
 # Windows : variable OS=Windows_NT, ou uname qui renvoie MINGW64_NT… / MSYS_NT… (shell MSYS2).
@@ -23,7 +28,7 @@ UNAME := $(shell uname -s 2>/dev/null)
 ifneq (,$(findstring Windows_NT,$(OS))$(findstring MINGW,$(UNAME))$(findstring MSYS,$(UNAME)))
   EXE = .exe
   PF_AUTRE = src/util/plateforme_posix.c
-  LDLIBS = -Wl,-Bstatic -lz -Wl,-Bdynamic -lbcrypt
+  LDLIBS = -Wl,-Bstatic -lz -Wl,-Bdynamic -lbcrypt -lws2_32 -liphlpapi
 else
   EXE =
   PF_AUTRE = src/util/plateforme_win.c
@@ -33,32 +38,40 @@ endif
 SRC        = $(filter-out $(PF_AUTRE),$(wildcard src/*/*.c))
 TESTS_SRC  = $(wildcard tests/*.c)
 SQLITE_SRC = $(wildcard third_party/sqlite/sqlite3.c)
+TIERS_SRC  = $(wildcard third_party/mongoose/mongoose.c third_party/cjson/cJSON.c)
 
 OBJ        = $(SRC:%.c=$(BUILD)/obj/%.o)
 TESTS_OBJ  = $(TESTS_SRC:%.c=$(BUILD)/obj/%.o)
 SQLITE_OBJ = $(SQLITE_SRC:%.c=$(BUILD)/obj/%.o)
+TIERS_OBJ  = $(TIERS_SRC:%.c=$(BUILD)/obj/%.o)
 MAIN_OBJ   = $(BUILD)/obj/src/main.o
 
 PROGRAMME  = $(BUILD)/supmail$(EXE)
 BIN_TESTS  = $(BUILD)/tests$(EXE)
 
 ASAN_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
+# Code tiers sous ASan seulement : UBSan y relèverait des écarts qui ne sont pas les nôtres.
+ASAN_TIERS = -fsanitize=address -fno-omit-frame-pointer
 
 .PHONY: all test tests-bin asan valgrind test-linux clean
 
 all: $(PROGRAMME)
 
-$(PROGRAMME): $(MAIN_OBJ) $(OBJ) $(SQLITE_OBJ)
+$(PROGRAMME): $(MAIN_OBJ) $(OBJ) $(SQLITE_OBJ) $(TIERS_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BIN_TESTS): $(TESTS_OBJ) $(OBJ) $(SQLITE_OBJ)
+$(BIN_TESTS): $(TESTS_OBJ) $(OBJ) $(SQLITE_OBJ) $(TIERS_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 tests-bin: $(BIN_TESTS)
 
-$(BUILD)/obj/third_party/%.o: third_party/%.c
+$(BUILD)/obj/third_party/sqlite/%.o: third_party/sqlite/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(SQLITE_FLAGS) -c -o $@ $<
+
+$(BUILD)/obj/third_party/%.o: third_party/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(TIERS_FLAGS) -c -o $@ $<
 
 $(BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -71,7 +84,8 @@ test: $(BIN_TESTS) $(PROGRAMME)
 
 asan:
 	$(MAKE) BUILD=$(BUILD)/asan CFLAGS="$(CFLAGS_BASE) -Werror $(ASAN_FLAGS)" \
-	        SQLITE_FLAGS="$(SQLITE_FLAGS) $(ASAN_FLAGS)" LDFLAGS="$(ASAN_FLAGS)" tests-bin
+	        SQLITE_FLAGS="$(SQLITE_FLAGS) $(ASAN_FLAGS)" \
+	        TIERS_FLAGS="$(TIERS_FLAGS) $(ASAN_TIERS)" LDFLAGS="$(ASAN_FLAGS)" tests-bin
 	rm -rf $(BUILD)/asan/tmp
 	SUPMAIL_TMP=$(BUILD)/asan/tmp \
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
@@ -96,4 +110,4 @@ test-linux:
 clean:
 	rm -rf $(BUILD)
 
--include $(OBJ:.o=.d) $(TESTS_OBJ:.o=.d) $(SQLITE_OBJ:.o=.d) $(MAIN_OBJ:.o=.d)
+-include $(OBJ:.o=.d) $(TESTS_OBJ:.o=.d) $(SQLITE_OBJ:.o=.d) $(TIERS_OBJ:.o=.d) $(MAIN_OBJ:.o=.d)

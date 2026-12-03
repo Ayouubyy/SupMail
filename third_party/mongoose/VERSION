@@ -1,0 +1,8 @@
+mongoose 7.24 (étiquette 7.24, commit 91b87a6bd8568f101680d4fc0db3d8773f74eb6c)
+Source : https://github.com/cesanta/mongoose/tree/7.24 (fichiers mongoose.c, mongoose.h et LICENSE, non modifiés)
+Licence : GPLv2 ou licence commerciale (voir LICENSE) ; SupMail l'utilise sous GPLv2.
+SHA-256 :
+  e9da98e6b76b15b8955802ee6b8aa7c8be00f691d52f6212ff9299b244ca2018  mongoose.c
+  d12bfdd9dcc88df21825bd6e93577177714b0d42f601af94e56c6f4512a97d3c  mongoose.h
+  f0d9cfd6f7d92f6ec061a5fb2882f67d2521a151bf09a637c33ca6181834b048  LICENSE
+Configuration : options MG_ENABLE_* par défaut, sans TLS (MG_TLS_NONE, valeur par défaut).

@@ -1,0 +1,396 @@
+/* test_ressources.c — fichiers du tableau de bord intégrés au programme. */
+#include "mini_test.h"
+#include "util/chaine.h"
+#include "util/erreurs.h"
+#include "util/utf8.h"
+#include "web/ressources.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+static int commence_par(const char *s, const char *prefixe)
+{
+    return strncmp(s, prefixe, strlen(prefixe)) == 0;
+}
+
+static void test_ressources_les_trois_fichiers(void)
+{
+    VERIFIER_EGAL_ENTIER(ressources_nombre(), 3);
+    const Ressource *index = ressource_trouver("/index.html", 11);
+    const Ressource *js = ressource_trouver("/app.js", 7);
+    const Ressource *css = ressource_trouver("/style.css", 10);
+    VERIFIER(index != NULL && js != NULL && css != NULL);
+    if (index == NULL || js == NULL || css == NULL)
+        return;
+    VERIFIER_EGAL_TEXTE(index->type, "text/html; charset=utf-8");
+    VERIFIER_EGAL_TEXTE(js->type, "text/javascript; charset=utf-8");
+    VERIFIER_EGAL_TEXTE(css->type, "text/css; charset=utf-8");
+    VERIFIER(ressource_numero(0) != NULL);
+    VERIFIER(ressource_numero(3) == NULL);
+    VERIFIER(ressource_numero((size_t)-1) == NULL);
+}
+
+static void test_ressources_chemins_exacts(void)
+{
+    const Ressource *index = ressource_trouver("/index.html", 11);
+    VERIFIER(ressource_trouver("/", 1) == index);
+    VERIFIER(ressource_trouver("/app.js", 4) == NULL);            /* « /app » seulement */
+    VERIFIER(ressource_trouver("/app.jsx", 8) == NULL);
+    VERIFIER(ressource_trouver("/index.html/", 12) == NULL);
+    VERIFIER(ressource_trouver("/INDEX.HTML", 11) == NULL);
+    VERIFIER(ressource_trouver("index.html", 10) == NULL);
+    VERIFIER(ressource_trouver("/../index.html", 14) == NULL);
+    VERIFIER(ressource_trouver("", 0) == NULL);
+    VERIFIER(ressource_trouver(NULL, 0) == NULL);
+    /* Un NUL dans le chemin ne doit pas le raccourcir. */
+    VERIFIER(ressource_trouver("/app.js\0x", 9) == NULL);
+}
+
+static void test_ressources_jeton_dans_index(void)
+{
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(ressource_assembler(ressource_trouver("/", 1), "0123abcd", &c), SM_OK);
+    VERIFIER(strstr(c.donnees, "<meta name=\"jeton\" content=\"0123abcd\">") != NULL);
+    VERIFIER(strstr(c.donnees, RESSOURCE_MARQUE_JETON) == NULL);
+    VERIFIER(strstr(c.donnees, "<html lang=\"fr\">") != NULL);
+    VERIFIER(strstr(c.donnees, "<meta charset=\"utf-8\">") != NULL);
+    VERIFIER(strstr(c.donnees, "src=\"/app.js\"") != NULL);
+    VERIFIER(strstr(c.donnees, "href=\"/style.css\"") != NULL);
+    VERIFIER(commence_par(c.donnees, "<!DOCTYPE html>"));
+    chaine_liberer(&c);
+
+    /* Sans jeton, la marque reste telle quelle (le serveur fournit toujours un jeton). */
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(ressource_assembler(ressource_trouver("/", 1), NULL, &c), SM_OK);
+    VERIFIER(strstr(c.donnees, RESSOURCE_MARQUE_JETON) != NULL);
+    chaine_liberer(&c);
+
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(ressource_assembler(NULL, "x", &c), SM_ERR_ARGUMENT);
+    chaine_liberer(&c);
+}
+
+/* ---- Compatibilité avec la politique CSP du serveur ----
+ * (default-src 'self' ; script-src 'self' ; style-src 'self' ; img-src 'self')
+ * Refusé, casse ignorée et quelle que soit la forme des guillemets :
+ *   - HTML : élément <style> ; attribut style ; attribut on… (gestionnaire d'événement) ;
+ *     <script> sans src, ou suivi d'autre chose que </script> ; srcset ; valeur de src, href,
+ *     action, formaction, poster, data, background ou xlink:href qui ne commence pas par un
+ *     seul « / » (« # » admis pour href) ; balise ou guillemet jamais fermés ;
+ *   - CSS : valeur de url(…) ou de @import qui ne commence pas par un seul « / » ;
+ *   - JavaScript : chaîne qui commence par http:, https:, ws:, wss: ou « // » ; constructeur
+ *     Function (une forme d'eval).
+ * Les commentaires HTML sont sautés. Contrôle volontairement plus strict que la CSP. */
+
+static int min_ascii(int o)
+{
+    return o >= 'A' && o <= 'Z' ? o - 'A' + 'a' : o;
+}
+
+/* Les n premiers octets de a valent mot (en minuscules), casse ignorée. */
+static int debut_vaut(const char *a, size_t n, const char *mot)
+{
+    size_t m = strlen(mot);
+    if (n < m)
+        return 0;
+    for (size_t i = 0; i < m; i++)
+        if (min_ascii((unsigned char)a[i]) != (unsigned char)mot[i])
+            return 0;
+    return 1;
+}
+
+static int nom_vaut(const char *a, size_t n, const char *mot)
+{
+    return n == strlen(mot) && debut_vaut(a, n, mot);
+}
+
+static int espace(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+/* Valeur d'adresse locale : un seul « / » au début (ni « // » ni « /\ »), ou « # » si diese. */
+static int valeur_locale(const char *v, size_t n, int diese)
+{
+    if (n >= 1 && v[0] == '#')
+        return diese;
+    return n >= 1 && v[0] == '/' && (n == 1 || (v[1] != '/' && v[1] != '\\'));
+}
+
+/* Saute espaces et guillemet ouvrant éventuel ; renvoie la position de la valeur. */
+static size_t debut_valeur(const char *t, size_t n, size_t i)
+{
+    while (i < n && espace(t[i]))
+        i++;
+    if (i < n && (t[i] == '"' || t[i] == '\''))
+        i++;
+    return i;
+}
+
+static int html_compatible(const char *t, size_t n)
+{
+    static const char *const ADRESSES[] = { "src", "href", "action", "formaction", "poster", "data",
+                                            "background", "xlink:href" };
+    size_t i = 0;
+    while (i < n) {
+        if (t[i] != '<') {
+            i++;
+            continue;
+        }
+        if (debut_vaut(t + i, n - i, "<!--")) {
+            const char *fin = strstr(t + i + 4, "-->");      /* t est terminé par NUL */
+            if (fin == NULL || (size_t)(fin - t) + 3 > n)
+                return 0;
+            i = (size_t)(fin - t) + 3;
+            continue;
+        }
+        size_t j = i + 1;
+        if (j < n && (t[j] == '!' || t[j] == '?')) {            /* <!DOCTYPE …> */
+            while (j < n && t[j] != '>')
+                j++;
+            if (j >= n)
+                return 0;
+            i = j + 1;
+            continue;
+        }
+        int fermante = j < n && t[j] == '/';
+        if (fermante)
+            j++;
+        size_t nom = j;
+        while (j < n && ((t[j] >= 'a' && t[j] <= 'z') || (t[j] >= 'A' && t[j] <= 'Z') ||
+                         (t[j] >= '0' && t[j] <= '9') || t[j] == '-'))
+            j++;
+        size_t n_nom = j - nom;
+        if (n_nom == 0) {                                        /* « < » dans le texte */
+            i++;
+            continue;
+        }
+        if (nom_vaut(t + nom, n_nom, "style"))
+            return 0;
+        int script = !fermante && nom_vaut(t + nom, n_nom, "script");
+        int src_locale = 0;
+        while (j < n && t[j] != '>') {
+            if (espace(t[j]) || t[j] == '/') {
+                j++;
+                continue;
+            }
+            size_t avant = j, attr = j;
+            while (j < n && !espace(t[j]) && t[j] != '=' && t[j] != '>' && t[j] != '/')
+                j++;
+            size_t n_attr = j - attr;
+            while (j < n && espace(t[j]))
+                j++;
+            const char *val = NULL;
+            size_t n_val = 0;
+            if (j < n && t[j] == '=') {
+                j++;
+                while (j < n && espace(t[j]))
+                    j++;
+                if (j < n && (t[j] == '"' || t[j] == '\'')) {
+                    char guillemet = t[j++];
+                    val = t + j;
+                    while (j < n && t[j] != guillemet)
+                        j++;
+                    if (j >= n)
+                        return 0;
+                    n_val = (size_t)(t + j - val);
+                    j++;
+                } else {
+                    val = t + j;
+                    while (j < n && !espace(t[j]) && t[j] != '>')
+                        j++;
+                    n_val = (size_t)(t + j - val);
+                }
+            }
+            if (n_attr == 0) {                                   /* « = » isolé */
+                if (j == avant)
+                    j++;
+                continue;
+            }
+            if (debut_vaut(t + attr, n_attr, "on") || nom_vaut(t + attr, n_attr, "style") ||
+                nom_vaut(t + attr, n_attr, "srcset"))
+                return 0;
+            for (size_t k = 0; k < sizeof ADRESSES / sizeof ADRESSES[0]; k++) {
+                if (!nom_vaut(t + attr, n_attr, ADRESSES[k]))
+                    continue;
+                if (val == NULL || !valeur_locale(val, n_val, strcmp(ADRESSES[k], "href") == 0))
+                    return 0;
+                if (k == 0)
+                    src_locale = 1;
+            }
+        }
+        if (j >= n)
+            return 0;                                            /* balise jamais fermée */
+        j++;
+        if (script) {
+            if (!src_locale || !debut_vaut(t + j, n - j, "</script>"))
+                return 0;
+            j += strlen("</script>");
+        }
+        i = j;
+    }
+    return 1;
+}
+
+static int css_compatible(const char *t, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        size_t v;
+        if (debut_vaut(t + i, n - i, "url("))
+            v = debut_valeur(t, n, i + 4);
+        else if (debut_vaut(t + i, n - i, "@import"))
+            v = debut_valeur(t, n, i + 7);
+        else
+            continue;
+        if (debut_vaut(t + v, n - v, "url("))
+            continue;                                            /* @import url(…) : vu ensuite */
+        if (!valeur_locale(t + v, n - v, 0))
+            return 0;
+    }
+    return 1;
+}
+
+static int js_compatible(const char *t, size_t n)
+{
+    static const char *const DISTANT[] = { "http:", "https:", "ws:", "wss:", "//" };
+    for (size_t i = 0; i < n; i++) {
+        /* Constructeur Function (une forme d'eval), pas le mot-clé function. */
+        if (n - i >= 9 && memcmp(t + i, "Function(", 9) == 0 &&
+            (i == 0 || !(isalnum((unsigned char)t[i - 1]) || t[i - 1] == '_' || t[i - 1] == '$')))
+            return 0;
+        if (t[i] != '"' && t[i] != '\'' && t[i] != '`')
+            continue;
+        for (size_t k = 0; k < sizeof DISTANT / sizeof DISTANT[0]; k++)
+            if (debut_vaut(t + i + 1, n - i - 1, DISTANT[k]))
+                return 0;
+    }
+    return 1;
+}
+
+static int compatible_csp(const char *type, const char *t, size_t n)
+{
+    if (debut_vaut(type, strlen(type), "text/html"))
+        return html_compatible(t, n);
+    if (debut_vaut(type, strlen(type), "text/css"))
+        return css_compatible(t, n);
+    if (debut_vaut(type, strlen(type), "text/javascript"))
+        return js_compatible(t, n);
+    return 0;
+}
+
+#define HTML "text/html; charset=utf-8"
+#define CSS  "text/css; charset=utf-8"
+#define JS   "text/javascript; charset=utf-8"
+
+/* Le contrôle lui-même : ce que la politique CSP bloquerait est refusé, quelle que soit
+ * l'écriture ; le reste passe. */
+static void test_ressources_controle_csp(void)
+{
+    static const struct { const char *type, *texte; } refuses[] = {
+        { HTML, "<style>body{color:red}</style>\n" },
+        { HTML, "<STYLE type=\"text/css\">p{}</STYLE>\n" },
+        { HTML, "<script type=\"module\">init()</script>\n" },
+        { HTML, "<script>init()</script>\n" },
+        { HTML, "<script src=\"/app.js\">init()</script>\n" },          /* src et contenu */
+        { HTML, "<script defer></script>\n" },                          /* sans src */
+        { HTML, "<button onclick=\"confirmer()\">OK</button>\n" },
+        { HTML, "<body onload=demarrer()>\n" },
+        { HTML, "<img src=\"/a.png\" ONERROR='x()'>\n" },
+        { HTML, "<p style=\"color:red\">x</p>\n" },
+        { HTML, "<P STYLE=color:red>x</P>\n" },
+        { HTML, "<script src=\"//cdn.exemple/x.js\"></script>\n" },     /* relative au protocole */
+        { HTML, "<script src='https://cdn.exemple/x.js'></script>\n" },
+        { HTML, "<script src=http://cdn.exemple/x.js></script>\n" },
+        { HTML, "<script SRC = \"HTTPS://cdn.exemple/x.js\"></script>\n" },
+        { HTML, "<link rel=\"stylesheet\" href=\"//cdn.exemple/x.css\">\n" },
+        { HTML, "<link rel=stylesheet href=https://cdn.exemple/x.css>\n" },
+        { HTML, "<img src=\"/\\cdn.exemple/x.png\">\n" },               /* « /\ » vaut « // » */
+        { HTML, "<img src=\"img.png\">\n" },                            /* chemin sans « / » */
+        { HTML, "<iframe src=\"data:text/html,x\"></iframe>\n" },
+        { HTML, "<form action=\"https://piege.exemple/\"></form>\n" },
+        { HTML, "<a href=\"javascript:void(0)\">x</a>\n" },
+        { HTML, "<img src=\"/a.png\n" },                                /* balise jamais fermée */
+        { HTML, "<p =\"x\"><style>p{}</style>\n" },                     /* « = » sans nom */
+        { CSS,  "body { background: url(http://cdn.exemple/fond.png); }\n" },
+        { CSS,  "body { background: url( '//cdn.exemple/fond.png' ); }\n" },
+        { CSS,  "body { background: URL(\"HTTPS://cdn.exemple/fond.png\"); }\n" },
+        { CSS,  "body { background: url(fond.png); }\n" },
+        { CSS,  "@import \"https://cdn.exemple/x.css\";\n" },
+        { CSS,  "@import url(//cdn.exemple/x.css);\n" },
+        { JS,   "fetch(\"https://piege.exemple/x\");\n" },
+        { JS,   "var u = '//cdn.exemple/x.js';\n" },
+        { JS,   "new WebSocket(`ws://127.0.0.1:1`);\n" },
+        { JS,   "var f = new Function(\"return 1\");\n" },
+    };
+    for (size_t i = 0; i < sizeof refuses / sizeof refuses[0]; i++) {
+        int ok = compatible_csp(refuses[i].type, refuses[i].texte, strlen(refuses[i].texte));
+        if (ok)
+            printf("    accepté à tort : %s", refuses[i].texte);
+        VERIFIER(!ok);
+    }
+    static const struct { const char *type, *texte; } admis[] = {
+        { HTML, "<!DOCTYPE html>\n<html lang=\"fr\">\n<head>\n<meta charset=\"utf-8\">\n" },
+        { HTML, "<script src=\"/app.js\" defer></script>\n" },
+        { HTML, "<SCRIPT SRC='/app.js'></SCRIPT>\n" },
+        { HTML, "<link rel=\"stylesheet\" href=\"/style.css\">\n" },
+        { HTML, "<a href=\"#a-verifier\">x</a> <img src=/logo.png alt=\"\">\n" },
+        { HTML, "<p>Si on = 2, alors 3 < 4 et l'onglet est ouvert.</p>\n" },
+        { HTML, "<!-- <style> et onclick= dans un commentaire --><p class=\"note\">x</p>\n" },
+        { CSS,  "body { background: url(/fond.png); } h1 { font-size: 2rem; }\n" },
+        { CSS,  "@import \"/autre.css\";\n" },
+        { JS,   "fetch(\"/api/tableau\", options); // commentaire\nvar a = 'http', b = x.onload;\n" },
+        { JS,   "var f = function(x) { return x; }, g = maFunction(1);\n" },
+    };
+    for (size_t i = 0; i < sizeof admis / sizeof admis[0]; i++) {
+        int ok = compatible_csp(admis[i].type, admis[i].texte, strlen(admis[i].texte));
+        if (!ok)
+            printf("    refusé à tort : %s", admis[i].texte);
+        VERIFIER(ok);
+    }
+}
+
+/* La politique CSP du serveur interdit tout script ou style en ligne, et le front-end
+ * n'insère les données qu'avec textContent : on le vérifie sur le contenu livré. */
+static void test_ressources_compatibles_csp(void)
+{
+    for (size_t i = 0; i < ressources_nombre(); i++) {
+        const Ressource *r = ressource_numero(i);
+        Chaine c;
+        chaine_init(&c);
+        VERIFIER_EGAL_ENTIER(ressource_assembler(r, "jeton", &c), SM_OK);
+        VERIFIER(c.taille > 0);
+        VERIFIER(strlen(c.donnees) == c.taille);
+        VERIFIER(strstr(c.donnees, "<script>") == NULL);
+        VERIFIER(strstr(c.donnees, "style=") == NULL);
+        VERIFIER(strstr(c.donnees, "javascript:") == NULL);
+        VERIFIER(strstr(c.donnees, "innerHTML") == NULL);
+        VERIFIER(strstr(c.donnees, "outerHTML") == NULL);
+        VERIFIER(strstr(c.donnees, "insertAdjacentHTML") == NULL);
+        VERIFIER(strstr(c.donnees, "document.write") == NULL);
+        VERIFIER(strstr(c.donnees, "eval(") == NULL);
+        VERIFIER(strstr(c.donnees, "src=\"http") == NULL);   /* rien de distant */
+        VERIFIER(strstr(c.donnees, "href=\"http") == NULL);
+        VERIFIER(strstr(c.donnees, "url(http") == NULL);
+        VERIFIER(compatible_csp(r->type, c.donnees, c.taille));
+        size_t pos = 0;
+        while (pos < c.taille) {
+            size_t n = utf8_sequence_valide((const unsigned char *)c.donnees + pos, c.taille - pos);
+            VERIFIER(n > 0);
+            if (n == 0)
+                break;
+            pos += n;
+        }
+        chaine_liberer(&c);
+    }
+}
+
+void suite_ressources(void)
+{
+    LANCER(test_ressources_les_trois_fichiers);
+    LANCER(test_ressources_chemins_exacts);
+    LANCER(test_ressources_jeton_dans_index);
+    LANCER(test_ressources_controle_csp);
+    LANCER(test_ressources_compatibles_csp);
+}
