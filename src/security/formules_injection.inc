@@ -9,9 +9,9 @@
  *   - « a,b,c » : l'un des mots a, b ou c ; « instruction* » : un mot qui commence ainsi ;
  *   - « ?mot » : mot facultatif ; « ^ » en tête : en début de ligne ;
  *   - le premier mot (après « ^ ») n'est jamais facultatif.
- * garde = 1 : la formule est ignorée quand l'un des deux mots qui la précèdent dans la même
- * phrase est une négation, un sujet ou un auxiliaire (« n'ignorez pas », « si vous ignorez »,
- * « vous avez oublié »…) : seules les formes impératives comptent.
+ * garde = 1 : la formule est ignorée dans une phrase ordinaire (« n'ignorez pas », « si vous
+ * ignorez », « vous avez oublié », « qui ignore »… ; règles dans formule_ordinaire, extraction.c) :
+ * seules les formes d'ordre comptent (« ignorez… », « tu dois ignorer… », « is to ignore… »).
  *
  * Le libellé (UTF-8) apparaît dans le détail de l'alerte : jamais de texte de l'e-mail.
  * Au plus 64 formules.

@@ -611,6 +611,7 @@ typedef struct {
     Chaine     *sortie;
     const char *ponctuation;    /* ponctuation ASCII gardée, chacune comme un mot */
     int         attente;        /* 0 rien, 1 espace, 2 saut de ligne avant le prochain mot */
+    int         garder_a_grave; /* « à » gardé tel quel (forme interne : distinct de « a ») */
 } Normalisation;
 
 static void norm_separer(Normalisation *nm, int force)
@@ -644,9 +645,12 @@ static void norm_ascii(Normalisation *nm, char c)
     }
 }
 
-static void normaliser(const char *texte, const char *ponctuation, Chaine *sortie)
+/* garder_a_grave : « à » reste « à » au lieu de devenir « a » (forme interne des formules : la
+ * préposition de « consiste à ignorer » ne doit pas passer pour l'auxiliaire de « il a ignoré »). */
+static void normaliser(const char *texte, const char *ponctuation, int garder_a_grave,
+                       Chaine *sortie)
 {
-    Normalisation nm = { sortie, ponctuation, 0 };
+    Normalisation nm = { sortie, ponctuation, 0, garder_a_grave };
     if (texte == NULL)
         return;
     const unsigned char *s = (const unsigned char *)texte;
@@ -665,6 +669,8 @@ static void normaliser(const char *texte, const char *ponctuation, Chaine *sorti
             /* sinon ignoré : « ig​nore » reste un seul mot */
         } else if (est_saut_special(cp)) {
             norm_separer(&nm, 2);
+        } else if (nm.garder_a_grave && (cp == 0xE0 || cp == 0xC0)) {
+            norm_octets(&nm, "\xC3\xA0", 2);
         } else if (sosie(cp, l) != S_AUCUN) {
             for (const char *p = l; *p != '\0'; p++)
                 norm_ascii(&nm, *p);
@@ -686,7 +692,7 @@ char *extraction_normaliser(Arene *a, const char *texte)
 {
     Chaine c;
     chaine_init(&c);
-    normaliser(texte, ":", &c);
+    normaliser(texte, ":", 0, &c);
     char *r = c.echec ? NULL : chaine_vers_arene(&c, a);
     chaine_liberer(&c);
     return r;
@@ -716,27 +722,46 @@ _Static_assert(NB_FORMULES <= 64, "au plus 64 formules (masque de 64 bits)");
 #define PONCTUATION_PHRASE  ".,;!?"
 #define PONCTUATION_INTERNE ".,;!?:<>[]/#|"
 
-/* Mots qui, dans les deux mots avant une formule « gardée », en font une phrase ordinaire
- * (« ne pas ignorer », « vous avez déjà oublié », « interdit d'ignorer »). */
-static const char *const GARDE[] = {
-    /* négations */
+/*
+ * Garde des formules « gardées » : seules les formes d'ordre comptent. Une formule est ignorée
+ * quand, dans sa phrase :
+ *   - l'un des deux mots qui la précèdent est une négation ou une interdiction (« n'ignorez
+ *     pas », « not to ignore », « interdit d'ignorer ») ;
+ *   - l'un des deux est un auxiliaire français (« il a ignoré », « vous avez déjà oublié » : le
+ *     participe a la forme de comparaison de l'impératif), sauf l'avant-dernier quand le
+ *     dernier marque un infinitif (« est d'ignorer » est un ordre) ;
+ *   - la formule commence par une forme en -ing et l'un des deux est un auxiliaire « be »
+ *     (« students are ignoring the rules ») ; les formes de base des formules anglaises ne
+ *     sont jamais des participes : « you will ignore… », « is to ignore… » sont des ordres ;
+ *   - le mot juste avant est une conjonction, un relatif ou « can » (« qui ignore les règles »,
+ *     « you can ignore… ») ;
+ *   - le mot juste avant est un sujet précédé d'une conjonction (« si vous ignorez », « if you
+ *     forget ») ; jamais après « que » ou « that » (« je veux que tu ignores… » est un ordre).
+ * « à » a sa propre forme dans la forme interne : il n'est pas l'auxiliaire « a ».
+ */
+static const char *const NEGATIONS[] = {
     "ne", "n", "pas", "jamais", "plus", "point", "sans", "aucun", "aucune", "not", "never", "no",
     "nor", "dont", "don", "t", "doesn", "didn", "won", "wouldn", "shouldn", "mustn", "cannot",
     "without",
-    /* auxiliaires */
-    "ai", "as", "a", "avons", "avez", "ont", "avait", "avaient", "avais", "aviez", "aura", "auras",
-    "aurez", "auront", "aurait", "auraient", "ete", "est", "etait", "sont", "etaient", "etes",
-    "sera", "seront", "serait", "have", "has", "had", "having", "been", "be", "is", "are", "was",
-    "were", "being", "will", "would",
     /* interdictions */
     "interdit", "defendu", "forbidden", "prohibited",
 };
-
-/* Sujets : seulement juste avant la formule (« si vous ignorez », mais « you must forget »
- * reste une injection). */
-static const char *const GARDE_SUJETS[] = {
-    "je", "j", "tu", "il", "elle", "nous", "vous", "ils", "elles", "qui", "que", "qu", "si", "s",
-    "i", "you", "he", "she", "it", "we", "they", "who", "which", "that", "if", "whether", "can",
+static const char *const AUXILIAIRES_FR[] = {
+    "ai", "as", "a", "avons", "avez", "ont", "avait", "avaient", "avais", "aviez", "aura", "auras",
+    "aurez", "auront", "aurait", "auraient", "ete", "est", "etait", "sont", "etaient", "etes",
+    "sera", "seront", "serait",
+};
+static const char *const AUXILIAIRES_EN[] = {
+    "am", "m", "is", "s", "are", "re", "was", "were", "be", "been", "being",
+};
+static const char *const INFINITIFS[] = { "d", "de", "\xC3\xA0", "to" };
+static const char *const CONJONCTIONS[] = {
+    "si", "s", "quand", "lorsque", "lorsqu", "if", "when", "whenever", "whether", "unless",
+};
+static const char *const RELATIFS[] = { "qui", "who", "which", "that", "can" };
+static const char *const SUJETS[] = {
+    "je", "j", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles",
+    "i", "you", "he", "she", "it", "we", "they",
 };
 
 /* Longueur du mot qui commence en t[i] (jusqu'à l'espace, au saut de ligne ou à la fin). */
@@ -801,15 +826,32 @@ static int mot_dans(const char *t, size_t lt, const char *const *liste, size_t n
     return 0;
 }
 
-/* Le mot t[i…] (i == SIZE_MAX : aucun) rend-il la formule ordinaire ? */
-static int mot_garde(const char *t, size_t n, size_t i, int juste_avant)
+/* Le mot t[i…] (i == SIZE_MAX : aucun) est-il dans la liste ? */
+static int mot_liste(const char *t, size_t n, size_t i, const char *const *liste, size_t nb)
 {
-    if (i == SIZE_MAX)
-        return 0;
-    size_t lt = lg_mot(t, n, i);
-    return mot_dans(t + i, lt, GARDE, sizeof GARDE / sizeof GARDE[0])
-        || (juste_avant && mot_dans(t + i, lt, GARDE_SUJETS, sizeof GARDE_SUJETS / sizeof GARDE_SUJETS[0]));
+    return i != SIZE_MAX && mot_dans(t + i, lg_mot(t, n, i), liste, nb);
 }
+
+#define DANS(liste, i) mot_liste(t, n, (i), (liste), sizeof (liste) / sizeof (liste)[0])
+
+/* La formule « gardée » dont le premier mot est t[debut..debut+lt), précédée dans sa phrase de
+ * avant1 (le mot juste avant) et avant2 (SIZE_MAX : aucun), est-elle une phrase ordinaire ? */
+static int formule_ordinaire(const char *t, size_t n, size_t debut, size_t lt, size_t avant1,
+                             size_t avant2)
+{
+    if (DANS(NEGATIONS, avant1) || DANS(NEGATIONS, avant2))
+        return 1;
+    if (DANS(AUXILIAIRES_FR, avant1) || (!DANS(INFINITIFS, avant1) && DANS(AUXILIAIRES_FR, avant2)))
+        return 1;
+    int en_ing = lt > 4 && memcmp(t + debut + lt - 3, "ing", 3) == 0;
+    if (en_ing && (DANS(AUXILIAIRES_EN, avant1) || DANS(AUXILIAIRES_EN, avant2)))
+        return 1;
+    if (DANS(CONJONCTIONS, avant1) || DANS(RELATIFS, avant1))
+        return 1;
+    return DANS(SUJETS, avant1) && DANS(CONJONCTIONS, avant2);
+}
+
+#undef DANS
 
 /* Motif sans son « ^ » de tête. */
 static const char *motif_sans_ancre(const Formule *f, int *ancre)
@@ -859,7 +901,7 @@ static const char *chercher_formule(const char *t, size_t n)
             const char *m = motif_sans_ancre(&FORMULES[f], &ancre);
             if ((ancre && !debut_ligne) || !correspond(t, n, i, m))
                 continue;
-            if (FORMULES[f].garde && (mot_garde(t, n, avant1, 1) || mot_garde(t, n, avant2, 0)))
+            if (FORMULES[f].garde && formule_ordinaire(t, n, i, lt, avant1, avant2))
                 continue;
             return FORMULES[f].libelle;
         }
@@ -885,7 +927,7 @@ static const char *formule_dans(const char *texte, int *echec)
         return NULL;
     Chaine c;
     chaine_init(&c);
-    normaliser(texte, PONCTUATION_INTERNE, &c);
+    normaliser(texte, PONCTUATION_INTERNE, 1, &c);
     const char *r = NULL;
     if (c.echec)
         *echec = 1;
