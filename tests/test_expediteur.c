@@ -1180,15 +1180,15 @@ static void test_faux_nom_adresse_dans_le_nom(void)
     alertes_liberer(&l);
 }
 
-/* Vérifie « From: <from> » avec la configuration par défaut : gravité de l'alerte faux_nom
- * (0 sans alerte) ; le détail ne contient ni le nom ni l'adresse. */
-static int gravite_faux_nom(const char *from)
+/* Vérifie « From: <from> » avec la configuration c (NULL : par défaut) : gravité de l'alerte
+ * faux_nom (0 sans alerte) ; le détail ne contient ni le nom ni l'adresse. */
+static int gravite_faux_nom_config(const char *from, const ConfigExpediteur *c)
 {
     char eml[512];
     snprintf(eml, sizeof eml, "From: %s\r\n" SUITE_ENTETES, from);
     ResultatExpediteur r;
     ListeAlertes l;
-    verifier_eml(eml, &r, &l);
+    verifier_eml_config(eml, c, &r, &l);
     const AlerteSecu *a = alerte(&l, "faux_nom");
     int g = a != NULL ? (int)a->gravite : 0;
     VERIFIER_EGAL_ENTIER(r.faux_nom, g != 0);
@@ -1197,6 +1197,40 @@ static int gravite_faux_nom(const char *from)
                  && strstr(a->detail, "colarit") == NULL && strstr(a->detail, "icrosoft") == NULL);
     alertes_liberer(&l);
     return g;
+}
+
+static int gravite_faux_nom(const char *from)
+{
+    return gravite_faux_nom_config(from, NULL);
+}
+
+static void test_faux_nom_nom_de_groupe(void)
+{
+    /* Un nom suivi de « : » ou « ; » (syntaxe des groupes, RFC 6854) forme un morceau qui n'est pas
+     * une adresse : il est comparé aux noms protégés dès qu'une adresse du champ est extérieure. */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("Scolarit\xC3\xA9 SUP'COM: <x@gmail.com>"), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("Scolarit\xC3\xA9 SUP'COM: <x@gmail.com>;"), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("Scolarit\xC3\xA9; <x@gmail.com>"), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("=?UTF-8?B?U2NvbGFyaXTDqQ==?=: <x@gmail.com>;"), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("Scolarit\xC3\xA9 SUP'COM: <scolarite@supcom.tn>, <x@gmail.com>;"),
+                         GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("<a@supcom.tn>, Scolarit\xC3\xA9 SUP'COM; <x@gmail.com>"), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("IEEE SUP'COM: <a@gmail.com>, <b@gmail.com>;"), GRAV_MOYENNE);
+    /* Groupe de confiance, groupe ordinaire, groupe vide : rien. */
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("Scolarit\xC3\xA9 SUP'COM: <scolarite@supcom.tn>;"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("Amis: <a@gmail.com>, <b@gmail.com>;"), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom("Scolarit\xC3\xA9 SUP'COM:;"), 0);
+
+    /* Le nom lu par mime (premier From, « ; » et « : » compris) est aussi vérifié : un nom protégé
+     * coupé en deux morceaux par « ; » est retrouvé. */
+    const char *const domaines[] = { "supcom.tn" };
+    const char *const noms[] = { "Scolarit\xC3\xA9 SUP'COM", "Mohamed Ben Ali" };
+    ConfigExpediteur c = { domaines, 1, noms, 2 };
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom_config("Scolarit\xC3\xA9; SUP'COM <x@gmail.com>", &c), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom_config("Mohamed; Ben Ali <mba@gmail.com>", &c), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom_config("Pr Mohamed Ben Ali: <mba@gmail.com>;", &c), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom_config("Mohamed; Ben Ali <mba@supcom.tn>", &c), 0);
+    VERIFIER_EGAL_ENTIER(gravite_faux_nom_config("Ahmed; Ben Salah <abs@gmail.com>", &c), 0);
 }
 
 static void test_faux_nom_adresse_exterieure(void)
@@ -1532,6 +1566,7 @@ void suite_expediteur(void)
     LANCER(test_faux_nom_adresse_dans_le_nom);
     LANCER(test_faux_nom_adresse_exterieure);
     LANCER(test_faux_nom_liste_de_diffusion);
+    LANCER(test_faux_nom_nom_de_groupe);
     LANCER(test_faux_nom_plusieurs_adresses);
     LANCER(test_expediteur_fixtures);
     LANCER(test_expediteur_faux_positifs_exterieurs);

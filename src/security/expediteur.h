@@ -55,7 +55,11 @@
  *      d'origine recopiée dans le nom (« 'a@yahoo.fr' via Club ») n'est pas signalée.
  * Chaque adresse de chaque champ From est vérifiée (groupes de la RFC 6854 compris), dans la limite
  * de 50 adresses prises dans les 100 premiers morceaux, pour borner le temps passé sur un champ
- * hostile. Plusieurs adresses ou champs From sont un signal à part (from_multiple).
+ * hostile. Un morceau qui n'est pas une adresse (nom de groupe « Scolarité SUP'COM: <x@gmail.com>; »,
+ * texte avant « ; ») est comparé aux noms protégés et compte dès qu'une adresse du champ n'est pas
+ * de confiance ; le nom lu par mime (e->de_nom, « ; » et « : » compris) l'est aussi quand le domaine
+ * de l'e-mail n'est pas de confiance. Plusieurs adresses ou champs From sont un signal à part
+ * (from_multiple).
  *
  * Règles et gravités (plan de la phase 2) :
  *   dmarc_echec    haute si le domaine du From est de confiance, moyenne sinon ;

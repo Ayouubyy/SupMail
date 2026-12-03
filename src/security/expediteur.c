@@ -2,6 +2,7 @@
 #include "security/expediteur.h"
 #include "mime/adresses.h"
 #include "mime/entetes.h"
+#include "mime/mots_encodes.h"
 #include "security/levenshtein.h"
 #include "util/arene.h"
 #include "util/chaine.h"
@@ -1460,6 +1461,9 @@ typedef struct {
     size_t                  nb_adresses;
     int                     confiance_vue;    /* une adresse du From est d'un domaine de confiance */
     RaisonFauxNom           faux_nom;         /* la plus grave des adresses examinées */
+    int                     exterieure_vue;   /* une adresse du From n'est pas de confiance */
+    RaisonFauxNom           nom_groupe;       /* le plus grave des morceaux qui ne sont pas des
+                                               * adresses (nom de groupe, texte avant « ; ») */
 } Verification;
 
 static int alerter(ListeAlertes *l, const char *regle, Gravite g, const char *detail)
@@ -1508,6 +1512,7 @@ static int examiner_adresse(Verification *v, const Adresse *adr)
         v->confiance_vue = 1;
         return SM_OK;
     }
+    v->exterieure_vue = 1;
     int s = expediteur_domaine_sosie(adr->domaine, v->c, NULL);
     if (s < 0)
         return SM_ERR_MEMOIRE;
@@ -1576,8 +1581,27 @@ static int que_des_blancs(const char *debut, const char *fin)
     return 1;
 }
 
-/* Lit l'adresse du morceau [debut, fin) et la vérifie ; un morceau qui n'est pas une adresse est
- * ignoré. Chaque morceau a sa petite arène : la mémoire reste bornée par le plus gros morceau. */
+/* Morceau qui n'est pas une adresse : nom d'un groupe (« Scolarité SUP'COM: <x@gmail.com>; »),
+ * texte avant « ; »… Outlook peut l'afficher comme le nom de l'expéditeur : il est comparé aux noms
+ * protégés (après décodage RFC 2047), et compte si une adresse du champ est extérieure. */
+static int examiner_nom_seul(Verification *v, Arene *a, const char *texte)
+{
+    char *nom = mots_encodes_decoder(a, texte, NULL);
+    if (nom == NULL)
+        return SM_ERR_MEMOIRE;
+    int p = expediteur_nom_protege(nom, v->c);
+    if (p < 0)
+        return SM_ERR_MEMOIRE;
+    RaisonFauxNom f = p == NOM_PROTEGE_IMITE ? FN_IMITE
+                    : p == NOM_PROTEGE_CONTENU ? FN_CONTIENT : FN_AUCUN;
+    if (f > v->nom_groupe)
+        v->nom_groupe = f;
+    return SM_OK;
+}
+
+/* Lit l'adresse du morceau [debut, fin) et la vérifie ; un morceau qui n'est pas une adresse n'est
+ * qu'un nom (examiner_nom_seul). Chaque morceau a sa petite arène : la mémoire reste bornée par le
+ * plus gros morceau. */
 static int examiner_morceau(Verification *v, const char *debut, const char *fin)
 {
     Arene *a = arene_creer(4096);
@@ -1593,7 +1617,7 @@ static int examiner_morceau(Verification *v, const char *debut, const char *fin)
             v->nb_adresses++;
             code = examiner_adresse(v, &adr);
         } else if (code != SM_ERR_MEMOIRE) {
-            code = SM_OK;
+            code = examiner_nom_seul(v, a, texte);
         }
     }
     arene_liberer(a);
@@ -1620,6 +1644,18 @@ static int verifier_from(const Email *e, Verification *v)
             }
             p = *fin != '\0' ? fin + 1 : NULL;
         }
+    }
+    if (v->exterieure_vue && v->nom_groupe > v->faux_nom)
+        v->faux_nom = v->nom_groupe;
+    /* Filet : le nom tel que mime le lit (premier From, « ; » et « : » compris : « Scolarité;
+     * SUP'COM <x@gmail.com> ») est celui que voient la porte d'entrée et le rapport. */
+    if (code == SM_OK && e->de_nom != NULL && e->domaine != NULL && e->domaine[0] != '\0'
+        && !expediteur_domaine_confiance(e->domaine, v->c)) {
+        int f = nom_trompeur(e->de_nom, e->domaine, v->c);
+        if (f < 0)
+            code = SM_ERR_MEMOIRE;
+        else if (f > (int)v->faux_nom)
+            v->faux_nom = (RaisonFauxNom)f;
     }
     if (code == SM_OK && v->faux_nom != FN_AUCUN) {
         v->r->faux_nom = 1;
@@ -1668,7 +1704,8 @@ int expediteur_verifier(const Email *e, const ConfigExpediteur *c, ResultatExped
     if (code != SM_OK)
         return code;
 
-    Verification v = { c, r, alertes, alertes != NULL ? alertes->nb : 0, 0, from_confiance, FN_AUCUN };
+    Verification v = { c, r, alertes, alertes != NULL ? alertes->nb : 0, 0, from_confiance, FN_AUCUN,
+                       0, FN_AUCUN };
     code = verifier_from(e, &v);
     if (code != SM_OK)
         return code;
