@@ -1575,7 +1575,7 @@ int stockage_corrections_recentes(Stockage *s, int n, Arene *a, CorrectionRecent
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(s->bd, "SELECT c.id, c.email_id, c.date, c.ancienne, c.nouvelle, e.objet_masque"
                                   " FROM corrections c JOIN emails e ON e.id = c.email_id"
-                                  " WHERE COALESCE(e.objet_masque, '') <> ''"
+                                  " WHERE COALESCE(e.objet_masque, '') <> '' AND e.suspect = 0"
                                   " ORDER BY c.id DESC LIMIT ?", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int(st, 1, n);

@@ -633,8 +633,14 @@ static void test_api_categorie(void)
     Reponse rn = appeler_n(&b, "POST", chemin, NUL_DEDANS, sizeof NUL_DEDANS - 1);
     VERIFIER_EGAL_ENTIER(rn.statut, 400);
     liberer(&rn);
+    /* EXAMEN, rien d'autre ; la correction CLUB de l'e-mail en quarantaine (marqué suspect) est
+     * au journal, mais n'est pas un exemple du prompt (stockage_corrections_recentes). */
     VERIFIER_EGAL_ENTIER(stockage_corrections_recentes(b.s, 10, a, &cr, &nb), SM_OK);
-    VERIFIER_EGAL_ENTIER(nb, 2);   /* EXAMEN puis CLUB, rien d'autre */
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    if (nb == 1) {
+        VERIFIER_EGAL_ENTIER(cr[0].email_id, id);
+        VERIFIER_EGAL_ENTIER(cr[0].nouvelle, CAT_EXAMEN);
+    }
     arene_liberer(a);
     banc_fermer(&b);
 }

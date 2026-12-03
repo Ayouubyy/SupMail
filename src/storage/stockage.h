@@ -299,7 +299,9 @@ typedef struct {
 } CorrectionRecente;
 
 /* Les n dernières corrections (la plus récente d'abord) dont l'e-mail a un objet masqué non vide
- * (e-mail enregistré en v3). n entre 0 et 1000, sinon SM_ERR_ARGUMENT. */
+ * (e-mail enregistré en v3) et n'est pas marqué suspect par le pare-feu (emails.suspect = 0) :
+ * l'objet d'un e-mail suspect peut venir d'un attaquant et ne doit pas entrer dans le prompt,
+ * même après une correction de l'étudiant. n entre 0 et 1000, sinon SM_ERR_ARGUMENT. */
 int stockage_corrections_recentes(Stockage *s, int n, Arene *a, CorrectionRecente **c, size_t *nb);
 
 /* ---- Règles du classificateur (§9 regles) ---- */
