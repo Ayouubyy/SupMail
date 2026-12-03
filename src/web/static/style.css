@@ -227,7 +227,9 @@ time,
   transform: translateY(1px);
 }
 
-.bouton:disabled {
+/* aria-disabled : contrôle occupé par une requête, qui garde le focus (app.js, occuper). */
+.bouton:disabled,
+.bouton[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
   transform: none;
@@ -239,7 +241,7 @@ time,
   color: var(--accent-texte);
 }
 
-.bouton.principal:hover:not(:disabled) {
+.bouton.principal:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--accent-fort);
   background: var(--accent-fort);
 }
@@ -250,13 +252,13 @@ time,
   color: var(--texte-2);
 }
 
-.bouton.discret:hover:not(:disabled) {
+.bouton.discret:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--neutre-doux);
   color: var(--texte);
 }
 
 .bouton.arme,
-.bouton.arme:hover:not(:disabled) {
+.bouton.arme:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--danger);
   background: var(--danger);
   color: var(--surface);
@@ -277,11 +279,12 @@ select {
   transition: border-color 150ms ease-out, background-color 150ms ease-out;
 }
 
-select:hover:not(:disabled) {
+select:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--texte-2);
 }
 
-select:disabled {
+select:disabled,
+select[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }

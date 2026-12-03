@@ -6,6 +6,11 @@
  * outerHTML, insertAdjacentHTML, document.write) lèvent une erreur : un test qui les
  * atteindrait échoue. lireHtml() construit le document à partir de src/web/static/index.html
  * (fichier bien formé écrit à la main : pas un analyseur HTML général).
+ *
+ * Focus : comme dans un navigateur (règle de « focus fixup » de HTML), l'élément qui a le focus
+ * le perd, au profit de <body>, dès qu'il ne peut plus le prendre : contrôle désactivé, élément
+ * (ou ancêtre) masqué par hidden, retiré du document. Il ne le retrouve pas ensuite. focus() sur
+ * un élément qui ne peut pas le prendre ne fait rien.
  */
 
 class Evenement {
@@ -69,6 +74,7 @@ class Noeud {
     if (i < 0) throw new Error("faux DOM : removeChild d'un nœud absent");
     this.childNodes.splice(i, 1);
     n.parentNode = null;
+    if (this.ownerDocument) this.ownerDocument.corrigerFocus();
     return n;
   }
   replaceChild(nouveau, ancien) {
@@ -87,6 +93,7 @@ class Noeud {
     this.childNodes = [];
     const t = v === null || v === undefined ? "" : String(v);
     if (t !== "") this.appendChild(new Texte(this.ownerDocument, t));
+    if (this.ownerDocument) this.ownerDocument.corrigerFocus();
   }
   addEventListener(type, f) {
     if (typeof f !== "function") throw new Error("faux DOM : écouteur qui n'est pas une fonction");
@@ -124,6 +131,10 @@ class Texte extends Noeud {
 }
 
 const BOOLEENS = { hidden: "hidden", disabled: "disabled" };
+/* Contrôles qui prennent le focus sans tabindex, et qu'un attribut disabled en prive. */
+const CONTROLES = ["BUTTON", "SELECT", "INPUT", "TEXTAREA"];
+/* Attributs dont la modification peut retirer le focus. */
+const ATTRIBUTS_FOCUS = ["disabled", "hidden", "tabindex", "href"];
 const REFLETS = { id: "id", className: "class", type: "type", htmlFor: "for", dir: "dir", title: "title" };
 
 class Element extends Noeud {
@@ -152,13 +163,31 @@ class Element extends Noeud {
     if (n.startsWith("on")) throw new Error("faux DOM : attribut " + n + " interdit");
     if (n === "style") throw new Error("faux DOM : attribut style interdit");
     this.attributs.set(n, String(valeur));
+    if (ATTRIBUTS_FOCUS.includes(n)) this.ownerDocument.corrigerFocus();
   }
   getAttribute(nom) {
     const n = String(nom).toLowerCase();
     return this.attributs.has(n) ? this.attributs.get(n) : null;
   }
   hasAttribute(nom) { return this.attributs.has(String(nom).toLowerCase()); }
-  removeAttribute(nom) { this.attributs.delete(String(nom).toLowerCase()); }
+  removeAttribute(nom) {
+    const n = String(nom).toLowerCase();
+    this.attributs.delete(n);
+    if (ATTRIBUTS_FOCUS.includes(n)) this.ownerDocument.corrigerFocus();
+  }
+  /* Peut prendre le focus : dans le document, focalisable (contrôle actif, lien, tabindex), sans
+   * ancêtre masqué. */
+  peutPrendreLeFocus() {
+    const doc = this.ownerDocument;
+    if (!doc.contains(this)) return false;
+    const controle = CONTROLES.includes(this.tagName);
+    if (controle && this.disabled) return false;
+    if (!controle && !(this.tagName === "A" && this.hasAttribute("href")) && !this.hasAttribute("tabindex")) {
+      return false;
+    }
+    for (let x = this; x && x !== doc; x = x.parentNode) if (x.hasAttribute("hidden")) return false;
+    return true;
+  }
   get classList() {
     const el = this;
     const lire = () => (el.getAttribute("class") || "").split(/\s+/).filter(Boolean);
@@ -221,6 +250,7 @@ class Element extends Noeud {
   get selectedIndex() { return this.options.findIndex((o) => o.choisi); }
   focus() {
     const doc = this.ownerDocument;
+    if (!this.peutPrendreLeFocus()) return;
     const precedent = doc.activeElement;
     if (precedent === this) return;
     doc.actif = this;
@@ -260,6 +290,11 @@ class Document extends Noeud {
   get activeElement() {
     if (this.actif && this.contains(this.actif)) return this.actif;
     return this.body;
+  }
+  /* Règle de « focus fixup » : l'élément qui ne peut plus avoir le focus le rend à <body>, sans
+   * événement (Chromium : un bouton désactivé pendant qu'il a le focus). */
+  corrigerFocus() {
+    if (this.actif && !this.actif.peutPrendreLeFocus()) this.actif = null;
   }
   createElement(nom) {
     this.creations.push(String(nom).toUpperCase());

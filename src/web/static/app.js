@@ -398,8 +398,11 @@
     etat.minuterie = null;
   }
 
+  /* Le bandeau est redessiné ou masqué : le focus qui y était (bouton Réessayer actionné au
+   * clavier) passe au nouveau bouton, ou au titre de la vue. */
   function afficherBandeau(message, bouton, action) {
     const b = $("bandeau");
+    const focusDedans = b.contains(document.activeElement);
     vider(b);
     b.appendChild(el("p", "bandeau-texte", message));
     const r = el("button", "bouton", bouton);
@@ -407,13 +410,16 @@
     r.addEventListener("click", action);
     b.appendChild(r);
     b.hidden = false;
+    if (focusDedans) r.focus();
   }
 
   function masquerBandeau() {
     if (etat.arrete) return;
     const b = $("bandeau");
+    const focusDedans = b.contains(document.activeElement);
     b.hidden = true;
     vider(b);
+    if (focusDedans) titreVue().focus();
   }
 
   /* Erreur de connexion (serveur arrêté, jeton refusé) : bandeau. Renvoie vrai si c'en était une. */
@@ -597,6 +603,34 @@
   /* ---- Contrôles d'action ---- */
 
   /*
+   * Requête en cours : les contrôles de l'action sont marqués aria-disabled et ignorent clics et
+   * choix, mais gardent le focus. Avec disabled, le navigateur retirerait le focus du contrôle
+   * actionné pour le mettre sur <body> : l'utilisateur du clavier repartirait du haut de la page.
+   * La valeur d'une liste est retenue pour être rétablie si elle change pendant la requête.
+   */
+  const valeursFigees = new WeakMap();
+
+  function occuper(controles, oui) {
+    for (const c of controles) {
+      if (oui) {
+        c.setAttribute("aria-disabled", "true");
+        if (c.tagName === "SELECT") valeursFigees.set(c, c.value);
+      } else {
+        c.removeAttribute("aria-disabled");
+      }
+    }
+  }
+
+  function occupe(c) {
+    return c.getAttribute("aria-disabled") === "true";
+  }
+
+  /* Titre de la vue affichée : point de chute du focus quand son élément disparaît. */
+  function titreVue() {
+    return $(etat.vue === "emails" ? "titre-emails" : "titre-tableau");
+  }
+
+  /*
    * Liste des catégories : ouvrir puis choisir envoie la correction (2 clics, sans confirmation).
    * Au clavier, les flèches changent la valeur d'une liste fermée sans l'ouvrir : le choix n'est
    * alors envoyé qu'avec Entrée (Échap ou la perte du focus l'annulent).
@@ -629,22 +663,35 @@
       select.classList.remove("en-attente");
       if (valeur) surChoix(valeur, select);
     }
-    select.addEventListener("mousedown", () => { clavier = false; });
+    select.addEventListener("mousedown", (e) => {
+      clavier = false;
+      if (occupe(select)) e.preventDefault();          /* pas d'ouverture pendant la requête */
+    });
     select.addEventListener("pointerdown", () => { clavier = false; });
     select.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && enAttente) {
+      const touche = typeof e.key === "string" ? e.key : "";
+      const choix = !e.altKey && !e.ctrlKey && !e.metaKey &&
+        (NAVIGATION.includes(touche) || (touche.length === 1 && touche !== " "));
+      if (occupe(select)) {
+        if (choix || touche === "Enter" || touche === " ") e.preventDefault();
+        return;
+      }
+      if (touche === "Enter" && enAttente) {
         e.preventDefault();
         valider();
-      } else if (e.key === "Escape" && enAttente) {
+      } else if (touche === "Escape" && enAttente) {
         e.preventDefault();
         e.stopPropagation();
         annuler();
-      } else if (!e.altKey && !e.ctrlKey && !e.metaKey &&
-                 (NAVIGATION.includes(e.key) || (typeof e.key === "string" && e.key.length === 1 && e.key !== " "))) {
+      } else if (choix) {
         clavier = true;
       }
     });
     select.addEventListener("change", () => {
+      if (occupe(select)) {
+        select.value = valeursFigees.has(select) ? valeursFigees.get(select) : "";
+        return;
+      }
       if (!select.value) return;
       if (clavier) {
         enAttente = true;
@@ -664,7 +711,9 @@
   function bouton(texteBouton, classe, cleBouton, action) {
     const b = cle(el("button", "bouton" + (classe ? " " + classe : ""), texteBouton), cleBouton);
     b.type = "button";
-    b.addEventListener("click", action);
+    b.addEventListener("click", () => {
+      if (!occupe(b)) action();
+    });
     return b;
   }
 
@@ -736,10 +785,11 @@
     return ligne(email.objet) || "(sans objet)";
   }
 
-  /* POST d'une action sur un e-mail ; les contrôles sont désactivés pendant la requête. */
+  /* POST d'une action sur un e-mail ; les contrôles sont occupés pendant la requête. Après la
+   * réponse, les listes redessinées rendent le focus au contrôle de même clé ou à la ligne voisine. */
   async function agir(email, action, corps, controles, message) {
     if (!idValide(email.id) || etat.arrete) return;
-    for (const c of controles) c.disabled = true;
+    occuper(controles, true);
     etat.actions++;
     try {
       const r = await api("POST", adresseId("/api/email/", email.id, "/" + action), corps);
@@ -747,11 +797,11 @@
       appliquerEmail(email, nouveau);
       annoncer(message(nouveau || email));
     } catch (e) {
-      for (const c of controles) c.disabled = false;
       for (const c of controles) if (c.tagName === "SELECT") c.value = "";
       signalerConnexion(e);
       annoncer(messageErreur(e), true);
     } finally {
+      occuper(controles, false);
       etat.actions--;
     }
   }
@@ -771,7 +821,7 @@
 
   async function supprimerEvenement(evt, controle) {
     if (!idValide(evt.id) || etat.arrete) return;
-    controle.disabled = true;
+    occuper([controle], true);
     etat.actions++;
     try {
       await api("POST", adresseId("/api/evenement/", evt.id, "/supprimer"));
@@ -786,10 +836,10 @@
       }
       annoncer("Événement supprimé : " + (ligne(evt.titre) || "sans titre") + ".");
     } catch (e) {
-      controle.disabled = false;
       signalerConnexion(e);
       annoncer(messageErreur(e), true);
     } finally {
+      occuper([controle], false);
       etat.actions--;
     }
   }
@@ -1114,10 +1164,14 @@
     d.id = null;
     d.donnees = null;
     d.numero++;
+    /* Retour à l'élément d'origine, ou à celui de même clé qui l'a remplacé (ligne redessinée
+     * après une correction) ; sinon, ou s'il ne peut pas prendre le focus, au titre de la vue. */
     const o = d.origine;
     d.origine = null;
-    if (o && document.contains(o)) o.focus();
-    else $(etat.vue === "emails" ? "titre-emails" : "titre-tableau").focus();
+    const cleOrigine = o ? o.getAttribute("data-cle") : null;
+    const cible = o && document.contains(o) ? o : cleOrigine ? parCle(document.body, cleOrigine) : null;
+    if (cible) cible.focus();
+    if (!cible || document.activeElement !== cible) titreVue().focus();
   }
 
   function champ(dl, nom, valeur) {
@@ -1269,22 +1323,27 @@
     return li;
   }
 
-  async function chargerListe() {
+  /*
+   * Charge une page de la liste (par défaut la page courante, qui ne change qu'une fois la réponse
+   * reçue : après un échec, Suivante redemande la même page). Pendant le chargement, les boutons
+   * de page sont occupés, pas désactivés : celui qu'on vient d'actionner garde le focus.
+   */
+  async function chargerListe(page) {
     const l = etat.liste;
     const numero = ++l.numero;
+    const voulue = Number.isSafeInteger(page) && page > 0 ? page : l.page;
     const liste = $("emails-liste");
     chargement(liste, 4);
     $("page-etat").textContent = "";
-    $("page-precedente").disabled = true;
-    $("page-suivante").disabled = true;
+    occuper([$("page-precedente"), $("page-suivante")], true);
     try {
-      const r = await api("GET", adresseListe(l.statut, l.categorie, l.page));
+      const r = await api("GET", adresseListe(l.statut, l.categorie, voulue));
       if (numero !== l.numero) return;
       masquerBandeau();
       l.chargee = true;
       const emails = tableau(r.emails).filter(objet);
       l.pages = Number.isSafeInteger(r.pages) && r.pages > 0 ? r.pages : 1;
-      l.page = Number.isSafeInteger(r.page) && r.page > 0 ? Math.min(r.page, l.pages) : l.page;
+      l.page = Math.min(Number.isSafeInteger(r.page) && r.page > 0 ? r.page : voulue, l.pages);
       const total = entierPositif(r.total) ? r.total : emails.length;
       vider(liste);
       liste.removeAttribute("aria-busy");
@@ -1292,8 +1351,7 @@
       for (const e of emails) liste.appendChild(ligneListe(e));
       $("emails-resume").textContent = total > 0 ? pluriel(total, "e-mail", "e-mails") : "";
       $("page-etat").textContent = "Page " + l.page + " sur " + l.pages;
-      $("page-precedente").disabled = l.page <= 1;
-      $("page-suivante").disabled = l.page >= l.pages;
+      finirPagination(liste);
     } catch (e) {
       if (numero !== l.numero) return;
       signalerConnexion(e);
@@ -1301,7 +1359,21 @@
       liste.removeAttribute("aria-busy");
       etatVide(liste, "La liste n'a pas pu être chargée : " + messageErreur(e));
       $("emails-resume").textContent = "";
+      finirPagination(liste);
     }
+  }
+
+  /* Boutons de page après un chargement. Celui qui a le focus et ne sert plus (première ou
+   * dernière page atteinte) le cède d'abord à la première ligne : désactivé, il le perdrait. */
+  function finirPagination(liste) {
+    const l = etat.liste;
+    const boutons = [[$("page-precedente"), l.page <= 1], [$("page-suivante"), l.page >= l.pages]];
+    occuper(boutons.map((b) => b[0]), false);
+    const actif = document.activeElement;
+    if (boutons.some(([b, inutile]) => inutile && b === actif)) {
+      (premierFocalisable(liste) || titreVue()).focus();
+    }
+    for (const [b, inutile] of boutons) b.disabled = inutile;
   }
 
   function changerFiltre() {
@@ -1312,16 +1384,12 @@
     chargerListe();
   }
 
-  function changerPage(ecart) {
+  function changerPage(ecart, bouton) {
+    if (occupe(bouton)) return;                       /* chargement en cours */
     const l = etat.liste;
     const page = l.page + ecart;
     if (page < 1 || page > l.pages) return;
-    l.page = page;
-    chargerListe().then(() => {
-      const liste = $("emails-liste");
-      const premier = premierFocalisable(liste);
-      if (document.activeElement && document.activeElement.disabled && premier) premier.focus();
-    });
+    chargerListe(page);
   }
 
   /* ---- Vues ---- */
@@ -1369,8 +1437,8 @@
     $("detail-fermer").addEventListener("click", fermerDetail);
     $("filtre-statut").addEventListener("change", changerFiltre);
     $("filtre-categorie").addEventListener("change", changerFiltre);
-    $("page-precedente").addEventListener("click", () => changerPage(-1));
-    $("page-suivante").addEventListener("click", () => changerPage(1));
+    $("page-precedente").addEventListener("click", () => changerPage(-1, $("page-precedente")));
+    $("page-suivante").addEventListener("click", () => changerPage(1, $("page-suivante")));
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !e.defaultPrevented && !$("detail").hidden) {
         e.preventDefault();

@@ -166,7 +166,8 @@ verdict, alertes, événements détectés, avec les mêmes actions. **Tous les e
 La page s'actualise toutes les 30 secondes, sauf pendant qu'une liste de catégories est ouverte. Si
 SupMail est arrêté, un bandeau le dit et propose de réessayer ; si SupMail a été relancé depuis
 l'ouverture de la page, il faut la recharger. Tout se fait au clavier : une catégorie choisie avec les
-flèches n'est envoyée qu'avec Entrée (Échap annule). Le thème clair ou sombre suit celui du système.
+flèches n'est envoyée qu'avec Entrée (Échap annule), et le focus ne quitte jamais le bloc où l'on
+agit : il passe à la ligne qui prend la place de l'e-mail traité. Le thème clair ou sombre suit celui du système.
 
 **Sécurité de la page.** Le HTML d'un e-mail n'est jamais affiché, seulement son extrait nettoyé et
 masqué. Toute donnée venue d'un e-mail est insérée comme du texte, jamais interprétée ; les caractères

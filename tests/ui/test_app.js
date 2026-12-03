@@ -108,6 +108,16 @@ function intervalle(p) {
   return m || null;
 }
 
+/* Le focus est sur e. Comparaison par identité, message lisible : assert.equal sur deux nœuds du
+ * faux DOM afficherait tout le document. */
+function exigerFocus(p, e, message) {
+  const a = p.doc.activeElement;
+  const decrire = (n) => !n ? "rien" : n.getAttribute("data-cle") ||
+    (n.getAttribute("id") ? "#" + n.getAttribute("id")
+      : n.tagName + " « " + n.textContent.replace(/s+/g, " ").trim().slice(0, 30) + " »");
+  assert.ok(a === e, (message || "focus") + " : attendu sur " + decrire(e) + ", trouvé sur " + decrire(a));
+}
+
 function verifierAdresses(p) {
   for (const r of p.api.requetes) assert.match(r.url, ADRESSES_PERMISES, "adresse inattendue " + r.url);
 }
@@ -317,6 +327,8 @@ test("à vérifier : une action refusée par le serveur est annoncée et la lign
   await attendre();
   assert.ok(parCle(p, "v-5"), "la ligne reste");
   assert.equal(exigerCle(p, "v-5-confirmer").disabled, false);
+  assert.equal(exigerCle(p, "v-5-confirmer").getAttribute("aria-disabled"), null);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-5-confirmer", "le focus reste sur le bouton");
   assert.match(parId(p, "annonce").textContent, /Base de données indisponible/);
 });
 
@@ -408,7 +420,8 @@ test("détail : correction en 2 clics et suppression d'un événement", async ()
   exigerCle(p, "v-5-objet").click();
   await attendre();
   const select = exigerCle(p, "d-categorie");
-  evenement(select, "mousedown");
+  evenement(select, "mousedown");                    /* clic 1 : ouvre la liste (et la focalise) */
+  select.focus();
   choisir(select, "ADMINISTRATION");
   await attendre();
   const r = requetes(p, "POST", "/api/email/5/categorie");
@@ -416,6 +429,7 @@ test("détail : correction en 2 clics et suppression d'un événement", async ()
   assert.deepEqual(JSON.parse(r[0].corps), { categorie: "ADMINISTRATION" });
   assert.match(parId(p, "detail-contenu").textContent, /Administration/);
   assert.equal(parCle(p, "v-5"), null);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "d-categorie", "focus sur la liste redessinée");
   const supprimer = exigerCle(p, "d-evt-12-supprimer");
   supprimer.click();
   supprimer.click();
@@ -423,6 +437,7 @@ test("détail : correction en 2 clics et suppression d'un événement", async ()
   assert.equal(requetes(p, "POST", "/api/evenement/12/supprimer").length, 1);
   assert.equal(parCle(p, "e-12"), null);
   assert.match(parId(p, "detail-contenu").textContent, /Supprimé/);
+  assert.equal(p.doc.activeElement.getAttribute("id"), "detail-titre", "focus gardé dans le panneau");
 });
 
 test("détail : e-mail introuvable (404)", async () => {
@@ -692,11 +707,165 @@ test("nouveautés : correction faite avant l'enregistrement de la visite", async
   assert.match(exigerCle(p, "n-COURS").textContent, /Cours4$/);
 });
 
+/* ---- Focus au clavier : une action ne renvoie jamais en haut de la page ---- */
+
+test("focus : Confirmer au clavier, le focus passe à la ligne suivante du bloc", async () => {
+  const p = await ouvrirEtAttendre();
+  const ok = exigerCle(p, "v-5-confirmer");
+  ok.focus();
+  ok.click();                                        /* Entrée sur un bouton */
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/5/confirmer").length, 1);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-6-objet");
+});
+
+test("focus : catégorie choisie au clavier sur la dernière ligne, le focus remonte d'une ligne", async () => {
+  const p = await ouvrirEtAttendre();
+  const select = exigerCle(p, "v-6-categorie");
+  select.focus();
+  evenement(select, "keydown", { key: "ArrowDown" });
+  choisir(select, "COURS");
+  evenement(select, "keydown", { key: "Enter" });
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/6/categorie").length, 1);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-5-objet");
+});
+
+test("focus : pendant la requête, le contrôle garde le focus (aria-disabled) et ignore les clics", async () => {
+  const p = await ouvrirEtAttendre();
+  p.api.retenir = true;
+  const ok = exigerCle(p, "v-5-confirmer");
+  ok.focus();
+  ok.click();
+  await attendre();
+  exigerFocus(p, ok, "focus gardé pendant la requête");
+  for (const c of ["v-5-confirmer", "v-5-categorie", "v-5-ignorer"]) {
+    assert.equal(exigerCle(p, c).getAttribute("aria-disabled"), "true", c);
+  }
+  ok.click();
+  exigerCle(p, "v-5-ignorer").click();
+  const select = exigerCle(p, "v-5-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "COURS");
+  assert.equal(select.value, "", "choix ignoré pendant la requête");
+  select.focus();
+  evenement(select, "keydown", { key: "ArrowDown" });
+  choisir(select, "DEVOIR");
+  evenement(select, "keydown", { key: "Enter" });
+  await attendre();
+  assert.equal(requetes(p, "POST", /\/api\/email\/5\//).length, 1, "une seule requête");
+  ok.focus();
+  p.api.liberer();
+  await attendre();
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-6-objet");
+});
+
+test("focus : Confirmer dans le détail, le focus reste dans le panneau", async () => {
+  const p = await ouvrirEtAttendre();
+  exigerCle(p, "v-5-objet").click();
+  await attendre();
+  const ok = exigerCle(p, "d-confirmer");
+  ok.focus();
+  ok.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/5/confirmer").length, 1);
+  assert.equal(parCle(p, "d-confirmer"), null, "e-mail traité : plus de bouton Confirmer");
+  assert.equal(p.doc.activeElement.getAttribute("id"), "detail-titre");
+});
+
+function ajouterCourriels(api, jusqua) {
+  for (let i = api.courriels.length + 1; i <= jusqua; i++) {
+    api.courriels.push(courriel(100 + i, { objet: "Message " + i, categorie: "COURS" }));
+  }
+}
+
+test("focus : Suivante au clavier, le focus reste sur le bouton tant qu'il sert", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails", preparer: (api) => ajouterCourriels(api, 120) });
+  assert.match(parId(p, "page-etat").textContent, /Page 1 sur 3/);
+  const suivante = parId(p, "page-suivante");
+  p.api.retenir = true;
+  suivante.focus();
+  suivante.click();
+  await attendre();
+  exigerFocus(p, suivante, "focus gardé pendant le chargement");
+  assert.equal(suivante.getAttribute("aria-disabled"), "true");
+  assert.equal(parId(p, "page-precedente").getAttribute("aria-disabled"), "true");
+  suivante.click();
+  parId(p, "page-precedente").click();
+  p.api.liberer();
+  await attendre();
+  assert.equal(requetes(p, "GET", /^\/api\/emails/).length, 2, "un seul chargement de page");
+  assert.match(parId(p, "page-etat").textContent, /Page 2 sur 3/);
+  exigerFocus(p, suivante);
+  assert.equal(suivante.getAttribute("aria-disabled"), null);
+  assert.equal(parId(p, "page-precedente").disabled, false);
+});
+
+test("focus : dernière page atteinte au clavier, le focus passe à la première ligne", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  const suivante = parId(p, "page-suivante");
+  suivante.focus();
+  suivante.click();
+  await attendre();
+  assert.match(parId(p, "page-etat").textContent, /Page 2 sur 2/);
+  assert.equal(suivante.disabled, true);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-151-objet");
+  const precedente = parId(p, "page-precedente");
+  precedente.focus();
+  precedente.click();
+  await attendre();
+  assert.match(parId(p, "page-etat").textContent, /Page 1 sur 2/);
+  assert.equal(precedente.disabled, true);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-101-objet");
+});
+
+test("focus : liste en erreur, le bouton de page garde le focus", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  p.api.erreurListe = { statut: 500, erreur: "Base de données indisponible." };
+  const suivante = parId(p, "page-suivante");
+  suivante.focus();
+  suivante.click();
+  await attendre();
+  assert.match(parId(p, "emails-liste").textContent, /Base de données indisponible/);
+  exigerFocus(p, suivante);
+  assert.equal(suivante.getAttribute("aria-disabled"), null);
+});
+
+test("focus : Réessayer au clavier reste dans le bandeau, puis rend le focus au tableau", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.panne = "reseau"; } });
+  const bandeau = parId(p, "bandeau");
+  const boutonBandeau = () => p.doc.trouver((n) => n.tagName === "BUTTON" && bandeau.contains(n));
+  boutonBandeau().focus();
+  boutonBandeau().click();
+  await attendre();
+  assert.equal(bandeau.hidden, false, "toujours hors ligne");
+  exigerFocus(p, boutonBandeau(), "focus sur le nouveau bouton Réessayer");
+  p.api.panne = null;
+  boutonBandeau().click();
+  await attendre();
+  assert.equal(bandeau.hidden, true);
+  assert.equal(p.doc.activeElement.getAttribute("id"), "titre-tableau");
+});
+
+test("focus : Fermer le détail rend le focus à la ligne de la liste, même redessinée", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  exigerCle(p, "l-101-objet").click();
+  await attendre();
+  const select = exigerCle(p, "d-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "OPPORTUNITE");
+  await attendre();
+  parId(p, "detail-fermer").click();
+  assert.equal(parId(p, "detail").hidden, true);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-101-objet");
+});
+
 /* ---- Lancement ---- */
 
 (async () => {
   let echecs = 0;
-  for (const t of TESTS) {
+  const filtre = process.argv[2] || "";            /* node tests/ui/test_app.js "focus" */
+  for (const t of TESTS.filter((x) => x.nom.startsWith(filtre))) {
     try {
       await t.f();
       console.log("  ok    " + t.nom);
@@ -706,6 +875,7 @@ test("nouveautés : correction faite avant l'enregistrement de la visite", async
       console.log(String(e && e.stack ? e.stack : e).split("\n").map((l) => "        " + l).join("\n"));
     }
   }
-  console.log(TESTS.length + " tests de l'interface, " + echecs + " échec" + (echecs > 1 ? "s" : ""));
+  const nombre = TESTS.filter((x) => x.nom.startsWith(filtre)).length;
+  console.log(nombre + " tests de l'interface, " + echecs + " échec" + (echecs > 1 ? "s" : ""));
   process.exitCode = echecs ? 1 : 0;
 })();
