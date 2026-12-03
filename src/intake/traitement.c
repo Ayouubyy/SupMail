@@ -1,13 +1,14 @@
 /* traitement.c — traitement d'un fichier du dépôt (voir traitement.h). */
 #include "intake/traitement.h"
 #include "intake/empreinte.h"
+#include "intake/quarantaine.h"
 #include "mime/dates.h"
 #include "mime/email.h"
-#include "mime/html_texte.h"
 #include "util/erreurs.h"
 #include "util/journal.h"
 #include "util/plateforme.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@ void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stoc
     c->taille_max = SM_TAILLE_MAX_EMAIL;
     c->age_min_s = 2;
     c->arret = NULL;
+    c->securite = NULL;
 }
 
 int intake_preparer_dossiers(const char *dossier_donnees)
@@ -141,6 +143,117 @@ static ResultatTraitement retirer_doublon(ContexteIntake *ctx, const char *nom)
     return RES_DOUBLON;
 }
 
+/* Règle de la première alerte haute (pour le journal : jamais de donnée de l'e-mail). */
+static const char *regle_haute(const RapportSecurite *rs)
+{
+    for (size_t i = 0; i < rs->alertes.nb; i++)
+        if (rs->alertes.liste[i].gravite >= GRAV_HAUTE)
+            return rs->alertes.liste[i].regle;
+    return "securite";
+}
+
+/* Pièces enregistrées : celles de l'e-mail, puis celles que la macro n'a pas exportées (verdict
+ * non_analyse, taille 0). Tableaux dans l'arène de l'e-mail. */
+static int preparer_pieces(const Email *e, const RapportSecurite *rs, EnregistrementEmail *r)
+{
+    r->pieces = e->pieces;
+    r->nb_pieces = e->nb_pieces;
+    r->verdicts = rs->verdicts;
+    if (rs->nb_ignorees == 0)
+        return SM_OK;
+    if (e->nb_pieces > SIZE_MAX / 2 - rs->nb_ignorees)
+        return SM_ERR_MEMOIRE;
+    size_t nb = e->nb_pieces + rs->nb_ignorees;
+    PieceJointe *p = arene_alloc_tableau(e->arene, nb, sizeof *p);
+    VerdictPiece *v = arene_alloc_tableau(e->arene, nb, sizeof *v);
+    if (p == NULL || v == NULL)
+        return SM_ERR_MEMOIRE;
+    memset(p, 0, nb * sizeof *p);
+    memset(v, 0, nb * sizeof *v);
+    for (size_t k = 0; k < e->nb_pieces; k++) {
+        p[k] = e->pieces[k];
+        v[k] = rs->verdicts[k];
+    }
+    for (size_t i = 0; i < rs->nb_ignorees; i++) {
+        size_t k = e->nb_pieces + i;
+        p[k].nom = rs->ignorees[i].nom;
+        v[k].type_reel = NULL;
+        v[k].verdict = VERDICT_NON_ANALYSE;
+        snprintf(v[k].raison, sizeof v[k].raison, "non export\xC3\xA9" "e par la macro (raison=%s), "
+                 "rest\xC3\xA9" "e dans Outlook sans analyse", rs->ignorees[i].raison);
+    }
+    r->pieces = p;
+    r->nb_pieces = nb;
+    r->verdicts = v;
+    return SM_OK;
+}
+
+/* 5. Copie nettoyée (quarantaine), enregistrement en une transaction, puis retrait du dépôt. */
+static ResultatTraitement enregistrer_analyse(ContexteIntake *ctx, const char *nom, Email *e,
+                                              const char *empreinte, const RapportSecurite *rs)
+{
+    int quarantaine = strcmp(rs->statut, "quarantaine") == 0;
+    char *copie = NULL;
+    if (quarantaine) {
+        copie = chemin(ctx, "quarantaine", nom);
+        int code = copie != NULL ? quarantaine_ecrire(copie, e, rs) : SM_ERR_MEMOIRE;
+        if (code != SM_OK) {
+            journal_ecrire(J_ERREUR, "%s -> reessayer (copie en quarantaine : %s)", nom, sm_code_texte(code));
+            if (copie != NULL)
+                pf_supprimer(copie);
+            free(copie);
+            return RES_REESSAYER;
+        }
+    }
+    EnregistrementEmail r;
+    memset(&r, 0, sizeof r);
+    remplir_identite(&r, e);
+    r.empreinte = empreinte;
+    r.extrait = rs->extrait;
+    r.statut = rs->statut;
+    r.suspect = rs->suspect;
+    int code = preparer_pieces(e, rs, &r);
+    Alerte *alertes = NULL;
+    if (code == SM_OK && rs->alertes.nb > 0) {
+        alertes = arene_alloc_tableau(e->arene, rs->alertes.nb, sizeof *alertes);
+        if (alertes == NULL)
+            code = SM_ERR_MEMOIRE;
+        for (size_t i = 0; alertes != NULL && i < rs->alertes.nb; i++) {
+            alertes[i].couche = rs->alertes.liste[i].couche;
+            alertes[i].regle = rs->alertes.liste[i].regle;
+            alertes[i].gravite = gravite_texte(rs->alertes.liste[i].gravite);
+            alertes[i].detail = rs->alertes.liste[i].detail;
+        }
+    }
+    if (code == SM_OK)
+        code = stockage_enregistrer(ctx->stockage, &r, alertes, rs->alertes.nb, NULL);
+
+    ResultatTraitement resultat;
+    if (code == SM_OK) {
+        /* Ligne validée : l'original peut quitter le dépôt (jamais gardé s'il est en quarantaine). */
+        retirer_du_depot(ctx, nom, quarantaine ? 0 : ctx->conserver);
+        if (quarantaine) {
+            journal_ecrire(J_AVERT, "%s -> quarantaine (%s)", nom, regle_haute(rs));
+            resultat = RES_QUARANTAINE;
+        } else {
+            if (strcmp(rs->statut, "recu") == 0)
+                journal_ecrire(J_INFO, "%s -> enregistre", nom);
+            else
+                journal_ecrire(J_INFO, "%s -> enregistre (%s)", nom, rs->statut);
+            resultat = RES_ENREGISTRE;
+        }
+    } else if (code == SM_ERR_DOUBLON) {
+        resultat = retirer_doublon(ctx, nom);
+    } else {
+        journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
+        if (copie != NULL)
+            pf_supprimer(copie);       /* rien n'est enregistré : la copie repartira au prochain essai */
+        resultat = RES_REESSAYER;
+    }
+    free(copie);
+    return resultat;
+}
+
 ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
 {
     char *source = chemin(ctx, "depot", nom);
@@ -204,28 +317,17 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
         return retirer_doublon(ctx, nom);
     }
 
-    /* 4. [Phase 2 : les couches de sécurité s'insèrent ici.] */
-
-    /* 5. Enregistrement en une transaction, puis retrait du dépôt. */
-    EnregistrementEmail r;
-    memset(&r, 0, sizeof r);
-    remplir_identite(&r, e);
-    r.empreinte = empreinte;
-    r.extrait = extrait_construire(e->arene, e, EXTRAIT_POINTS_MAX);
-    r.statut = "recu";
-    r.pieces = e->pieces;
-    r.nb_pieces = e->nb_pieces;
-    code = r.extrait ? stockage_enregistrer(ctx->stockage, &r, NULL, 0, NULL) : SM_ERR_MEMOIRE;
-    if (code == SM_OK) {
-        retirer_du_depot(ctx, nom, ctx->conserver);
-        journal_ecrire(J_INFO, "%s -> enregistre", nom);
-        resultat = RES_ENREGISTRE;
-    } else if (code == SM_ERR_DOUBLON) {
-        resultat = retirer_doublon(ctx, nom);
-    } else {
-        journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
-        resultat = RES_REESSAYER;
+    /* 4. Couches de sécurité (§7.1 à §7.5) : alertes, verdicts, statut, extrait masqué. */
+    RapportSecurite rs;
+    code = securite_analyser(e->arene, e, ctx->securite, &rs);
+    if (code != SM_OK) {
+        journal_ecrire(J_ERREUR, "%s -> reessayer (securite : %s)", nom, sm_code_texte(code));
+        securite_liberer(&rs);
+        email_liberer(e);
+        return RES_REESSAYER;
     }
+    resultat = enregistrer_analyse(ctx, nom, e, empreinte, &rs);
+    securite_liberer(&rs);
     email_liberer(e);
     return resultat;
 }

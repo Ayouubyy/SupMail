@@ -154,7 +154,7 @@ static void test_cli_afficher(void)
     const char *argv2[] = { "supmail", "--donnees", d, "afficher", id };
     r = lancer(5, argv2);
     VERIFIER_EGAL_ENTIER(r.code, 0);
-    VERIFIER(strstr(r.sortie, "  - emploi.pdf (application/pdf, 15 octets) [non_analyse]") != NULL);
+    VERIFIER(strstr(r.sortie, "  - emploi.pdf (application/pdf, 15 octets) [sain]") != NULL);
     VERIFIER(strstr(r.sortie, "Objet : Emploi du temps") != NULL);
     VERIFIER(strstr(r.sortie, "Extrait :") != NULL);
     liberer(&r);
