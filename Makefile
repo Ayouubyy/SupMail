@@ -47,6 +47,15 @@ SQLITE_OBJ = $(SQLITE_SRC:%.c=$(BUILD)/obj/%.o)
 TIERS_OBJ  = $(TIERS_SRC:%.c=$(BUILD)/obj/%.o)
 MAIN_OBJ   = $(BUILD)/obj/src/main.o
 
+# Tableau de bord : les fichiers de src/web/static/ deviennent des chaînes C (fichier produit
+# $(STATIQUES_C), tableau déclaré dans src/web/ressources_integrees.h) grâce à
+# outils/embarquer.c, compilé avec le même compilateur : aucune autre dépendance.
+STATIQUES       = src/web/static/index.html src/web/static/app.js src/web/static/style.css
+EMBARQUER       = $(BUILD)/outils/embarquer$(EXE)
+EMBARQUER_FLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -Werror -O2
+STATIQUES_C     = $(BUILD)/gen/ressources_integrees.c
+STATIQUES_OBJ   = $(BUILD)/obj/gen/ressources_integrees.o
+
 PROGRAMME  = $(BUILD)/supmail$(EXE)
 BIN_TESTS  = $(BUILD)/tests$(EXE)
 
@@ -58,11 +67,29 @@ ASAN_TIERS = -fsanitize=address -fno-omit-frame-pointer
 
 all: $(PROGRAMME)
 
-$(PROGRAMME): $(MAIN_OBJ) $(OBJ) $(SQLITE_OBJ) $(TIERS_OBJ)
+$(PROGRAMME): $(MAIN_OBJ) $(OBJ) $(STATIQUES_OBJ) $(SQLITE_OBJ) $(TIERS_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BIN_TESTS): $(TESTS_OBJ) $(OBJ) $(SQLITE_OBJ) $(TIERS_OBJ)
+$(BIN_TESTS): $(TESTS_OBJ) $(OBJ) $(STATIQUES_OBJ) $(SQLITE_OBJ) $(TIERS_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(EMBARQUER): outils/embarquer.c
+	@mkdir -p $(dir $@)
+	$(CC) $(EMBARQUER_FLAGS) -o $@ $<
+
+# Noms servis sans « / » au début (MSYS2 en ferait un chemin Windows). Écrit d'abord un fichier
+# temporaire : une sortie incomplète ne passe jamais pour à jour.
+$(STATIQUES_C): $(EMBARQUER) $(STATIQUES)
+	@mkdir -p $(dir $@)
+	$(EMBARQUER) $@.tmp \
+	        index.html "text/html; charset=utf-8" src/web/static/index.html \
+	        app.js "text/javascript; charset=utf-8" src/web/static/app.js \
+	        style.css "text/css; charset=utf-8" src/web/static/style.css
+	mv $@.tmp $@
+
+$(STATIQUES_OBJ): $(STATIQUES_C)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 tests-bin: $(BIN_TESTS)
 
@@ -117,4 +144,5 @@ test-linux:
 clean:
 	rm -rf $(BUILD)
 
--include $(OBJ:.o=.d) $(TESTS_OBJ:.o=.d) $(SQLITE_OBJ:.o=.d) $(TIERS_OBJ:.o=.d) $(MAIN_OBJ:.o=.d)
+-include $(OBJ:.o=.d) $(TESTS_OBJ:.o=.d) $(SQLITE_OBJ:.o=.d) $(TIERS_OBJ:.o=.d) $(MAIN_OBJ:.o=.d) \
+         $(STATIQUES_OBJ:.o=.d)
