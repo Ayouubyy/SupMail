@@ -1173,15 +1173,39 @@ static void test_pieces_zip_robustesse(void)
     }
     VERIFIER(prefixes_rejetes);
 
+    int codes_connus = 1;
     static const unsigned char mutations[3] = { 0x00, 0xFF, 0x80 };
     for (size_t i = 0; i < c.taille; i++)
         for (size_t k = 0; k < 3; k++) {
             chaine_vider(&p);
             chaine_ajouter(&p, c.donnees, c.taille);
             p.donnees[i] = (char)(mutations[k] ^ (k == 2 ? (unsigned char)p.donnees[i] : 0));
-            inspecter(&p, &info, &l);
+            int r = inspecter(&p, &info, &l);
+            codes_connus &= r == SM_OK || r == SM_ERR_FORMAT || r == SM_ERR_LIMITE;
             alertes_liberer(&l);
         }
+
+    /* Comme tests/test_robustesse.c : SUPMAIL_STRESS mutations aléatoires de 1 à 4 octets (2000
+     * par défaut, graine fixe), pour ASan et Valgrind. */
+    const char *env = getenv("SUPMAIL_STRESS");
+    long nb_mutations = env != NULL ? strtol(env, NULL, 10) : 2000;
+    uint32_t graine = 2026;
+    for (long m = 0; m < nb_mutations; m++) {
+        chaine_vider(&p);
+        chaine_ajouter(&p, c.donnees, c.taille);
+        graine = graine * 1103515245u + 12345u;
+        unsigned nb_octets = 1 + (graine >> 8) % 4;
+        for (unsigned k = 0; k < nb_octets; k++) {
+            graine = graine * 1103515245u + 12345u;
+            size_t pos = (graine >> 8) % c.taille;
+            graine = graine * 1103515245u + 12345u;
+            p.donnees[pos] = (char)(graine >> 16);
+        }
+        int r = inspecter(&p, &info, &l);
+        codes_connus &= r == SM_OK || r == SM_ERR_FORMAT || r == SM_ERR_LIMITE;
+        alertes_liberer(&l);
+    }
+    VERIFIER(codes_connus);
     chaine_liberer(&p);
     chaine_liberer(&interne);
     chaine_liberer(&c);
