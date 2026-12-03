@@ -109,6 +109,15 @@ int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect
                           const RegleClassement *regles, size_t nb, Classification *out,
                           unsigned char *declenchees);
 
+/* Comme regles_classer_detail ; en plus, si tres_sure n'est pas NULL, il reçoit 1 quand une
+ * règle d'expéditeur et un mot-clé (objet ou texte) désignent la catégorie retenue (« règle très
+ * sûre », §8 : elle l'emporte sur l'IA en cas de désaccord), 0 sinon (SUSPECT, aucun indice et
+ * erreurs compris). La confiance ne suffit pas à le savoir : beaucoup de mots-clés sans règle
+ * d'expéditeur montent aussi à 0,9. */
+int regles_classer_sure(const Email *e, const char *texte_nettoye, int suspect,
+                        const RegleClassement *regles, size_t nb, Classification *out,
+                        unsigned char *declenchees, int *tres_sure);
+
 /* Règles installées dans une base neuve : scolarite@supcom.tn → ADMINISTRATION, le domaine
  * supcom.tn (sans catégorie) et les noms des clubs (GDG, ENACTUS, IEEE, Junior Entreprise, MLS,
  * SC) → CLUB. *nb (s'il n'est pas NULL) reçoit leur nombre. */
