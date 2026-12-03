@@ -7,7 +7,9 @@
  * Chaque requête est notée dans `requetes` ({ methode, url, entetes, corps }). Réglages :
  *   panne      "reseau" (fetch rejeté, serveur arrêté) ou un statut HTTP forcé (403, 500…) ;
  *   retenir    vrai : les réponses attendent liberer() (état « chargement ») ;
- *   surRequete fonction appelée à l'arrivée de chaque requête.
+ *   surRequete fonction appelée à l'arrivée de chaque requête ;
+ *   visiteRenvoyee  instant renvoyé par POST /api/visite, s'il doit différer, par sa forme, de
+ *              celui que GET /api/tableau donne ensuite (VISITE_ENREGISTREE).
  */
 
 const JETON = "0123456789abcdef0123456789abcdef";
@@ -140,6 +142,7 @@ class FausseApi {
     this.enAttente = [];
     this.surRequete = null;
     this.erreurListe = null;       /* { statut, erreur } pour GET /api/emails */
+    this.visiteRenvoyee = null;
   }
 
   fetch(url, options) {
@@ -215,7 +218,7 @@ class FausseApi {
     if (!get && chemin === "/api/visite") {
       this.tableau.derniere_visite = VISITE_ENREGISTREE;
       this.tableau.nouveautes = this.nouveautesApresVisite;
-      return [200, { ok: true, derniere_visite: VISITE_ENREGISTREE }];
+      return [200, { ok: true, derniere_visite: this.visiteRenvoyee || VISITE_ENREGISTREE }];
     }
     if (get && chemin === "/api/emails") return this.liste(requete || "");
     let m = /^\/api\/email\/([1-9][0-9]*)$/.exec(chemin);

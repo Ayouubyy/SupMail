@@ -170,6 +170,30 @@ test("nouveautés : après la visite, l'actualisation ajoute les arrivées aux c
   assert.equal(requetes(p, "POST", "/api/visite").length, 1, "une seule visite par chargement");
 });
 
+for (const forme of ["2026-12-03T10:00:05.123+01:00", "2026-12-03T09:00:05Z", "2026-12-03T10:00:05+0100"]) {
+  test("nouveautés : visite renvoyée sous la forme " + forme + ", relue sous une autre", async () => {
+    const p = await ouvrirEtAttendre({
+      preparer: (api) => {
+        api.nouveautesApresVisite = { COURS: 2 };
+        api.visiteRenvoyee = forme;
+      },
+    });
+    intervalle(p).f();
+    await attendre();
+    assert.match(exigerCle(p, "n-COURS").textContent, /Cours5$/, "compteurs de départ gardés");
+    assert.match(parId(p, "nouveautes-depuis").textContent, /hier à 18:20.*13\u00a0e-mails/);
+  });
+}
+
+test("nouveautés : visite enregistrée par un autre onglet, les compteurs repartent de là", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.nouveautesApresVisite = { COURS: 2 }; } });
+  p.api.tableau.derniere_visite = "2026-12-03T10:00:07+01:00";
+  intervalle(p).f();
+  await attendre();
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours2$/);
+  assert.match(parId(p, "nouveautes-depuis").textContent, /aujourd'hui à 10:00.*2\u00a0e-mails/);
+});
+
 test("nouveautés : première visite (derniere_visite nulle)", async () => {
   const p = await ouvrirEtAttendre({ preparer: (api) => { api.tableau.derniere_visite = null; } });
   assert.match(parId(p, "nouveautes-depuis").textContent, /Première visite/);

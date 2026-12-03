@@ -543,6 +543,14 @@
    * serveur compte depuis ce moment : on ajoute ces arrivées aux compteurs de départ, pour garder
    * « depuis votre dernière visite » tant que la page reste ouverte.
    */
+  /* Même instant, quelle que soit l'écriture (fractions de seconde, « Z » ou « +01:00 ») : le
+   * serveur peut relire la visite sous une autre forme que celle de sa réponse au POST. */
+  function memeInstant(a, b) {
+    if (a === b) return true;
+    const x = lireDate(a), y = lireDate(b);
+    return !!x && !!y && Math.abs(x.instant - y.instant) <= 1000;
+  }
+
   function compteursAffiches(t) {
     const n = etat.nouveautes;
     const recus = copierCompteurs(t.nouveautes);
@@ -552,7 +560,7 @@
       n.base = recus;
       return { compteurs: recus, depuis: visite };
     }
-    if (visite === n.maVisite) {
+    if (visite !== null && memeInstant(visite, n.maVisite)) {
       return { compteurs: additionner(n.base, recus), depuis: n.visitePrecedente };
     }
     return { compteurs: recus, depuis: visite };          /* visite enregistrée par un autre onglet */
