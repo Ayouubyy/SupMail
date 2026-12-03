@@ -506,12 +506,15 @@ static int est_date(const unsigned char *s, size_t debut, size_t fin)
 }
 
 /* Numéro d'inscription en s[i] : lettres, chiffres, « - » et « / », au moins 3 chiffres, au
- * plus 32 caractères, pas une date. Renvoie la fin, 0 si rien. */
+ * plus 32 caractères, pas une date. Renvoie la fin, 0 si rien. La lecture s'arrête au
+ * 33e caractère : sans cela, chaque mot-clé d'une longue suite « matricule-matricule-… »
+ * relirait toute la suite (masquage quadratique). */
 static size_t lire_code(const unsigned char *s, size_t n, size_t i, Cle *cle)
 {
     size_t j = i;
-    while (j < n && (est_alnum(s[j]) || ((s[j] == '-' || s[j] == '/' || s[j] == '.')
-                                          && j + 1 < n && est_alnum(s[j + 1]))))
+    while (j < n && j - i <= 32
+           && (est_alnum(s[j]) || ((s[j] == '-' || s[j] == '/' || s[j] == '.')
+                                   && j + 1 < n && est_alnum(s[j + 1]))))
         j++;
     if (j == i || j - i > 32 || !fin_propre(s, n, j))
         return 0;

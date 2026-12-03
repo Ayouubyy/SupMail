@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static void verifier_masque(const char *texte, const char *attendu)
 {
@@ -187,6 +188,18 @@ static void test_masquage_robustesse(void)
     VERIFIER_EGAL_ENTIER(masquage_signaler(m2, &l), SM_OK);
     VERIFIER_EGAL_ENTIER(l.nb, 0);
     alertes_liberer(&l);
+
+    /* Revue : dans une longue suite « matricule-matricule-… », chaque « matricule » est un
+     * mot-clé suivi d'un code ; relire toute la suite à chaque fois rendait le masquage
+     * quadratique (des heures pour un e-mail de 25 Mo). 1 Mo doit passer bien sous la seconde. */
+    chaine_vider(&c);
+    chaine_ajouter_texte(&c, "matricule ");
+    for (int i = 0; i < 100000; i++)
+        chaine_ajouter_texte(&c, "matricule-");
+    clock_t debut = clock();
+    VERIFIER(masquer(a, c.donnees, NULL) != NULL);
+    double secondes = (double)(clock() - debut) / CLOCKS_PER_SEC;
+    VERIFIER(secondes < 0.5);
 
     chaine_liberer(&c);
     arene_liberer(a);
