@@ -537,6 +537,15 @@ void serveur_poll(ServeurWeb *s, int ms)
         mg_mgr_poll(&s->boucle, ms > 0 ? ms : 0);
 }
 
+void serveur_attendre(ServeurWeb *s, int ms)
+{
+    if (s == NULL || ms <= 0)
+        return;
+    uint64_t fin = mg_millis() + (uint64_t)ms;
+    for (uint64_t t = mg_millis(); t < fin; t = mg_millis())
+        mg_mgr_poll(&s->boucle, (int)(fin - t));
+}
+
 void serveur_arreter(ServeurWeb *s)
 {
     if (s == NULL)
