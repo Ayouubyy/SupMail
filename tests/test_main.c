@@ -36,6 +36,7 @@ void suite_echeances(void);
 void suite_ics(void);
 void suite_ressources(void);
 void suite_serveur(void);
+void suite_dates_texte(void);
 
 int main(int argc, char **argv)
 {
@@ -74,6 +75,7 @@ int main(int argc, char **argv)
     suite_ics();
     suite_ressources();
     suite_serveur();
+    suite_dates_texte();
 
     return mt_resume();
 }
