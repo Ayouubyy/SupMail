@@ -169,7 +169,8 @@ int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant,
  *         d'un masque (« 192.168.1.0/24 ») ; une adresse IPv4 seule n'est pas un lien ;
  *       . ou seuls, un nom de domaine dont le dernier label est un domaine de premier niveau
  *         possible (« xn--… », ou deux lettres au moins qui ne sont pas une extension de fichier
- *         courante comme pdf, docx, ics : « rapport.pdf » passe, « malware.zip » non), sauf si
+ *         courante comme pdf, docx, ics, js : « rapport.pdf », « Node.js » passent, « malware.zip »
+ *         non), sauf si
  *         c'est l'un des domaines_permis ou l'un de leurs sous-domaines (« supcom.tn »,
  *         « etudiants.supcom.tn » ; pas « supcom.tn.evil.tk », « xsupcom.tn », « supсom.tn »).
  *         Un domaine permis suivi d'un chemin ou d'un port reste un lien.

@@ -390,7 +390,7 @@ static void test_garde_liens(void)
         "M. Ben Ali", "fin.", "...", "", "/", ".x/", "ht tp", "w w w.", ": //",
         /* Noms de fichiers, versions, adresses de réseau sans chemin (revue). */
         "Pi\xC3\xA8" "ce jointe rapport.pdf", "sujet_ds.docx et bareme.xlsx", "invitation.ics",
-        "Fichier main.c/utils", "version 2.0.1", "2.5Go", "fin...lundi", "S.T.I.C",
+        "Fichier main.c/utils", "TP Node.js et Vue.js", "projet app.ts, index.php", "version 2.0.1", "2.5Go", "fin...lundi", "S.T.I.C",
         "R\xC3\xA9seau 192.168.1.0/24", "masque 10.0.0.0/8.", "adresse 10.0.0.1", "10.0.0.1: passerelle",
         "\xC3\xA9tudiant\xC2\xB7" "es inscrit\xC2\xB7" "es",            /* écriture inclusive (·) */
         /* Le mot HTTP n'est pas un lien (revue) : seul un schéma suivi de « : » ou de « // » l'est. */

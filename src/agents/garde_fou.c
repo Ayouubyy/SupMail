@@ -170,13 +170,14 @@ static int chiffre(unsigned char c)
     return c >= '0' && c <= '9';
 }
 
-/* Extensions de fichiers courantes qui ne sont pas des domaines de premier niveau : « rapport.pdf »
- * n'est pas un lien. Celles qui en sont (zip, mov, py, md…) restent des liens. */
+/* Extensions de fichiers courantes qui ne sont pas des domaines de premier niveau : « rapport.pdf »,
+ * « Node.js » ne sont pas des liens. Celles qui en sont (zip, mov, py, md, net…) restent des liens. */
 static const char *const EXTENSIONS[] = {
-    "avif", "bat", "bmp", "cpp", "csv", "dll", "doc", "docx", "eml", "exe", "gif", "heic", "hpp",
-    "htm", "html", "ics", "ipynb", "java", "jpeg", "jpg", "json", "msg", "msi", "odp", "ods",
-    "odt", "pdf", "png", "pps", "ppsx", "ppt", "pptx", "rar", "rtf", "svg", "tar", "tex", "tgz",
-    "tif", "tiff", "txt", "vcf", "webp", "xls", "xlsm", "xlsx", "xml"
+    "avif", "bat", "bmp", "cpp", "cs", "csv", "dll", "doc", "docx", "eml", "exe", "gif", "heic",
+    "hpp", "hs", "htm", "html", "ics", "ipynb", "java", "jpeg", "jpg", "js", "json", "jsp", "jsx",
+    "kt", "msg", "msi", "odp", "ods", "odt", "pdf", "php", "png", "pps", "ppsx", "ppt", "pptx",
+    "rar", "rb", "rtf", "sql", "svg", "tar", "tex", "tgz", "tif", "tiff", "ts", "tsx", "txt", "vcf",
+    "vue", "webp", "xls", "xlsm", "xlsx", "xml"
 };
 
 /* 1 si le label (forme repliée) peut être un domaine de premier niveau : « xn--… », ou deux
