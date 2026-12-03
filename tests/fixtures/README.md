@@ -4,23 +4,27 @@ Chaque `NN-nom.eml` a un `NN-nom.attendu` écrit à la main : le résumé que `e
 Les fichiers gardent leurs octets exacts (`.gitattributes` : `-text`) : tous en CRLF, sauf
 `10-fins-de-ligne-lf.eml` (LF seul). Toutes les personnes et adresses sont fictives.
 
-## Format produit par la macro (07, 08, 09, 18)
+## Format produit par la macro (07, 08, 09, 18 et `tests/test_capture_macro.c`)
 
-Correspondance entre les en-têtes et parties écrits par `capture/SupMailCapture.bas` et les fixtures :
+Correspondance entre les en-têtes et parties écrits par `capture/SupMailCapture.bas` et les fixtures.
+Les cas sans fixture sont couverts par `tests/test_capture_macro.c`, qui analyse le texte exact que
+la macro écrit (« contrat » ci-dessous).
 
 | Écrit par la macro | Procédure | Fixtures |
 |---|---|---|
 | En-têtes Internet d'origine, sans `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding` ni `X-SupMail-*` venus de l'extérieur. Sont aussi retirées les lignes qui ne sont pas des champs (bannière) et les lignes vides du début ; s'il ne reste aucun `From:`, ce sont les en-têtes reconstruits qui sont écrits | `EntetesTransport`, `NettoyerEntetes`, `NomChampValide` | 07, 08 |
 | `X-SupMail-Type-Origine:` (ancien Content-Type) | `NettoyerEntetes` | 07, 08 |
-| `From`, `To`, `Cc`, `Subject`, `Date`, `Message-ID` reconstruits + `X-SupMail-Entetes: synthetiques`. Adresses en `"Nom" <adresse>` (nom entre guillemets s'il est en ASCII, mot encodé sinon ; `<adresse>` seule si le nom manque ou répète l'adresse), `To` et `Cc` tirés des destinataires (adresses SMTP), `Date` à la seconde (`PR_CLIENT_SUBMIT_TIME`). Sans adresse SMTP pour l'expéditeur : `From: "Nom" <>` et `X-SupMail-Expediteur: sans-adresse-smtp` | `EntetesSynthetiques`, `BoiteAuxLettres`, `AdresseSmtpExpediteur`, `ListeDestinataires` | 09 |
-| `X-SupMail-PJ-Ignoree: nom; raison=taille\|type\|erreur` | `PreparerPiece`, `PreparerInvitation` | 09 |
-| `X-SupMail-Corps: indisponible` (e-mail chiffré : en-têtes seuls, aucune partie) | `SupMail_Capturer`, `LireCorps` | 18 |
-| `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC à la seconde, lu dans `PR_MESSAGE_DELIVERY_TIME`) | `SupMail_Capturer`, `HeureReception`, `DateRfc5322` | 07, 08, 09, 18 |
-| `Content-Type: multipart/mixed; boundary="=_SupMail_<16 hex>"` | `SupMail_Capturer`, `Hexa` | 07, 08, 09, 18 |
-| `multipart/alternative` de frontière `<frontière>_alt` : `text/plain` puis `text/html`, UTF-8, base64 | `SupMail_Capturer`, `Base64Utf8` | 07, 08 (texte seul : 09) |
+| `From`, `To`, `Cc`, `Subject`, `Date`, `Message-ID` reconstruits + `X-SupMail-Entetes: synthetiques`. Adresses en `"Nom" <adresse>` (nom entre guillemets s'il est en ASCII, mot encodé sinon ; `<adresse>` seule si le nom manque ou répète l'adresse), `To` et `Cc` tirés des destinataires (adresses SMTP), `Date` à la seconde (`PR_CLIENT_SUBMIT_TIME`, sinon `SentOn` ; absente sans date plausible, comme pour un brouillon). Sans adresse SMTP pour l'expéditeur : `From: "Nom" <>` et `X-SupMail-Expediteur: sans-adresse-smtp` | `EntetesSynthetiques`, `BoiteAuxLettres`, `AdresseSmtpExpediteur`, `ListeDestinataires`, `HeureEnvoi` | 09 ; sans `Date` : contrat |
+| `To` et `Cc` reconstruits pliés (CRLF + espace après chaque virgule) et plafonnés : chaque liste s'arrête avant l'adresse qui lui ferait passer 200 adresses ou 16 Ko (octets UTF-8 comptés large), et `X-SupMail-Destinataires: tronques` le signale | `ListeDestinataires`, `OctetsUtf8Max`, `EntetesSynthetiques` | contrat |
+| `X-SupMail-PJ-Ignoree: nom; raison=taille\|type\|erreur` | `PreparerPiece`, `PreparerInvitation`, `NoterIgnoree` | 09 |
+| `X-SupMail-Corps: indisponible` (e-mail chiffré : en-têtes seuls, aucune partie) | `EcrireMessage`, `LireCorps` | 18 |
+| `X-SupMail-Capture: 1`, `X-SupMail-Type: mail\|reunion`, `X-SupMail-Recu:` (UTC à la seconde, lu dans `PR_MESSAGE_DELIVERY_TIME`, sinon `ReceivedTime`). `X-SupMail-Recu` est absent quand l'année n'est pas plausible (Outlook met 4501 pour « aucune date ») ou que l'heure a plus d'un jour d'avance : l'intake prend alors l'heure de traitement | `SupMail_Capturer`, `HeureReception`, `HeureRemise`, `DateRfc5322` | 07, 08, 09, 18 ; sans `X-SupMail-Recu` : contrat |
+| `Content-Type: multipart/mixed; boundary="=_SupMail_<16 hex>"` | `EcrireMessage`, `Hexa` | 07, 08, 09, 18 |
+| `multipart/alternative` de frontière `<frontière>_alt` : `text/plain` puis `text/html`, UTF-8, base64 | `EcrireMessage`, `Base64Utf8` | 07, 08 (texte seul : 09) |
 | Pièce jointe : type MIME annoncé (`PR_ATTACH_MIME_TAG`, sinon d'après l'extension), `Content-Disposition: attachment\|inline; filename="…"` (mot encodé `=?UTF-8?B?…?=` si accents ; `inline` seulement si le HTML cite `cid:<id>` ou si Outlook cache la pièce), `Content-ID` s'il existe, base64 | `PreparerPiece`, `TypeSelonExtension`, `EcrirePiece`, `NomParametre`, `Base64Fichier` | 07 |
-| Élément Outlook joint (« Transférer comme pièce jointe ») : fichier `.msg` (format Outlook, pas RFC 822), nommé d'après son titre, en `application/vnd.ms-outlook` | `PreparerPiece`, `NomElementInclus` | aucune |
-| `invitation.ics` en `text/calendar; method=REQUEST; charset=utf-8` (invitation) ou `method=CANCEL` (annulation, `IPM.Schedule.Meeting.Canceled`) : c'est la classe du message Outlook qui fixe la méthode annoncée, la ligne `METHOD` du fichier peut différer | `PreparerInvitation`, `MethodeReunion`, `EcrirePiece` | 08 (invitation) |
+| Élément Outlook joint (« Transférer comme pièce jointe ») : rouvert depuis sa copie `.msg` (`OpenSharedItem`, fermé sans enregistrement) et réécrit par le même code que l'e-mail capturé, sans `X-SupMail-Capture`, `-Type` ni `-Recu`, dans une partie `message/rfc822` `<titre>.eml` en `8bit`. Un seul niveau : ses propres éléments joints restent des `.msg`. Les pièces qu'il n'a pas pu exporter sont signalées dans ses en-têtes et dans ceux de l'e-mail capturé, sous le nom `<titre>.eml/<pièce>` | `PreparerPiece`, `PreparerElementInclus`, `PreparerMessage`, `EcrireMessage`, `NomElementInclus` | contrat (la 19 est le même cas venu d'Outlook sur le web) |
+| Élément joint qui n'a pas pu être rouvert (erreur, ni e-mail ni réunion, trop gros, ou élément d'un élément joint) : fichier `.msg` (format Outlook, pas RFC 822), `<titre>.msg` en `application/vnd.ms-outlook`, base64 ; `capture.log` reçoit `element joint garde en .msg` | `PreparerPiece`, `NomElementInclus` | contrat |
+| `invitation.ics` en `text/calendar; method=REQUEST; charset=utf-8` (invitation) ou `method=CANCEL` (annulation, `IPM.Schedule.Meeting.Canceled`) : c'est la classe du message Outlook qui fixe la méthode annoncée, la ligne `METHOD` du fichier peut différer (souvent `PUBLISH`). Le futur analyseur `.ics` (F10) doit prendre la méthode du `Content-Type` dans un fichier de la macro | `PreparerInvitation`, `MethodeReunion`, `EcrirePiece` | 08 (invitation) |
 
 La fixture 18 est un e-mail chiffré dont Outlook n'a pas pu lire le corps, écrit à la main dans le
 format de la macro (pas encore vérifié sur un vrai e-mail chiffré) : l'analyseur pose
