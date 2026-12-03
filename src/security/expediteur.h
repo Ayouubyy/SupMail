@@ -9,14 +9,17 @@
  *      synthétiques de la macro, courrier interne) = pas d'information, jamais un échec.
  *   2. Domaines sosies : un domaine qui n'est pas de confiance mais en imite un. Les deux domaines
  *      sont d'abord ramenés à un « squelette » : labels « xn-- » décodés (Punycode), points IDNA
- *      (。．｡) changés en points, pleine chasse et lettres mathématiques ramenées à l'ASCII,
- *      accents retirés, lettres grecques et cyrilliques à l'apparence latine remplacées, caractères
- *      invisibles supprimés, minuscules, puis 0→o, 1/i→l, 5→s, rn→m, vv→w, cl→d. Le domaine imite
- *      le domaine de confiance t si :
+ *      (。．｡) changés en points, pleine chasse, lettres mathématiques, entourées, en exposant,
+ *      petites capitales, chiffres romains et ligatures ramenés à l'ASCII, accents retirés, lettres
+ *      grecques, cyrilliques, arméniennes et coptes à l'apparence latine remplacées, caractères
+ *      invisibles (tous les Default_Ignorable_Code_Point) supprimés, minuscules, puis 0→o, 1/i→l,
+ *      5→s, rn→m, vv→w, cl→d. Si des caractères non ASCII restent (aucune table ne les replie), un
+ *      second squelette, sans eux, est comparé de la même façon (sup⁥com.tn → supcom.tn). Le
+ *      domaine imite le domaine de confiance t si :
  *        - son squelette, ou celui de ses derniers labels, est celui de t (supc0m.tn, supсom.tn en
  *          cyrillique, etud.supc0m.tn) ;
- *        - il est à une distance de Levenshtein de 1 ou 2 de t, lui ou ses derniers labels
- *          (supcon.tn, sup-com.tn, mail.supcom.tm) ;
+ *        - il est à une distance de Levenshtein de 1 ou 2 de t, comptée en caractères et non en
+ *          octets, lui ou ses derniers labels (supcon.tn, sup-com.tn, mail.supcom.tm) ;
  *        - la « marque » de t (t sans son dernier label ni séparateurs : supcom) se trouve dans le
  *          domaine sans ses points ni tirets (supcom-tn.com, supcom.tn.evil.com, sup.com).
  *      Marque de moins de 4 caractères : seule l'égalité des squelettes compte ; de 4 ou 5 :

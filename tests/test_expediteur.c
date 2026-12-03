@@ -482,6 +482,43 @@ static void test_sosie_signales(void)
     VERIFIER_EGAL_ENTIER(sosie("supc\xCE\xBFm.tn"), 1);       /* ο grec à la place du o */
 }
 
+static void test_sosie_caracteres_non_replies(void)
+{
+    /* Vecteurs de la revue : invisibles absents de l'ancienne table, lettres de compatibilité. */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xE2\x81\xA5" "com.tn"), 1);          /* U+2065 */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xF0\x9D\x85\xB3" "com.tn"), 1);      /* U+1D173 */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xEF\xBF\xB0" "com.tn"), 1);          /* U+FFF0 */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xE2\x85\xBDom.tn"), 1);              /* ⅽ chiffre romain */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xE2\x85\xADOM.tn"), 1);              /* Ⅽ chiffre romain */
+    VERIFIER_EGAL_ENTIER(sosie("supc\xE1\xB4\x8Fm.tn"), 1);              /* ᴏ petite capitale */
+    VERIFIER_EGAL_ENTIER(sosie("\xEA\x9C\xB1upcom.tn"), 1);              /* ꜱ petite capitale */
+    VERIFIER_EGAL_ENTIER(sosie("supc\xD6\x85m.tn"), 1);                  /* օ arménien */
+    VERIFIER_EGAL_ENTIER(sosie("s\xD5\xBDpcom.tn"), 1);                  /* ս arménien */
+    VERIFIER_EGAL_ENTIER(sosie("supc\xE2\xB2\x9Fm.tn"), 1);              /* ⲟ copte */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xE2\x84\x82om.tn"), 1);              /* ℂ */
+    VERIFIER_EGAL_ENTIER(sosie("supco\xE2\x85\xBF.tn"), 1);              /* ⅿ */
+    VERIFIER_EGAL_ENTIER(sosie("supcom.t\xE2\x82\x99"), 1);              /* ₙ indice */
+    /* Caractère qu'aucune table ne replie : un seul caractère d'écart, quel que soit son
+     * encodage, et le domaine sans lui est celui de confiance. */
+    VERIFIER_EGAL_ENTIER(sosie("supc\xE0\xB4\xA0m.tn"), 1);              /* ഠ malayalam */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xE0\xB4\xA0" "com.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("sup\xF4\x8F\xBF\xBD" "com.tn"), 1);      /* U+10FFFD, 4 octets */
+    VERIFIER_EGAL_ENTIER(sosie("s\xE0\xB4\xA0u\xE0\xB4\xA0p\xE0\xB4\xA0" "com.tn"), 1);  /* trois insérés */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xE0\xB4\xA0" "com-tn.com"), 1);      /* marque coupée */
+    VERIFIER_EGAL_ENTIER(sosie("etud.sup\xE0\xB4\xA0" "com.tn"), 1);
+
+    /* Dans un e-mail : alerte domaine_sosie. */
+    ResultatExpediteur r;
+    ListeAlertes l;
+    verifier_eml("From: \"K. Trabelsi\" <k.trabelsi@sup\xE2\x81\xA5" "com.tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER(alerte(&l, "domaine_sosie") != NULL);
+    alertes_liberer(&l);
+    verifier_eml("From: <x@supc\xE1\xB4\x8Fm.tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    alertes_liberer(&l);
+}
+
 static void test_sosie_non_signales(void)
 {
     VERIFIER_EGAL_ENTIER(sosie("supcom.tn"), 0);
@@ -498,6 +535,9 @@ static void test_sosie_non_signales(void)
         "startup.com", "isetcom.tn", "tunisietelecom.tn", "utm.tn", "edu.tn", "linkedin.com",
         "coursera.org", "github.com", "ieee.org", "ooredoo.tn", "orange.tn", "mesrs.tn",
         "xn--bcher-kva.de", "xn--fiq228c.com", "localhost", "[10.0.0.1]", "a", ".", "..",
+        /* Domaines non latins : le squelette sans caractères non repliés n'en fait pas des sosies. */
+        "\xD9\x85\xD8\xAB\xD8\xA7\xD9\x84.tn", "xn--mgbh0fb.xn--kgbechtv",
+        "\xE4\xBE\x8B\xE5\xAD\x90.com", "\xD9\x85\xD8\xAB\xD8\xA7\xD9\x84.com.tn",
     };
     for (size_t i = 0; i < sizeof legitimes / sizeof legitimes[0]; i++) {
         int s = sosie(legitimes[i]);
@@ -1071,6 +1111,7 @@ void suite_expediteur(void)
     LANCER(test_auth_absent);
     LANCER(test_domaine_confiance);
     LANCER(test_sosie_signales);
+    LANCER(test_sosie_caracteres_non_replies);
     LANCER(test_sosie_non_signales);
     LANCER(test_sosie_liste_configuree);
     LANCER(test_sosie_domaines_longs);

@@ -465,11 +465,15 @@ typedef struct {
     const char *repli;      /* "" : caractère invisible, supprimé */
 } Repli;
 
-/* Points de code non ASCII qui imitent un texte ASCII (accents retirés, lettres grecques et
- * cyrilliques à l'apparence latine, espaces, tirets, guillemets) ou qui ne se voient pas. Triés. */
+/* Points de code non ASCII qui imitent un texte ASCII (accents retirés, lettres de compatibilité,
+ * petites capitales, lettres grecques, cyrilliques, arméniennes et coptes à l'apparence latine,
+ * espaces, tirets, guillemets) ou qui ne se voient pas (tous les Default_Ignorable_Code_Point).
+ * Triés, sans chevauchement. Un caractère absent de la table n'échappe pas pour autant aux
+ * contrôles : la distance se compte en caractères, et les domaines sont aussi comparés sans eux. */
 static const Repli REPLIS[] = {
-    { 0x00A0, 0x00A0, " " },  { 0x00AB, 0x00AB, "\"" }, { 0x00AD, 0x00AD, "" },
-    { 0x00B4, 0x00B4, "'" },  { 0x00B7, 0x00B7, " " },  { 0x00BB, 0x00BB, "\"" },
+    { 0x00A0, 0x00A0, " " },  { 0x00AA, 0x00AA, "a" },  { 0x00AB, 0x00AB, "\"" },
+    { 0x00AD, 0x00AD, "" },   { 0x00B4, 0x00B4, "'" },  { 0x00B7, 0x00B7, " " },
+    { 0x00BA, 0x00BA, "o" },  { 0x00BB, 0x00BB, "\"" },
     { 0x00C0, 0x00C5, "a" },  { 0x00C6, 0x00C6, "ae" }, { 0x00C7, 0x00C7, "c" },
     { 0x00C8, 0x00CB, "e" },  { 0x00CC, 0x00CF, "i" },  { 0x00D0, 0x00D0, "d" },
     { 0x00D1, 0x00D1, "n" },  { 0x00D2, 0x00D6, "o" },  { 0x00D8, 0x00D8, "o" },
@@ -486,10 +490,37 @@ static const Repli REPLIS[] = {
     { 0x014C, 0x0151, "o" },  { 0x0152, 0x0153, "oe" }, { 0x0154, 0x0159, "r" },
     { 0x015A, 0x0161, "s" },  { 0x0162, 0x0167, "t" },  { 0x0168, 0x0173, "u" },
     { 0x0174, 0x0175, "w" },  { 0x0176, 0x0178, "y" },  { 0x0179, 0x017E, "z" },
-    { 0x017F, 0x017F, "s" },  { 0x0180, 0x0180, "b" },  { 0x01C0, 0x01C0, "l" },
-    { 0x0237, 0x0237, "j" },  { 0x0251, 0x0251, "a" },  { 0x0261, 0x0261, "g" },
-    { 0x0269, 0x026A, "i" },  { 0x0274, 0x0274, "n" },  { 0x028F, 0x028F, "y" },
-    { 0x029F, 0x029F, "l" },  { 0x02BC, 0x02BC, "'" },
+    { 0x017F, 0x017F, "s" },  { 0x0180, 0x0183, "b" },  { 0x0187, 0x0188, "c" },
+    { 0x0189, 0x018C, "d" },  { 0x0191, 0x0192, "f" },  { 0x0193, 0x0193, "g" },
+    { 0x0197, 0x0197, "i" },  { 0x0198, 0x0199, "k" },  { 0x019A, 0x019A, "l" },
+    { 0x019D, 0x019E, "n" },  { 0x019F, 0x01A1, "o" },  { 0x01A4, 0x01A5, "p" },
+    { 0x01AB, 0x01AE, "t" },  { 0x01AF, 0x01B0, "u" },  { 0x01B2, 0x01B2, "v" },
+    { 0x01B3, 0x01B4, "y" },  { 0x01B5, 0x01B6, "z" },  { 0x01C0, 0x01C0, "l" },
+    { 0x01C4, 0x01C6, "dz" }, { 0x01C7, 0x01C9, "lj" }, { 0x01CA, 0x01CC, "nj" },
+    { 0x01CD, 0x01CE, "a" },  { 0x01CF, 0x01D0, "i" },  { 0x01D1, 0x01D2, "o" },
+    { 0x01D3, 0x01DC, "u" },  { 0x01DD, 0x01DD, "e" },  { 0x01DE, 0x01E1, "a" },
+    { 0x01E2, 0x01E3, "ae" }, { 0x01E4, 0x01E7, "g" },  { 0x01E8, 0x01E9, "k" },
+    { 0x01EA, 0x01ED, "o" },  { 0x01F0, 0x01F0, "j" },  { 0x01F1, 0x01F3, "dz" },
+    { 0x01F4, 0x01F5, "g" },  { 0x01F8, 0x01F9, "n" },  { 0x01FA, 0x01FB, "a" },
+    { 0x01FC, 0x01FD, "ae" }, { 0x01FE, 0x01FF, "o" },  { 0x0200, 0x0203, "a" },
+    { 0x0204, 0x0207, "e" },  { 0x0208, 0x020B, "i" },  { 0x020C, 0x020F, "o" },
+    { 0x0210, 0x0213, "r" },  { 0x0214, 0x0217, "u" },  { 0x0218, 0x0219, "s" },
+    { 0x021A, 0x021B, "t" },  { 0x021E, 0x021F, "h" },  { 0x0226, 0x0227, "a" },
+    { 0x0228, 0x0229, "e" },  { 0x022A, 0x0231, "o" },  { 0x0232, 0x0233, "y" },
+    { 0x0237, 0x0237, "j" },
+    /* Alphabet phonétique, lettres modificatives */
+    { 0x0251, 0x0251, "a" },  { 0x0253, 0x0253, "b" },  { 0x0254, 0x0254, "o" },
+    { 0x0256, 0x0257, "d" },  { 0x025B, 0x025B, "e" },  { 0x0260, 0x0262, "g" },
+    { 0x0266, 0x0266, "h" },  { 0x0268, 0x026A, "i" },  { 0x026B, 0x026D, "l" },
+    { 0x0271, 0x0271, "m" },  { 0x0272, 0x0274, "n" },  { 0x0275, 0x0275, "o" },
+    { 0x027C, 0x027E, "r" },  { 0x0280, 0x0280, "r" },  { 0x0282, 0x0282, "s" },
+    { 0x0288, 0x0288, "t" },  { 0x0289, 0x0289, "u" },  { 0x028B, 0x028B, "v" },
+    { 0x028F, 0x028F, "y" },  { 0x0290, 0x0291, "z" },  { 0x0299, 0x0299, "b" },
+    { 0x029C, 0x029C, "h" },  { 0x029D, 0x029D, "j" },  { 0x029F, 0x029F, "l" },
+    { 0x02B0, 0x02B0, "h" },  { 0x02B2, 0x02B2, "j" },  { 0x02B3, 0x02B3, "r" },
+    { 0x02B7, 0x02B7, "w" },  { 0x02B8, 0x02B8, "y" },  { 0x02B9, 0x02B9, "'" },
+    { 0x02BA, 0x02BA, "\"" }, { 0x02BB, 0x02BC, "'" },  { 0x02E1, 0x02E1, "l" },
+    { 0x02E2, 0x02E2, "s" },  { 0x02E3, 0x02E3, "x" },
     /* Diacritiques combinants */
     { 0x0300, 0x036F, "" },
     /* Grec */
@@ -522,17 +553,105 @@ static const Repli REPLIS[] = {
     { 0x0458, 0x0458, "j" },  { 0x04AE, 0x04AF, "y" },  { 0x04BA, 0x04BB, "h" },
     { 0x04C0, 0x04C0, "l" },  { 0x04CF, 0x04CF, "l" },  { 0x0501, 0x0501, "d" },
     { 0x051A, 0x051B, "q" },  { 0x051C, 0x051D, "w" },
-    /* Invisibles, espaces, tirets, guillemets, points */
+    /* Arménien */
+    { 0x054D, 0x054D, "u" },  { 0x0555, 0x0555, "o" },  { 0x0561, 0x0561, "w" },
+    { 0x0563, 0x0563, "q" },  { 0x0566, 0x0566, "q" },  { 0x0570, 0x0570, "h" },
+    { 0x0578, 0x0578, "n" },  { 0x057C, 0x057C, "n" },  { 0x057D, 0x057D, "u" },
+    { 0x0581, 0x0581, "g" },  { 0x0585, 0x0585, "o" },
     { 0x061C, 0x061C, "" },   { 0x115F, 0x1160, "" },   { 0x17B4, 0x17B5, "" },
-    { 0x180B, 0x180F, "" },   { 0x2000, 0x200A, " " },  { 0x200B, 0x200F, "" },
-    { 0x2010, 0x2015, "-" },  { 0x2018, 0x201B, "'" },  { 0x201C, 0x201F, "\"" },
-    { 0x2022, 0x2022, " " },  { 0x2024, 0x2024, "." },  { 0x2026, 0x2026, "..." },
-    { 0x2028, 0x202E, "" },   { 0x202F, 0x202F, " " },  { 0x205F, 0x205F, " " },
-    { 0x2060, 0x2064, "" },   { 0x2066, 0x206F, "" },   { 0x2212, 0x2212, "-" },
+    { 0x180B, 0x180F, "" },
+    /* Petites capitales, lettres modificatives et barrées (extensions phonétiques) */
+    { 0x1D00, 0x1D00, "a" },  { 0x1D01, 0x1D02, "ae" }, { 0x1D03, 0x1D03, "b" },
+    { 0x1D04, 0x1D04, "c" },  { 0x1D05, 0x1D06, "d" },  { 0x1D07, 0x1D07, "e" },
+    { 0x1D09, 0x1D09, "i" },  { 0x1D0A, 0x1D0A, "j" },  { 0x1D0B, 0x1D0B, "k" },
+    { 0x1D0C, 0x1D0C, "l" },  { 0x1D0D, 0x1D0D, "m" },  { 0x1D0E, 0x1D0E, "n" },
+    { 0x1D0F, 0x1D13, "o" },  { 0x1D14, 0x1D14, "oe" }, { 0x1D15, 0x1D15, "ou" },
+    { 0x1D16, 0x1D17, "o" },  { 0x1D18, 0x1D18, "p" },  { 0x1D19, 0x1D1A, "r" },
+    { 0x1D1B, 0x1D1B, "t" },  { 0x1D1C, 0x1D1E, "u" },  { 0x1D1F, 0x1D1F, "m" },
+    { 0x1D20, 0x1D20, "v" },  { 0x1D21, 0x1D21, "w" },  { 0x1D22, 0x1D22, "z" },
+    { 0x1D26, 0x1D26, "r" },  { 0x1D28, 0x1D28, "n" },  { 0x1D29, 0x1D29, "p" },
+    { 0x1D2C, 0x1D2C, "a" },  { 0x1D2D, 0x1D2D, "ae" }, { 0x1D2E, 0x1D2E, "b" },
+    { 0x1D30, 0x1D30, "d" },  { 0x1D31, 0x1D31, "e" },  { 0x1D33, 0x1D33, "g" },
+    { 0x1D34, 0x1D34, "h" },  { 0x1D35, 0x1D35, "i" },  { 0x1D36, 0x1D36, "j" },
+    { 0x1D37, 0x1D37, "k" },  { 0x1D38, 0x1D38, "l" },  { 0x1D39, 0x1D39, "m" },
+    { 0x1D3A, 0x1D3A, "n" },  { 0x1D3C, 0x1D3C, "o" },  { 0x1D3E, 0x1D3E, "p" },
+    { 0x1D3F, 0x1D3F, "r" },  { 0x1D40, 0x1D40, "t" },  { 0x1D41, 0x1D41, "u" },
+    { 0x1D42, 0x1D42, "w" },  { 0x1D43, 0x1D43, "a" },  { 0x1D47, 0x1D47, "b" },
+    { 0x1D48, 0x1D48, "d" },  { 0x1D49, 0x1D49, "e" },  { 0x1D4D, 0x1D4D, "g" },
+    { 0x1D4F, 0x1D4F, "k" },  { 0x1D50, 0x1D50, "m" },  { 0x1D52, 0x1D52, "o" },
+    { 0x1D56, 0x1D56, "p" },  { 0x1D57, 0x1D57, "t" },  { 0x1D58, 0x1D58, "u" },
+    { 0x1D5B, 0x1D5B, "v" },  { 0x1D62, 0x1D62, "i" },  { 0x1D63, 0x1D63, "r" },
+    { 0x1D64, 0x1D64, "u" },  { 0x1D65, 0x1D65, "v" },  { 0x1D6C, 0x1D6C, "b" },
+    { 0x1D6D, 0x1D6D, "d" },  { 0x1D6E, 0x1D6E, "f" },  { 0x1D6F, 0x1D6F, "m" },
+    { 0x1D70, 0x1D70, "n" },  { 0x1D71, 0x1D71, "p" },  { 0x1D72, 0x1D73, "r" },
+    { 0x1D74, 0x1D74, "s" },  { 0x1D75, 0x1D75, "t" },  { 0x1D76, 0x1D76, "z" },
+    { 0x1D7B, 0x1D7B, "i" },  { 0x1D7D, 0x1D7D, "p" },  { 0x1D7E, 0x1D7E, "u" },
+    { 0x1D80, 0x1D80, "b" },  { 0x1D81, 0x1D81, "d" },  { 0x1D82, 0x1D82, "f" },
+    { 0x1D83, 0x1D83, "g" },  { 0x1D84, 0x1D84, "k" },  { 0x1D85, 0x1D85, "l" },
+    { 0x1D86, 0x1D86, "m" },  { 0x1D87, 0x1D87, "n" },  { 0x1D88, 0x1D88, "p" },
+    { 0x1D89, 0x1D89, "r" },  { 0x1D8A, 0x1D8A, "s" },  { 0x1D8C, 0x1D8C, "v" },
+    { 0x1D8D, 0x1D8D, "x" },  { 0x1D8E, 0x1D8E, "z" },
+    /* Latin étendu additionnel : lettres à points, crochets, tildes… */
+    { 0x1E00, 0x1E01, "a" },  { 0x1E02, 0x1E07, "b" },  { 0x1E08, 0x1E09, "c" },
+    { 0x1E0A, 0x1E13, "d" },  { 0x1E14, 0x1E1D, "e" },  { 0x1E1E, 0x1E1F, "f" },
+    { 0x1E20, 0x1E21, "g" },  { 0x1E22, 0x1E2B, "h" },  { 0x1E2C, 0x1E2F, "i" },
+    { 0x1E30, 0x1E35, "k" },  { 0x1E36, 0x1E3D, "l" },  { 0x1E3E, 0x1E43, "m" },
+    { 0x1E44, 0x1E4B, "n" },  { 0x1E4C, 0x1E53, "o" },  { 0x1E54, 0x1E57, "p" },
+    { 0x1E58, 0x1E5F, "r" },  { 0x1E60, 0x1E69, "s" },  { 0x1E6A, 0x1E71, "t" },
+    { 0x1E72, 0x1E7B, "u" },  { 0x1E7C, 0x1E7F, "v" },  { 0x1E80, 0x1E89, "w" },
+    { 0x1E8A, 0x1E8D, "x" },  { 0x1E8E, 0x1E8F, "y" },  { 0x1E90, 0x1E95, "z" },
+    { 0x1E96, 0x1E96, "h" },  { 0x1E97, 0x1E97, "t" },  { 0x1E98, 0x1E98, "w" },
+    { 0x1E99, 0x1E99, "y" },  { 0x1E9A, 0x1E9A, "a" },  { 0x1E9B, 0x1E9D, "s" },
+    { 0x1E9E, 0x1E9E, "ss" }, { 0x1EA0, 0x1EB7, "a" },  { 0x1EB8, 0x1EC7, "e" },
+    { 0x1EC8, 0x1ECB, "i" },  { 0x1ECC, 0x1EE3, "o" },  { 0x1EE4, 0x1EF1, "u" },
+    { 0x1EF2, 0x1EF9, "y" },
+    /* Invisibles, espaces, tirets, guillemets, points */
+    { 0x2000, 0x200A, " " },  { 0x200B, 0x200F, "" },   { 0x2010, 0x2015, "-" },
+    { 0x2018, 0x201B, "'" },  { 0x201C, 0x201F, "\"" }, { 0x2022, 0x2022, " " },
+    { 0x2024, 0x2024, "." },  { 0x2026, 0x2026, "..." }, { 0x2028, 0x202E, "" },
+    { 0x202F, 0x202F, " " },  { 0x205F, 0x205F, " " },  { 0x2060, 0x206F, "" },
+    /* Exposants et indices (lettres ; les chiffres sont repliés à part) */
+    { 0x2071, 0x2071, "i" },  { 0x207F, 0x207F, "n" },  { 0x2090, 0x2090, "a" },
+    { 0x2091, 0x2091, "e" },  { 0x2092, 0x2092, "o" },  { 0x2093, 0x2093, "x" },
+    { 0x2095, 0x2095, "h" },  { 0x2096, 0x2096, "k" },  { 0x2097, 0x2097, "l" },
+    { 0x2098, 0x2098, "m" },  { 0x2099, 0x2099, "n" },  { 0x209A, 0x209A, "p" },
+    { 0x209B, 0x209B, "s" },  { 0x209C, 0x209C, "t" },
+    /* Symboles de type lettre */
+    { 0x2100, 0x2100, "a/c" }, { 0x2101, 0x2101, "a/s" }, { 0x2102, 0x2102, "c" },
+    { 0x2105, 0x2105, "c/o" }, { 0x2106, 0x2106, "c/u" }, { 0x2107, 0x2107, "e" },
+    { 0x210A, 0x210A, "g" },  { 0x210B, 0x210F, "h" },  { 0x2110, 0x2111, "i" },
+    { 0x2112, 0x2113, "l" },  { 0x2115, 0x2115, "n" },  { 0x2116, 0x2116, "no" },
+    { 0x2119, 0x2119, "p" },  { 0x211A, 0x211A, "q" },  { 0x211B, 0x211D, "r" },
+    { 0x2120, 0x2120, "sm" }, { 0x2121, 0x2121, "tel" }, { 0x2122, 0x2122, "tm" },
+    { 0x2124, 0x2124, "z" },  { 0x2128, 0x2128, "z" },  { 0x212A, 0x212A, "k" },
+    { 0x212B, 0x212B, "a" },  { 0x212C, 0x212C, "b" },  { 0x212D, 0x212D, "c" },
+    { 0x212E, 0x2130, "e" },  { 0x2131, 0x2131, "f" },  { 0x2133, 0x2133, "m" },
+    { 0x2134, 0x2134, "o" },  { 0x2139, 0x2139, "i" },  { 0x213D, 0x213D, "y" },
+    { 0x2145, 0x2146, "d" },  { 0x2147, 0x2147, "e" },  { 0x2148, 0x2148, "i" },
+    { 0x2149, 0x2149, "j" },  { 0x2212, 0x2212, "-" },  { 0x2800, 0x2800, " " },
+    /* Latin étendu C, copte */
+    { 0x2C60, 0x2C62, "l" },  { 0x2C63, 0x2C63, "p" },  { 0x2C64, 0x2C64, "r" },
+    { 0x2C65, 0x2C65, "a" },  { 0x2C66, 0x2C66, "t" },  { 0x2C67, 0x2C68, "h" },
+    { 0x2C69, 0x2C6A, "k" },  { 0x2C6B, 0x2C6C, "z" },  { 0x2C71, 0x2C71, "v" },
+    { 0x2C72, 0x2C73, "w" },  { 0x2C74, 0x2C74, "v" },  { 0x2C7C, 0x2C7C, "j" },
+    { 0x2C7D, 0x2C7D, "v" },  { 0x2C9E, 0x2C9F, "o" },  { 0x2CA2, 0x2CA3, "p" },
+    { 0x2CA4, 0x2CA5, "c" },
     { 0x3000, 0x3000, " " },  { 0x3002, 0x3002, "." },  { 0x3164, 0x3164, "" },
+    /* Latin étendu D */
+    { 0xA730, 0xA730, "f" },  { 0xA731, 0xA731, "s" },  { 0xA740, 0xA741, "k" },
+    { 0xA748, 0xA749, "l" },  { 0xA750, 0xA755, "p" },  { 0xA756, 0xA759, "q" },
+    { 0xA75E, 0xA75F, "v" },  { 0xA7AE, 0xA7AE, "i" },
+    /* Ligatures latines */
+    { 0xFB00, 0xFB00, "ff" }, { 0xFB01, 0xFB01, "fi" }, { 0xFB02, 0xFB02, "fl" },
+    { 0xFB03, 0xFB03, "ffi" }, { 0xFB04, 0xFB04, "ffl" }, { 0xFB05, 0xFB06, "st" },
     { 0xFE00, 0xFE0F, "" },   { 0xFE63, 0xFE63, "-" },  { 0xFEFF, 0xFEFF, "" },
-    { 0xFF61, 0xFF61, "." },  { 0xFFA0, 0xFFA0, "" },   { 0x1BCA0, 0x1BCA3, "" },
-    { 0xE0000, 0xE0FFF, "" },
+    { 0xFF61, 0xFF61, "." },  { 0xFFA0, 0xFFA0, "" },   { 0xFFF0, 0xFFFB, "" },
+    { 0x1BCA0, 0x1BCA3, "" }, { 0x1D173, 0x1D17A, "" }, { 0xE0000, 0xE0FFF, "" },
+};
+
+/* Chiffres romains U+2160–216F (et leurs minuscules U+2170–217F), dans l'ordre. */
+static const char *const ROMAINS[16] = {
+    "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "l", "c", "d", "m"
 };
 
 /* Repli d'un point de code de la table, NULL s'il n'y est pas. */
@@ -551,10 +670,15 @@ static const char *repli_table(uint32_t c)
     return NULL;
 }
 
-/* Ajoute à out la forme repliée du point c : pleine chasse et lettres ou chiffres mathématiques
- * ramenés à l'ASCII, ASCII en minuscules, puis table REPLIS ; tout autre point est gardé tel quel. */
+/* Ajoute à out la forme repliée du point c : pleine chasse, lettres ou chiffres mathématiques,
+ * entourés, encadrés, en exposant ou en indice, chiffres romains ramenés à l'ASCII, ASCII en
+ * minuscules, puis table REPLIS ; tout autre point est gardé tel quel. */
 static void ajouter_replie(Chaine *out, uint32_t c)
 {
+    if (c >= 0x2160 && c <= 0x217F) {
+        chaine_ajouter_texte(out, ROMAINS[(c - 0x2160) % 16]);
+        return;
+    }
     if (c >= 0xFF01 && c <= 0xFF5E) {
         c -= 0xFEE0;
     } else if (c >= 0x1D400 && c <= 0x1D6A3) {
@@ -562,6 +686,23 @@ static void ajouter_replie(Chaine *out, uint32_t c)
         c = 'a' + (r < 26 ? r : r - 26);
     } else if (c >= 0x1D7CE && c <= 0x1D7FF) {
         c = '0' + (c - 0x1D7CE) % 10;
+    } else if (c >= 0x249C && c <= 0x24E9) {             /* ⒜, Ⓐ, ⓐ : trois alphabets */
+        c = 'a' + (c - 0x249C) % 26;
+    } else if ((c >= 0x1F130 && c <= 0x1F149) || (c >= 0x1F150 && c <= 0x1F169)
+               || (c >= 0x1F170 && c <= 0x1F189)) {       /* 🄰, 🅐, 🅰 */
+        c = 'a' + (c - 0x1F130) % 32;
+    } else if (c >= 0x1F1E6 && c <= 0x1F1FF) {            /* indicateurs régionaux 🇦 */
+        c = 'a' + (c - 0x1F1E6);
+    } else if (c == 0xB9) {
+        c = '1';
+    } else if (c == 0xB2 || c == 0xB3) {
+        c = '0' + (c - 0xB0);
+    } else if (c == 0x2070 || (c >= 0x2074 && c <= 0x2079)) {
+        c = '0' + (c - 0x2070);
+    } else if (c >= 0x2080 && c <= 0x2089) {
+        c = '0' + (c - 0x2080);
+    } else if (c == 0x24EA) {
+        c = '0';
     }
     if (c < 0x80) {
         chaine_ajouter_octet(out, (unsigned char)minuscule((char)c));
@@ -667,13 +808,26 @@ static void ajouter_sans_separateurs(Chaine *out, const char *s, size_t lg)
             chaine_ajouter_octet(out, (unsigned char)s[i]);
 }
 
-/* a et b (chaînes de longueurs la et lb) sont-ils à une distance de 1 à seuil ? */
+/* Nombre de caractères de s[0..lg), UTF-8 valide (un squelette est réencodé par utf8_encoder) :
+ * les octets de suite ne comptent pas. */
+static size_t compter_caracteres(const char *s, size_t lg)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < lg; i++)
+        n += ((unsigned char)s[i] & 0xC0u) != 0x80u;
+    return n;
+}
+
+/* a et b (chaînes terminées par NUL, de longueurs la et lb octets) sont-ils à une distance de 1 à
+ * seuil ? La distance se compte en caractères : un caractère non replié, quel que soit le nombre
+ * de ses octets, n'est qu'une substitution ou une insertion. */
 static int proches(const char *a, size_t la, const char *b, size_t lb, size_t seuil)
 {
-    size_t ecart = la > lb ? la - lb : lb - la;
-    if (ecart > seuil || la > LEVENSHTEIN_MAX || lb > LEVENSHTEIN_MAX)
+    size_t na = compter_caracteres(a, la), nb = compter_caracteres(b, lb);
+    size_t ecart = na > nb ? na - nb : nb - na;
+    if (ecart > seuil || na > LEVENSHTEIN_MAX || nb > LEVENSHTEIN_MAX)
         return 0;
-    size_t d = levenshtein(a, b);
+    size_t d = levenshtein_utf8(a, b);
     return d >= 1 && d <= seuil;
 }
 
@@ -700,6 +854,54 @@ static int imite_squelette(const char *d, size_t ld, const char *d_sep, const ch
     return lm >= MARQUE_MIN_INCLUSION && strstr(d_sep, marque) != NULL;
 }
 
+/* Squelette d'un domaine examiné : le squelette lui-même (s), et le même sans points, tirets ni
+ * soulignés (sep). */
+typedef struct {
+    Chaine s, sep;
+} Squelette;
+
+static void squelette_init(Squelette *q)
+{
+    chaine_init(&q->s);
+    chaine_init(&q->sep);
+}
+
+static void squelette_liberer(Squelette *q)
+{
+    chaine_liberer(&q->s);
+    chaine_liberer(&q->sep);
+}
+
+/* Remplit q->sep d'après q->s. SM_OK ou SM_ERR_MEMOIRE. */
+static int squelette_separer(Squelette *q)
+{
+    ajouter_sans_separateurs(&q->sep, q->s.donnees, q->s.taille);
+    return (q->s.echec || q->sep.echec) ? SM_ERR_MEMOIRE : SM_OK;
+}
+
+/* Le squelette a-t-il un caractère que rien n'a replié (octet hors ASCII) ? */
+static int a_non_replie(const Chaine *s)
+{
+    for (size_t i = 0; i < s->taille; i++)
+        if ((unsigned char)s->donnees[i] >= 0x80)
+            return 1;
+    return 0;
+}
+
+/* Squelette ASCII de sd dans q : sd sans ses caractères non repliés (« sup⁥com.tn », « supⅽom.tn »
+ * sans table → « supcom.tn », « supom.tn »), puis les sosies ASCII à nouveau, car le retrait peut
+ * rapprocher deux lettres (r…n → rn → m). SM_OK ou SM_ERR_MEMOIRE. */
+static int squelette_ascii(const Chaine *sd, Squelette *q)
+{
+    for (size_t i = 0; i < sd->taille; i++)
+        if ((unsigned char)sd->donnees[i] < 0x80)
+            chaine_ajouter_octet(&q->s, (unsigned char)sd->donnees[i]);
+    if (q->s.echec)
+        return SM_ERR_MEMOIRE;
+    replier_ascii(&q->s);
+    return squelette_separer(q);
+}
+
 int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, size_t *imite)
 {
     ConfigExpediteur defaut;
@@ -712,18 +914,22 @@ int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, siz
     if (n == 0 || d[0] == '[' || nb_domaines(c) == 0 || expediteur_domaine_confiance(domaine, c))
         return 0;   /* rien, littéral [adresse IP], aucune liste, ou domaine de confiance */
 
-    Chaine sd, sd_sep, st, marque;
-    chaine_init(&sd);
-    chaine_init(&sd_sep);
+    /* Deux squelettes du domaine : le squelette complet, et, s'il garde des caractères que la
+     * table ne replie pas, le même sans eux. Chacun est comparé à chaque domaine de confiance. */
+    Squelette qd[2];
+    squelette_init(&qd[0]);
+    squelette_init(&qd[1]);
+    size_t nb_squelettes = 1;
+    Chaine st, marque;
     chaine_init(&st);
     chaine_init(&marque);
-    int res = squelette_domaine(d, n, &sd) == SM_OK ? 0 : -1;
-    if (res == 0) {
-        ajouter_sans_separateurs(&sd_sep, sd.donnees, sd.taille);
-        if (sd_sep.echec)
+    int res = squelette_domaine(d, n, &qd[0].s) == SM_OK && squelette_separer(&qd[0]) == SM_OK ? 0 : -1;
+    if (res == 0 && a_non_replie(&qd[0].s)) {
+        nb_squelettes = 2;
+        if (squelette_ascii(&qd[0].s, &qd[1]) != SM_OK)
             res = -1;
     }
-    for (size_t i = 0; res == 0 && sd.taille > 0 && i < nb_domaines(c); i++) {
+    for (size_t i = 0; res == 0 && qd[0].s.taille > 0 && i < nb_domaines(c); i++) {
         size_t nt;
         const char *t = rogner_domaine(c->domaines_confiance[i], &nt);
         if (nt == 0 || nt > DOMAINE_MAX)
@@ -741,15 +947,19 @@ int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, siz
             res = -1;
             break;
         }
-        if (st.taille > 0 && imite_squelette(sd.donnees, sd.taille, sd_sep.donnees, st.donnees,
-                                             st.taille, marque.donnees, marque.taille)) {
-            res = 1;
-            if (imite != NULL)
-                *imite = i;
+        for (size_t k = 0; st.taille > 0 && res == 0 && k < nb_squelettes; k++) {
+            const Squelette *q = &qd[k];
+            if (q->s.taille > 0 && imite_squelette(q->s.donnees, q->s.taille, q->sep.donnees,
+                                                   st.donnees, st.taille, marque.donnees,
+                                                   marque.taille)) {
+                res = 1;
+                if (imite != NULL)
+                    *imite = i;
+            }
         }
     }
-    chaine_liberer(&sd);
-    chaine_liberer(&sd_sep);
+    squelette_liberer(&qd[0]);
+    squelette_liberer(&qd[1]);
     chaine_liberer(&st);
     chaine_liberer(&marque);
     return res;
