@@ -1029,9 +1029,10 @@ const char *extraction_formule_injection(const char *texte)
 #define TAILLE_PX      1
 #define TAILLE_FACTEUR 2
 
-#define SEUIL_POLICE_PX    2.0      /* police plus petite : texte caché */
+#define SEUIL_POLICE_PX    3.0      /* police plus petite : texte caché */
+#define SEUIL_BOITE_PX     2.0      /* boîte au plus aussi haute ou large, sans débordement */
 #define SEUIL_OPACITE      0.1
-#define SEUIL_HORS_ECRAN (-500.0)   /* px : text-indent, left, top */
+#define SEUIL_HORS_ECRAN (-500.0)   /* px : text-indent, left, top, margin-left, margin-top */
 #define ECART_COULEUR      16       /* écart maximal par composante pour « même couleur » */
 
 /* Style déclaré (règles et attribut style) : NON_DEFINI = pas de déclaration. */
@@ -1040,10 +1041,14 @@ typedef struct {
     signed char visibilite_cachee;
     signed char mso_cache;
     signed char opacite_nulle;
+    /* « nulle » : SEUIL_BOITE_PX au plus */
     signed char hauteur_nulle, hauteur_max_nulle, largeur_nulle, largeur_max_nulle;
     signed char debordement_cache;
     signed char retrait_hors_ecran;           /* text-indent */
     signed char gauche_hors_ecran, haut_hors_ecran;
+    signed char marge_gauche_hors_ecran, marge_haut_hors_ecran;
+    signed char decoupe_vide;                 /* clip: rect() vide */
+    signed char echelle_nulle;                /* transform: scale(0) */
     signed char positionne;                   /* position absolute, fixed ou relative */
     signed char taille_type;                  /* NON_DEFINI, TAILLE_PX, TAILLE_FACTEUR */
     double      taille;
@@ -1057,6 +1062,8 @@ static void style_vide(Style *s)
     s->hauteur_nulle = s->hauteur_max_nulle = s->largeur_nulle = s->largeur_max_nulle = NON_DEFINI;
     s->debordement_cache = s->retrait_hors_ecran = NON_DEFINI;
     s->gauche_hors_ecran = s->haut_hors_ecran = s->positionne = s->taille_type = NON_DEFINI;
+    s->marge_gauche_hors_ecran = s->marge_haut_hors_ecran = NON_DEFINI;
+    s->decoupe_vide = s->echelle_nulle = NON_DEFINI;
     s->taille = 0;
     s->couleur = s->fond = COULEUR_ABSENTE;
 }
@@ -1067,7 +1074,8 @@ static void style_fusionner(Style *d, const Style *s)
     FUSION(display_none); FUSION(visibilite_cachee); FUSION(mso_cache); FUSION(opacite_nulle);
     FUSION(hauteur_nulle); FUSION(hauteur_max_nulle); FUSION(largeur_nulle); FUSION(largeur_max_nulle);
     FUSION(debordement_cache); FUSION(retrait_hors_ecran); FUSION(gauche_hors_ecran);
-    FUSION(haut_hors_ecran); FUSION(positionne);
+    FUSION(haut_hors_ecran); FUSION(positionne); FUSION(marge_gauche_hors_ecran);
+    FUSION(marge_haut_hors_ecran); FUSION(decoupe_vide); FUSION(echelle_nulle);
 #undef FUSION
     if (s->taille_type != NON_DEFINI) {
         d->taille_type = s->taille_type;
@@ -1088,6 +1096,8 @@ static int style_utile(const Style *s)
         || s->debordement_cache != NON_DEFINI || s->retrait_hors_ecran != NON_DEFINI
         || s->gauche_hors_ecran != NON_DEFINI || s->haut_hors_ecran != NON_DEFINI
         || s->positionne != NON_DEFINI || s->taille_type != NON_DEFINI
+        || s->marge_gauche_hors_ecran != NON_DEFINI || s->marge_haut_hors_ecran != NON_DEFINI
+        || s->decoupe_vide != NON_DEFINI || s->echelle_nulle != NON_DEFINI
         || s->couleur != COULEUR_ABSENTE || s->fond != COULEUR_ABSENTE;
 }
 
@@ -1400,6 +1410,81 @@ static int32_t lire_fond(const char *v, size_t n)
     return COULEUR_ABSENTE;
 }
 
+/* Mot suivant de v[*i..n) (séparé par des blancs ou des virgules) : *debut et sa longueur, 0 s'il
+ * n'y en a plus. */
+static size_t mot_suivant(const char *v, size_t n, size_t *i, size_t *debut)
+{
+    while (*i < n && (est_blanc_ascii(v[*i]) || v[*i] == ','))
+        (*i)++;
+    *debut = *i;
+    while (*i < n && !est_blanc_ascii(v[*i]) && v[*i] != ',')
+        (*i)++;
+    return *i - *debut;
+}
+
+/* margin: haut [droite [bas [gauche]]] : le haut et la gauche loin hors de l'écran. */
+static void lire_marges(const char *v, size_t n, Style *s)
+{
+    double val[4], px, facteur;
+    int nb = 0;
+    size_t i = 0, debut, lg;
+    while (nb < 4 && (lg = mot_suivant(v, n, &i, &debut)) > 0)
+        val[nb++] = lire_longueur(v + debut, lg, &px, &facteur) ? px : 0;   /* auto : 0 */
+    if (nb == 0 || mot_suivant(v, n, &i, &debut) > 0)
+        return;                                    /* vide ou plus de quatre valeurs : invalide */
+    double gauche = nb == 4 ? val[3] : nb >= 2 ? val[1] : val[0];
+    s->marge_haut_hors_ecran = val[0] <= SEUIL_HORS_ECRAN;
+    s->marge_gauche_hors_ecran = gauche <= SEUIL_HORS_ECRAN;
+}
+
+/* clip: rect(haut droite bas gauche) : 1 si le rectangle est vide (bas ≤ haut ou droite ≤
+ * gauche ; « auto » est le bord de la boîte, jamais vide). */
+static signed char decoupe_vide(const char *v, size_t n)
+{
+    if (n < 6 || memcmp(v, "rect(", 5) != 0 || v[n - 1] != ')')
+        return 0;
+    double val[4], facteur;
+    int connu[4];
+    size_t i = 5, debut, lg;
+    for (int k = 0; k < 4; k++) {
+        if ((lg = mot_suivant(v, n - 1, &i, &debut)) == 0)
+            return 0;
+        connu[k] = !egal(v + debut, lg, "auto");
+        if (connu[k] && !lire_longueur(v + debut, lg, &val[k], &facteur))
+            return 0;
+    }
+    return (connu[0] && connu[2] && val[2] <= val[0]) || (connu[1] && connu[3] && val[1] <= val[3]);
+}
+
+/* transform : 1 si une fonction scale(), scalex() ou scaley() a un facteur nul. */
+static signed char echelle_nulle(const char *v, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        size_t d = i;
+        while (i < n && (est_alnum_ascii((unsigned char)v[i]) || v[i] == '-'))
+            i++;
+        if (i >= n || v[i] != '(') {
+            i = i > d ? i : i + 1;
+            continue;
+        }
+        const char *f = memchr(v + i, ')', n - i);
+        size_t fin = f != NULL ? (size_t)(f - v) : n;
+        if (egal(v + d, i - d, "scale") || egal(v + d, i - d, "scalex")
+            || egal(v + d, i - d, "scaley")) {
+            size_t k = i + 1, debut, lg;
+            while ((lg = mot_suivant(v, fin, &k, &debut)) > 0) {
+                size_t j = 0;
+                double x;
+                if (lire_nombre(v + debut, lg, &j, &x) && x == 0)
+                    return 1;
+            }
+        }
+        i = fin < n ? fin + 1 : n;
+    }
+    return 0;
+}
+
 /* Une déclaration « nom: valeur [!important] » (texte déjà nettoyé, en minuscules). */
 static void appliquer_declaration(const char *d, size_t n, Style *normal, Style *important)
 {
@@ -1455,7 +1540,8 @@ static void appliquer_declaration(const char *d, size_t n, Style *normal, Style 
             s->fond = COULEUR_INCONNUE;
     } else if (egal(nom, ln, "height") || egal(nom, ln, "max-height") || egal(nom, ln, "width")
                || egal(nom, ln, "max-width")) {
-        signed char nul = lire_longueur(v, lv, &px, &facteur) && px == 0 && facteur == 0;
+        signed char nul = lire_longueur(v, lv, &px, &facteur) && facteur == 0 && px >= 0
+                          && px <= SEUIL_BOITE_PX;
         if (nom[0] == 'h')
             s->hauteur_nulle = nul;
         else if (nom[0] == 'w')
@@ -1474,6 +1560,18 @@ static void appliquer_declaration(const char *d, size_t n, Style *normal, Style 
             s->gauche_hors_ecran = loin;
         else
             s->haut_hors_ecran = loin;
+    } else if (egal(nom, ln, "margin-left") || egal(nom, ln, "margin-top")) {
+        signed char loin = lire_longueur(v, lv, &px, &facteur) && px <= SEUIL_HORS_ECRAN;
+        if (nom[7] == 'l')
+            s->marge_gauche_hors_ecran = loin;
+        else
+            s->marge_haut_hors_ecran = loin;
+    } else if (egal(nom, ln, "margin")) {
+        lire_marges(v, lv, s);
+    } else if (egal(nom, ln, "clip")) {
+        s->decoupe_vide = decoupe_vide(v, lv);
+    } else if (egal(nom, ln, "transform")) {
+        s->echelle_nulle = echelle_nulle(v, lv);
     } else if (egal(nom, ln, "position")) {
         s->positionne = egal(v, lv, "absolute") || egal(v, lv, "fixed") || egal(v, lv, "relative");
     }
@@ -1615,7 +1713,7 @@ static void css_nettoyer(const char *s, size_t n, Chaine *sortie)
 enum {
     R_DISPLAY = 1 << 0, R_VISIBILITE = 1 << 1, R_POLICE = 1 << 2, R_COULEUR = 1 << 3,
     R_OPACITE = 1 << 4, R_HORS_ECRAN = 1 << 5, R_IMBRICATION = 1 << 6, R_REGLES = 1 << 7,
-    R_LIMITE = 1 << 8, R_BALISE = 1 << 9, R_TRANSFERE = 1 << 10,
+    R_LIMITE = 1 << 8, R_BALISE = 1 << 9, R_TRANSFERE = 1 << 10, R_BOITE = 1 << 11,
 };
 
 static const char *const NOMS_RAISONS[] = {
@@ -1623,8 +1721,9 @@ static const char *const NOMS_RAISONS[] = {
     "opacit\xC3\xA9 nulle", "hors de l'\xC3\xA9" "cran", "imbrication excessive",
     "r\xC3\xA8gles de style trop co\xC3\xBB" "teuses", "limites de l'analyse des styles",
     "balise jamais ferm\xC3\xA9" "e", "message transf\xC3\xA9r\xC3\xA9 illisible",
+    "bo\xC3\xAEte r\xC3\xA9" "duite \xC3\xA0 rien",
 };
-_Static_assert(sizeof NOMS_RAISONS / sizeof NOMS_RAISONS[0] == 11, "un nom par raison R_*");
+_Static_assert(sizeof NOMS_RAISONS / sizeof NOMS_RAISONS[0] == 12, "un nom par raison R_*");
 
 typedef struct {
     const char  *cle;            /* « #id », « .classe » ou « balise » : clé de l'index */
@@ -2195,7 +2294,9 @@ static int style_cachant(const Style *s)
         || s->opacite_nulle == 1 || s->hauteur_nulle == 1 || s->hauteur_max_nulle == 1
         || s->largeur_nulle == 1 || s->largeur_max_nulle == 1 || s->debordement_cache == 1
         || s->retrait_hors_ecran == 1 || s->gauche_hors_ecran == 1 || s->haut_hors_ecran == 1
-        || s->positionne == 1 || police_cachante(s) || s->couleur == COULEUR_TRANSPARENTE;
+        || s->positionne == 1 || s->marge_gauche_hors_ecran == 1 || s->marge_haut_hors_ecran == 1
+        || s->decoupe_vide == 1 || s->echelle_nulle == 1 || police_cachante(s)
+        || s->couleur == COULEUR_TRANSPARENTE;
 }
 
 static void fusionner_cachant(Style *d, const Style *s)
@@ -2205,6 +2306,8 @@ static void fusionner_cachant(Style *d, const Style *s)
     CACHANT(hauteur_nulle); CACHANT(hauteur_max_nulle); CACHANT(largeur_nulle);
     CACHANT(largeur_max_nulle); CACHANT(debordement_cache); CACHANT(retrait_hors_ecran);
     CACHANT(gauche_hors_ecran); CACHANT(haut_hors_ecran); CACHANT(positionne);
+    CACHANT(marge_gauche_hors_ecran); CACHANT(marge_haut_hors_ecran); CACHANT(decoupe_vide);
+    CACHANT(echelle_nulle);
 #undef CACHANT
     if (police_cachante(s)) {
         d->taille_type = s->taille_type;
@@ -2631,11 +2734,13 @@ static Etat etat_enfant(const Etat *parent, const Style *s, const char *nom)
         e.raisons |= R_DISPLAY;
     if (s->opacite_nulle == 1)
         e.raisons |= R_OPACITE;
-    if ((s->hauteur_nulle == 1 || s->hauteur_max_nulle == 1 || s->largeur_nulle == 1
-         || s->largeur_max_nulle == 1) && s->debordement_cache == 1)
-        e.raisons |= R_HORS_ECRAN;
+    if (((s->hauteur_nulle == 1 || s->hauteur_max_nulle == 1 || s->largeur_nulle == 1
+          || s->largeur_max_nulle == 1) && s->debordement_cache == 1)
+        || (s->decoupe_vide == 1 && s->positionne == 1) || s->echelle_nulle == 1)
+        e.raisons |= R_BOITE;
     if (s->retrait_hors_ecran == 1
-        || ((s->gauche_hors_ecran == 1 || s->haut_hors_ecran == 1) && s->positionne == 1))
+        || ((s->gauche_hors_ecran == 1 || s->haut_hors_ecran == 1) && s->positionne == 1)
+        || s->marge_gauche_hors_ecran == 1 || s->marge_haut_hors_ecran == 1)
         e.raisons |= R_HORS_ECRAN;
     if (s->visibilite_cachee != NON_DEFINI)
         e.visibilite_cachee = s->visibilite_cachee;

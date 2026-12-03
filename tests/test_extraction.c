@@ -334,7 +334,9 @@ static void test_extraction_html_styles(void)
     verifier_html("<span style=\"font-size:10%\">x</span>ok", "ok", 1);
     verifier_html("<span style=\"font-size:0\"><span style=\"font-size:12px\">visible</span></span>",
                   "visible", 0);
-    verifier_html("<div style=\"font-size:1px\"><span style=\"font-size:200%\">y</span></div>", "y", 0);
+    /* un enfant peut agrandir la police ; 1 px × 200 % = 2 px reste sous le seuil de 3 px */
+    verifier_html("<div style=\"font-size:1px\"><span style=\"font-size:400%\">y</span></div>", "y", 0);
+    verifier_html("<div style=\"font-size:1px\"><span style=\"font-size:200%\">y</span></div>", "", 1);
     verifier_html("<p style=\"font-size:11.0pt\">Bonjour</p><font size=1>petit</font>",
                   "Bonjour\npetit", 0);
 }
@@ -535,6 +537,21 @@ static void test_extraction_html_autres(void)
         "<div style=\"width:0;overflow:hidden\">x</div>ok",
         "<p style=\"text-indent:-9999px\">x</p>ok",
         "<div style=\"position:absolute;left:-5000px\">x</div>ok",
+        /* autres techniques courantes : boîte de 2 px au plus qui ne déborde pas, découpe vide,
+         * échelle nulle, marge très négative, police de moins de 3 px */
+        "<div style=\"height:1px;width:1px;overflow:hidden\">x</div>ok",
+        "<div style=\"width:2px;overflow:clip\">x</div>ok",
+        "<div style=\"clip:rect(0 0 0 0);position:absolute\">x</div>ok",
+        "<div style=\"position:absolute;clip:rect(1px, 1px, 1px, 1px)\">x</div>ok",
+        "<div style=\"transform:scale(0)\">x</div>ok",
+        "<div style=\"transform:translateX(2px) scaleY(0)\">x</div>ok",
+        "<div style=\"transform:scale(1, 0)\">x</div>ok",
+        "<div style=\"margin-left:-9999px\">x</div>ok",
+        "<div style=\"margin-top:-5000px\">x</div>ok",
+        "<div style=\"margin:0 0 0 -9999px\">x</div>ok",
+        "<div style=\"margin:-9999px 0\">x</div>ok",
+        "<span style=\"font-size:2px\">x</span>ok",
+        "<span style=\"font-size:2.5px\">x</span>ok",
         /* style codé : entités, commentaires CSS, guillemets simples, sans guillemets, majuscules */
         "<span style=\"display&#58;none\">x</span>ok",
         "<span style=\"display&#x3A;none\">x</span>ok",
@@ -555,6 +572,18 @@ static void test_extraction_html_autres(void)
 
     const char *visibles[] = {
         "<div style=\"max-height:0\">ok</div>",                 /* sans overflow:hidden */
+        "<div style=\"height:3px;overflow:hidden\">ok</div>",
+        "<div style=\"height:1px;overflow:visible\">ok</div>",
+        "<div style=\"height:-1px;overflow:hidden\">ok</div>",  /* invalide : ignorée */
+        "<div style=\"clip:rect(0 0 0 0)\">ok</div>",           /* sans position:absolute */
+        "<div style=\"position:absolute;clip:rect(0, 10px, 10px, 0)\">ok</div>",
+        "<div style=\"position:absolute;clip:rect(auto auto auto auto)\">ok</div>",
+        "<div style=\"transform:scale(0.5)\">ok</div>",
+        "<div style=\"transform:rotate(0deg) translate(0, 0)\">ok</div>",
+        "<div style=\"margin-left:-20px\">ok</div>",
+        "<div style=\"margin:0 auto\">ok</div>",
+        "<div style=\"margin:-9999px 0 0 0;margin-top:0\">ok</div>",
+        "<span style=\"font-size:3px\">ok</span>",
         "<div style=\"opacity:0.9\">ok</div>",
         "<p style=\"text-indent:-20px\">ok</p>",
         "<div style=\"display:block;visibility:visible\">ok</div>",

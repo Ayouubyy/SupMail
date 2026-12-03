@@ -4,10 +4,12 @@
  * Construit le texte d'un e-mail qui sera masqué (§7.5, masquage_extrait), coupé à 1 500
  * caractères, enregistré puis montré à l'IA. Dans l'ordre :
  *   1. texte caché retiré du HTML : display:none, attribut hidden, mso-hide:all,
- *      visibility:hidden, opacity:0, police de 0 ou 1 px (font-size, font, <font size=0>),
+ *      visibility:hidden, opacity:0, police de moins de 3 px (font-size, font, <font size=0>),
  *      couleur égale (ou presque) à celle du fond, ou transparente (color, bgcolor, background,
- *      <font color>, <body text>), bloc de hauteur ou de largeur nulle avec overflow:hidden,
- *      texte rejeté hors de l'écran (text-indent, left/top négatifs) ; styles en ligne et
+ *      <font color>, <body text>), bloc de 2 px de haut ou de large au plus dont le contenu
+ *      ne déborde pas (overflow autre que visible), clip:rect() vide sur un élément
+ *      positionné, transform:scale(0), texte rejeté hors de l'écran (text-indent, left/top,
+ *      margin-left/margin-top très négatifs) ; styles en ligne et
  *      règles des blocs <style> : seul le dernier composé d'un sélecteur est vérifié (balise,
  *      *, .classe, #id, [class~=…], [id=…] et leurs combinaisons, listes « a, b ») ; une règle
  *      sous un combinateur, avec une pseudo-classe ou un autre attribut, ou dans un bloc
