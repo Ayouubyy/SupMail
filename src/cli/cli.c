@@ -154,7 +154,8 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
     }
     size_t nb = 0;
     ListeFichiers crees;
-    int code = intake_importer(donnees, source, &nb, &crees);
+    size_t echecs = 0;
+    int code = intake_importer(donnees, source, &nb, &echecs, &crees);
     if (code == SM_ERR_INTROUVABLE) {
         fprintf(erreurs, "Erreur : dossier introuvable : %s\n", source);
         return 1;
@@ -165,16 +166,29 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
         pf_liste_liberer(&crees);
         return 1;
     }
+    /* Les copies réussies sont traitées quand même ; le code de sortie signale l'échec partiel. */
+    int resultat = 0;
+    if (echecs > 0) {
+        fprintf(erreurs, "Erreur : %zu fichier(s) n'ont pas pu \xC3\xAAtre copi\xC3\xA9s "
+                         "(illisibles, ou ouverts par un autre programme).\n", echecs);
+        resultat = 1;
+    }
 
     char *chemin_verrou = pf_joindre(donnees, "supmail.lock");
     Verrou *v = NULL;
-    if (chemin_verrou == NULL || pf_verrou_prendre(chemin_verrou, &v) != SM_OK) {
-        free(chemin_verrou);
+    code = chemin_verrou ? pf_verrou_prendre(chemin_verrou, &v) : SM_ERR_MEMOIRE;
+    free(chemin_verrou);
+    if (code == SM_ERR_VERROU) {
         pf_liste_liberer(&crees);
         fputs("La surveillance en cours les traitera.\n", sortie);
-        return 0;
+        return resultat;
     }
-    free(chemin_verrou);
+    if (code != SM_OK) {
+        pf_liste_liberer(&crees);
+        fprintf(erreurs, "Erreur : impossible de prendre le verrou (%s) ; les fichiers copi\xC3\xA9s "
+                         "restent dans le d\xC3\xA9p\xC3\xB4t.\n", sm_code_texte(code));
+        return 1;
+    }
     Stockage *s = NULL;
     if (ouvrir(donnees, &s, erreurs) != 0) {
         pf_liste_liberer(&crees);
@@ -205,7 +219,7 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
     }
     fprintf(sortie, "Trait\xC3\xA9s : %zu enregistr\xC3\xA9(s), %zu doublon(s), %zu en quarantaine, %zu \xC3\xA0 r\xC3\xA9" "essayer.\n",
             st.enregistres, st.doublons, st.quarantaines, st.reessais);
-    return 0;
+    return resultat;
 }
 
 /* ---- lister ---- */

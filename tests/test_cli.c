@@ -220,6 +220,94 @@ static void test_cli_importer_laisse_fichiers_a_la_main(void)
     free(d);
 }
 
+/* Source d'import neuve avec 01 et 04 (a.eml, b.eml) ; renvoie son chemin (à libérer). */
+static char *source_deux_fichiers(const char *nom)
+{
+    char *source = mt_dossier_temp(nom);
+    const char *fixtures[2] = { "01-texte-simple.eml", "04-pieces-jointes.eml" };
+    const char *noms[2] = { "a.eml", "b.eml" };
+    for (int i = 0; i < 2; i++) {
+        char *src = mt_chemin_fixture(fixtures[i]);
+        char *dst = pf_joindre(source, noms[i]);
+        VERIFIER_EGAL_ENTIER(pf_copier_fichier(src, dst), SM_OK);
+        free(dst);
+        free(src);
+    }
+    return source;
+}
+
+static size_t compter_depot(const char *donnees)
+{
+    char *depot = pf_joindre(donnees, "depot");
+    ListeFichiers l;
+    pf_lister(depot, ".eml", &l);
+    size_t n = l.nb;
+    pf_liste_liberer(&l);
+    free(depot);
+    return n;
+}
+
+/* Revue : « La surveillance en cours les traitera » seulement si le verrou est vraiment tenu par
+ * une surveillance ; une autre erreur de verrou est une erreur. */
+static void test_cli_importer_verrou(void)
+{
+    char *source = source_deux_fichiers("cli_verrou_src");
+
+    char *d = mt_dossier_temp("cli_verrou_pris");
+    char *chemin_verrou = pf_joindre(d, "supmail.lock");
+    Verrou *v = NULL;
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin_verrou, &v), SM_OK);
+    const char *argv[] = { "supmail", "--donnees", d, "importer", source };
+    Resultat r = lancer(5, argv);
+    pf_verrou_rendre(v);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "La surveillance en cours les traitera.") != NULL);
+    VERIFIER_EGAL_ENTIER(compter_depot(d), 2);
+    liberer(&r);
+    free(chemin_verrou);
+    free(d);
+
+    /* supmail.lock est un dossier : le verrou ne peut pas être pris, sans qu'aucune surveillance
+     * ne tourne. Les copies restent dans le dépôt, mais c'est une erreur. */
+    d = mt_dossier_temp("cli_verrou_erreur");
+    chemin_verrou = pf_joindre(d, "supmail.lock");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(chemin_verrou), SM_OK);
+    const char *argv2[] = { "supmail", "--donnees", d, "importer", source };
+    r = lancer(5, argv2);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.sortie, "La surveillance en cours") == NULL);
+    VERIFIER(strstr(r.erreurs, "Erreur : impossible de prendre le verrou (SM_ERR_ES)") != NULL);
+    VERIFIER_EGAL_ENTIER(compter_depot(d), 2);
+    liberer(&r);
+    free(chemin_verrou);
+    free(d);
+    free(source);
+}
+
+/* Revue : une copie qui échoue n'arrête pas l'import ; les autres fichiers sont copiés et traités,
+ * l'échec est signalé (code 1). Le verrouillage du fichier source n'existe que sous Windows. */
+static void test_cli_importer_copie_ratee(void)
+{
+#if defined(_WIN32)
+    char *source = source_deux_fichiers("cli_copie_src");
+    char *a = pf_joindre(source, "a.eml");
+    void *bloc = mt_bloquer_lecture(a);
+    VERIFIER(bloc != NULL);
+    char *d = mt_dossier_temp("cli_copie_ratee");
+    const char *argv[] = { "supmail", "--donnees", d, "importer", source };
+    Resultat r = lancer(5, argv);
+    mt_debloquer(bloc);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.sortie, "1 fichier(s) copi\xC3\xA9(s)") != NULL);
+    VERIFIER(strstr(r.sortie, "1 enregistr\xC3\xA9(s)") != NULL);
+    VERIFIER(strstr(r.erreurs, "Erreur : 1 fichier(s) n'ont pas pu \xC3\xAAtre copi\xC3\xA9s") != NULL);
+    liberer(&r);
+    free(d);
+    free(a);
+    free(source);
+#endif
+}
+
 /* Revue : SUPMAIL_DONNEES avec un chemin accentué (lu en UTF-8, pas dans la page de code ANSI). */
 static void test_cli_variable_donnees_accentuee(void)
 {
@@ -242,6 +330,8 @@ static void test_cli_variable_donnees_accentuee(void)
 void suite_cli(void)
 {
     LANCER(test_cli_variable_donnees_accentuee);
+    LANCER(test_cli_importer_verrou);
+    LANCER(test_cli_importer_copie_ratee);
     LANCER(test_cli_importer_laisse_fichiers_a_la_main);
     LANCER(test_cli_sans_commande);
     LANCER(test_cli_analyser);

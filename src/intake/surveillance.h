@@ -43,10 +43,13 @@ void intake_nom_neuf(int64_t utc, uint32_t alea, char nom[32]);
 
 /* Copie chaque fichier .eml placé directement dans source vers depot/ (nom neuf, .tmp puis
  * renommage). Chaque copie commence par la ligne MIME_MARQUE_IMPORT (mime/email.h) : ses en-têtes
- * X-SupMail-* ne seront pas crus. Les fichiers source ne sont jamais modifiés. Si crees n'est pas NULL, il reçoit
- * les noms créés dans depot/ (à libérer avec pf_liste_liberer). SM_ERR_INTROUVABLE si source
- * n'existe pas. */
+ * X-SupMail-* ne seront pas crus. Les fichiers source ne sont jamais modifiés.
+ * Une copie qui échoue (fichier illisible ou verrouillé) n'arrête pas l'import : elle est comptée
+ * dans *nb_echecs (si non NULL) et la fonction renvoie quand même SM_OK.
+ * Si crees n'est pas NULL, il reçoit les noms créés dans depot/ (à libérer avec pf_liste_liberer).
+ * SM_ERR_INTROUVABLE si source n'existe pas ; SM_ERR_ES si elle ne peut pas être lue ;
+ * SM_ERR_MEMOIRE arrête tout. */
 int intake_importer(const char *dossier_donnees, const char *source, size_t *nb_copies,
-                    ListeFichiers *crees);
+                    size_t *nb_echecs, ListeFichiers *crees);
 
 #endif

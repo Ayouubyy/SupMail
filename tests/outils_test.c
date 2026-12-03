@@ -101,6 +101,20 @@ void *mt_bloquer_suppression(const char *chemin)
 #endif
 }
 
+void *mt_bloquer_lecture(const char *chemin)
+{
+#if defined(_WIN32)
+    wchar_t *w = large(chemin);
+    HANDLE h = w ? CreateFileW(w, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)
+                 : INVALID_HANDLE_VALUE;
+    free(w);
+    return h == INVALID_HANDLE_VALUE ? NULL : (void *)h;
+#else
+    (void)chemin;
+    return NULL;
+#endif
+}
+
 void mt_debloquer(void *poignee)
 {
 #if defined(_WIN32)

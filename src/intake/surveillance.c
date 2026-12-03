@@ -269,9 +269,11 @@ static int ajouter_nom(ListeFichiers *l, const char *nom)
 }
 
 int intake_importer(const char *dossier_donnees, const char *source, size_t *nb_copies,
-                    ListeFichiers *crees)
+                    size_t *nb_echecs, ListeFichiers *crees)
 {
     *nb_copies = 0;
+    if (nb_echecs != NULL)
+        *nb_echecs = 0;
     if (crees != NULL) {
         crees->noms = NULL;
         crees->nb = 0;
@@ -301,17 +303,20 @@ int intake_importer(const char *dossier_donnees, const char *source, size_t *nb_
         if (src == NULL || cible == NULL || cible_tmp == NULL)
             code = SM_ERR_MEMOIRE;
         /* La copie commence par la marque d'import : ses en-têtes X-SupMail-* ne seront pas crus. */
-        if (code == SM_OK)
-            code = pf_copier_fichier_prefixe(src, cible_tmp, MIME_MARQUE_IMPORT, sizeof MIME_MARQUE_IMPORT - 1);
-        if (code == SM_OK) {
-            code = pf_renommer(cible_tmp, cible);
-            if (code != SM_OK)
+        int copie = code == SM_OK ? pf_copier_fichier_prefixe(src, cible_tmp, MIME_MARQUE_IMPORT,
+                                                              sizeof MIME_MARQUE_IMPORT - 1)
+                                  : code;
+        if (copie == SM_OK) {
+            copie = pf_renommer(cible_tmp, cible);
+            if (copie != SM_OK)
                 pf_supprimer(cible_tmp);
         }
-        if (code == SM_OK) {
+        if (code == SM_OK && copie == SM_OK) {
             (*nb_copies)++;
             if (crees != NULL)
                 code = ajouter_nom(crees, nom);
+        } else if (code == SM_OK && nb_echecs != NULL) {
+            (*nb_echecs)++;   /* fichier illisible ou verrouillé : on passe au suivant */
         }
         free(src);
         free(cible);

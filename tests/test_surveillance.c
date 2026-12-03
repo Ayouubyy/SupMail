@@ -164,7 +164,7 @@ static void test_import_sources_intactes(void)
     banc_ouvrir(&b, "import");
     size_t attendus = compter_dans("tests/fixtures", ".eml");
     size_t nb = 0;
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/fixtures", &nb, NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/fixtures", &nb, NULL, NULL), SM_OK);
     VERIFIER_EGAL_ENTIER(nb, attendus);
     VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), attendus);
     VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".tmp"), 0);
@@ -174,7 +174,7 @@ static void test_import_sources_intactes(void)
     Email *e = mt_charger_fixture("04-pieces-jointes.eml", &code);
     VERIFIER_EGAL_ENTIER(code, SM_OK);
     email_liberer(e);
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/dossier-absent", &nb, NULL), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, "tests/dossier-absent", &nb, NULL, NULL), SM_ERR_INTROUVABLE);
     banc_fermer(&b);
 }
 
@@ -189,7 +189,7 @@ static void test_import_dossier_accentue(void)
     VERIFIER_EGAL_ENTIER(pf_creer_dossiers(ete), SM_OK);
     deposer_frais(ete, "01-texte-simple.eml", "\xC3\x89preuve.eml");
     size_t nb = 0;
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, ete, &nb, NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, ete, &nb, NULL, NULL), SM_OK);
     VERIFIER_EGAL_ENTIER(nb, 1);
     free(ete);
     free(t);
@@ -243,7 +243,7 @@ static void test_import_x_supmail_ignores(void)
     deposer_frais(source, "09-capture-macro-synthetique.eml", "forge.eml");
     size_t nb = 0;
     ListeFichiers crees;
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, source, &nb, &crees), SM_OK);
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, source, &nb, NULL, &crees), SM_OK);
     VERIFIER_EGAL_ENTIER(nb, 1);
     StatsPasse s;
     VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
@@ -260,6 +260,33 @@ static void test_import_x_supmail_ignores(void)
     pf_liste_liberer(&crees);
     free(source);
     banc_fermer(&b);
+}
+
+/* Revue : une copie qui échoue (fichier verrouillé par un autre programme) n'arrête pas l'import ;
+ * les échecs sont comptés. Le verrouillage n'existe que sous Windows. */
+static void test_import_continue_apres_echec(void)
+{
+#if defined(_WIN32)
+    Banc b;
+    banc_ouvrir(&b, "import_echec");
+    char *source = mt_dossier_temp("source_echec");
+    deposer_frais(source, "01-texte-simple.eml", "a.eml");
+    deposer_frais(source, "04-pieces-jointes.eml", "b.eml");
+    deposer_frais(source, "07-capture-macro-mail.eml", "c.eml");
+    char *b_eml = pf_joindre(source, "b.eml");
+    void *bloc = mt_bloquer_lecture(b_eml);
+    VERIFIER(bloc != NULL);
+    size_t nb = 0, echecs = 0;
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, source, &nb, &echecs, NULL), SM_OK);
+    mt_debloquer(bloc);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    VERIFIER_EGAL_ENTIER(echecs, 1);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 2);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".tmp"), 0);
+    free(b_eml);
+    free(source);
+    banc_fermer(&b);
+#endif
 }
 
 static void test_surveiller_arret(void)
@@ -329,5 +356,6 @@ void suite_surveillance(void)
     LANCER(test_import_dossier_accentue);
     LANCER(test_passe_arret_entre_fichiers);
     LANCER(test_import_x_supmail_ignores);
+    LANCER(test_import_continue_apres_echec);
     LANCER(test_surveiller_arret);
 }

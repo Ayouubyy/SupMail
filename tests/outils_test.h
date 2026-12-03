@@ -44,4 +44,9 @@ int mt_lecture_seule(const char *chemin);
 void *mt_bloquer_suppression(const char *chemin);
 void mt_debloquer(void *poignee);
 
+/* Windows : ouvre le fichier sans aucun partage, pour qu'aucun autre ne puisse le lire (copie
+ * impossible). Renvoie NULL ailleurs (sous POSIX, root lit tout : le test concerné est sauté).
+ * Se libère avec mt_debloquer. */
+void *mt_bloquer_lecture(const char *chemin);
+
 #endif
