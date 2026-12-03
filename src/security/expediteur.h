@@ -33,14 +33,22 @@
  *      (Punycode ou UTF-8) ; un domaine de plus de 253 octets ou à label vide ne l'est jamais, ni
  *      un domaine dont les labels sont séparés par un point IDNA (supcom．tn) : seul le point
  *      ASCII compte pour la confiance, ces formes sont des sosies.
- *   3. Faux noms affichés, pour une adresse d'un domaine qui n'est pas de confiance : le nom affiché
- *      contient un nom protégé (« Scolarité », un professeur…), ou une adresse (@ ou ＠) d'un domaine
- *      de confiance ou sosie autre que le domaine réel (« dsi@supcom.tn » <x@gmail.com>). Les noms
- *      sont repliés comme les domaines (casse, accents, sosies, invisibles) puis découpés en mots ;
- *      un nom protégé est reconnu si des mots consécutifs, collés, le redonnent (« SUPCOM »,
- *      « Sup Com ») ou si tous ses mots sont là, dans n'importe quel ordre (« BEN ALI, Mohamed »).
- *      Seuls les 128 premiers mots comptent ; un nom protégé de moins de 3 lettres est ignoré. Une
- *      adresse d'un autre domaine extérieur dans le nom n'est pas signalée (Google Groups écrit
+ *   3. Faux noms affichés, pour une adresse d'un domaine qui n'est pas de confiance (règle R4). Les
+ *      noms sont repliés comme les domaines (casse, accents, sosies, invisibles), découpés en mots,
+ *      et les titres et mots outils (Service, de, la, le, des, du, l', Pr, Dr, M., Mme, Mr, Prof)
+ *      sont retirés. Un nom protégé (« Scolarité », un professeur…) est cherché mot à mot, dans
+ *      l'ordre ou en rotation (« BEN ALI, Mohamed » pour « Mohamed Ben Ali »), les mots pouvant être
+ *      collés (« SUPCOM », « Sup Com », « Benali ») :
+ *        - le nom entier le redonne : imitation, faux_nom haute ;
+ *        - des mots consécutifs le redonnent, parmi d'autres (« IEEE SUP'COM Student Branch ») :
+ *          simple contenance, faux_nom moyenne ;
+ *        - mots dans un autre ordre (« Mohamed Ali Ben Salah ») : rien.
+ *      Dans un mot fait surtout de lettres latines, un caractère qu'aucune table ne replie peut
+ *      valoir n'importe quel caractère ou rien (« Sc<U+0D20>larité »). Un nom de plus de 128 mots
+ *      n'est pas lu jusqu'au bout et compte comme une contenance ; un nom protégé de moins de 3
+ *      lettres est ignoré. Une adresse (@ ou ＠) d'un domaine de confiance ou sosie autre que le
+ *      domaine réel dans le nom (« dsi@supcom.tn » <x@gmail.com>) est une imitation. Une adresse
+ *      d'un autre domaine extérieur dans le nom n'est pas signalée (Google Groups écrit
  *      « 'a@yahoo.fr' via Club » <club@googlegroups.com>).
  * Chaque adresse de chaque champ From est vérifiée (groupes de la RFC 6854 compris), dans la limite
  * de 50 adresses prises dans les 100 premiers morceaux, pour borner le temps passé sur un champ
@@ -53,7 +61,8 @@
  *   spf_echec, dkim_echec  moyenne, sauf si DMARC passe (l'alignement a réussi par l'autre voie) ;
  *   domaine_sosie  haute, une par domaine, détail « domaine sosie supc0m.tn » (domaine seul, jamais
  *                  l'adresse ; tout caractère hors ASCII imprimable devient « ? », 100 au plus) ;
- *   faux_nom       haute, une par e-mail, sans le nom ni l'adresse dans le détail ;
+ *   faux_nom       haute (imitation) ou moyenne (contenance), une par e-mail, à la gravité de la
+ *                  plus grave des adresses, sans le nom ni l'adresse dans le détail ;
  *   from_multiple  moyenne.
  * Seuls « fail » (et l'ancien « hardfail » de SPF) sont des échecs : softfail, neutral, temperror,
  * permerror… sont notés dans le résultat sans alerte.
@@ -82,7 +91,8 @@ typedef struct {
 } ResultatExpediteur;
 
 /* Configuration par défaut (tableaux statiques) : domaine supcom.tn ; noms SUP'COM, Scolarité,
- * Direction des études, Direction, Administration. */
+ * Scolarité SUP'COM, Direction SUP'COM, Administration SUP'COM (R4 : « Direction » et
+ * « Administration » seuls ne sont pas protégés). */
 void expediteur_config_defaut(ConfigExpediteur *c);
 
 /*
@@ -113,7 +123,13 @@ int expediteur_domaine_confiance(const char *domaine, const ConfigExpediteur *c)
  * -1 si la mémoire manque. */
 int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, size_t *imite);
 
-/* 1 si le nom affiché (UTF-8) contient un nom protégé, 0 sinon, -1 si la mémoire manque. */
+/* Résultats de expediteur_nom_protege. */
+#define NOM_PROTEGE_AUCUN   0
+#define NOM_PROTEGE_CONTENU 1   /* le nom contient un nom protégé parmi d'autres mots (moyenne) */
+#define NOM_PROTEGE_IMITE   2   /* le nom, titres et mots outils retirés, est un nom protégé (haute) */
+
+/* Compare le nom affiché (UTF-8) aux noms protégés : NOM_PROTEGE_IMITE, NOM_PROTEGE_CONTENU,
+ * NOM_PROTEGE_AUCUN, ou -1 si la mémoire manque. */
 int expediteur_nom_protege(const char *nom, const ConfigExpediteur *c);
 
 #endif

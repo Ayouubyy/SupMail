@@ -19,8 +19,11 @@
 #define DOMAINE_MAX 253
 
 static const char *const DOMAINES_DEFAUT[] = { "supcom.tn" };
+/* R4 : « Direction » et « Administration » seuls ne sont pas protégés (trop de faux positifs :
+ * opérateurs, autres établissements), seulement accolés à SUP'COM. */
 static const char *const NOMS_DEFAUT[] = {
-    "SUP'COM", "Scolarit\xC3\xA9", "Direction des \xC3\xA9tudes", "Direction", "Administration"
+    "SUP'COM", "Scolarit\xC3\xA9", "Scolarit\xC3\xA9 SUP'COM", "Direction SUP'COM",
+    "Administration SUP'COM"
 };
 
 void expediteur_config_defaut(ConfigExpediteur *c)
@@ -1051,102 +1054,213 @@ int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, siz
  * Noms protégés
  * ====================================================================================== */
 
-#define NOM_MOTS_MAX 128   /* mots d'un nom examinés : les suivants ne comptent pas */
+#define NOM_MOTS_MAX 128   /* mots d'un nom examinés : au-delà, le nom est suspect */
 #define NOM_MIN      3     /* nom protégé plus court (lettres collées) : jamais cherché */
 
-/* Mots repliés d'un nom, collés bout à bout dans texte : le mot k occupe
- * texte[debut[k] .. debut[k] + lg[k]), et texte entier est la concaténation des mots. */
+/* Marque d'un point de code « incertain » : caractère qu'aucune table ne replie, dans un mot fait
+ * surtout de lettres latines (« Sc<U+0D20>larité »). Il peut tenir lieu de n'importe quel
+ * caractère, ou ne rien valoir. Les points de code s'arrêtent à U+10FFFF : le bit est libre. */
+#define CP_INCERTAIN 0x80000000u
+
+/* Mots repliés d'un nom, sans les mots outils, collés bout à bout dans cp : le mot k occupe
+ * cp[debut[k] .. debut[k] + lg[k]). coupure[k] : le mot k suit une espace ou une virgule (et non une
+ * apostrophe, un tiret ou un point) ; seul un tel mot peut commencer une rotation du nom. */
 typedef struct {
-    Chaine texte;
-    size_t debut[NOM_MOTS_MAX];
-    size_t lg[NOM_MOTS_MAX];
-    size_t nb;
+    uint32_t     *cp;
+    size_t        nb_cp;
+    size_t        debut[NOM_MOTS_MAX];
+    size_t        lg[NOM_MOTS_MAX];
+    unsigned char coupure[NOM_MOTS_MAX];
+    size_t        nb;
+    int           deborde;   /* plus de NOM_MOTS_MAX mots : la suite n'est pas lue */
 } Mots;
 
-/* Octet d'un mot : lettre ou chiffre ASCII (déjà en minuscules), ou octet d'un caractère non ASCII
- * sans repli (arabe…). */
-static int octet_de_mot(unsigned char o)
+/* Titres et mots outils retirés avant la comparaison (R4 : Service, de, la, le, des, du, l', Pr,
+ * Dr, M., Mme, Mr, Prof), sous leur forme repliée (i → l). */
+static const char *const MOTS_OUTILS[] = {
+    "servlce", "de", "la", "le", "des", "du", "l", "pr", "dr", "m", "mme", "mr", "prof"
+};
+
+/* Les points de code w[0..n) sont-ils un mot outil ? */
+static int est_mot_outil(const uint32_t *w, size_t n)
 {
-    return (o >= 'a' && o <= 'z') || (o >= '0' && o <= '9') || o >= 0x80;
+    for (size_t i = 0; i < sizeof MOTS_OUTILS / sizeof MOTS_OUTILS[0]; i++) {
+        const char *o = MOTS_OUTILS[i];
+        size_t k = 0;
+        while (k < n && o[k] != '\0' && w[k] == (unsigned char)o[k])
+            k++;
+        if (k == n && o[k] == '\0')
+            return 1;
+    }
+    return 0;
 }
 
-/* Découpe le nom (UTF-8) en mots repliés comme les domaines : casse, accents, sosies et caractères
- * invisibles n'y comptent plus, et tout caractère ASCII qui n'est ni lettre ni chiffre sépare deux
- * mots. Au plus NOM_MOTS_MAX mots. SM_OK ou SM_ERR_MEMOIRE (rien à libérer). */
-static int mots_construire(const char *nom, Mots *m)
+static int est_alnum_ascii(uint32_t c)
 {
-    chaine_init(&m->texte);
-    m->nb = 0;
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+/* Séparateur qui coupe un nom en parties (espace, virgule, parenthèse…), par opposition à ceux qui
+ * relient les morceaux d'un même nom (SUP'COM, Jean-Pierre, M.Ben). */
+static int separateur_de_parties(uint32_t c)
+{
+    return c != '\'' && c != '-' && c != '.' && c != '_';
+}
+
+static void mots_liberer(Mots *m)
+{
+    free(m->cp);
+    m->cp = NULL;
+}
+
+/*
+ * Termine le mot m->cp[debut .. m->nb_cp) : retiré si c'est un mot outil (et outils vaut 1), sinon
+ * gardé s'il reste de la place. Si marquer vaut 1 et que le mot mêle lettres ou chiffres ASCII et
+ * caractères non repliés, au plus un de ceux-ci pour trois des premiers (un au moins), ils sont
+ * marqués incertains. Renvoie 0 si le nom a trop de mots (m->deborde est alors posé), 1 sinon.
+ */
+static int mot_terminer(Mots *m, size_t debut, int coupure, int outils, int marquer)
+{
+    uint32_t *w = m->cp + debut;
+    size_t n = m->nb_cp - debut, ascii = 0;
+    for (size_t k = 0; k < n; k++)
+        ascii += w[k] < 0x80;
+    if (outils && ascii == n && est_mot_outil(w, n)) {
+        m->nb_cp = debut;
+        return 1;
+    }
+    if (m->nb == NOM_MOTS_MAX) {
+        m->nb_cp = debut;
+        m->deborde = 1;
+        return 0;
+    }
+    size_t autres = n - ascii;
+    if (marquer && autres > 0 && ascii > 0 && autres <= (ascii < 3 ? 1 : ascii / 3))
+        for (size_t k = 0; k < n; k++)
+            if (w[k] >= 0x80)
+                w[k] |= CP_INCERTAIN;
+    m->debut[m->nb] = debut;
+    m->lg[m->nb] = n;
+    m->coupure[m->nb] = (unsigned char)(m->nb == 0 || coupure);
+    m->nb++;
+    return 1;
+}
+
+/*
+ * Découpe le nom (UTF-8) en mots repliés comme les domaines : casse, accents, sosies et caractères
+ * invisibles n'y comptent plus, et tout caractère ASCII qui n'est ni lettre ni chiffre sépare deux
+ * mots. Les mots outils sont retirés si outils vaut 1 ; voir mot_terminer pour marquer. Au plus
+ * NOM_MOTS_MAX mots gardés. SM_OK ou SM_ERR_MEMOIRE ; mots_liberer dans les deux cas.
+ */
+static int mots_construire(const char *nom, Mots *m, int outils, int marquer)
+{
+    m->cp = NULL;
+    m->nb_cp = m->nb = 0;
+    m->deborde = 0;
+    Chaine t;
+    chaine_init(&t);
     const unsigned char *s = (const unsigned char *)nom;
     size_t n = strlen(nom), i = 0;
     while (i < n) {
         size_t lg;
-        ajouter_replie(&m->texte, lire_point(s + i, n - i, &lg));
+        ajouter_replie(&t, lire_point(s + i, n - i, &lg));
         i += lg;
     }
-    if (m->texte.echec) {
-        chaine_liberer(&m->texte);
+    if (!t.echec)
+        replier_ascii(&t);
+    /* Le texte replié est de l'UTF-8 valide (réencodé point par point) : au plus un point de code
+     * par octet. */
+    if (t.echec || t.taille >= SIZE_MAX / sizeof *m->cp
+        || (m->cp = malloc((t.taille + 1) * sizeof *m->cp)) == NULL) {
+        chaine_liberer(&t);
         return SM_ERR_MEMOIRE;
     }
-    replier_ascii(&m->texte);
-
-    /* Les mots sont recollés sur place, sans leurs séparateurs. */
-    char *t = m->texte.donnees;
-    size_t j = 0;
-    int dans_mot = 0;
-    for (size_t k = 0; k < m->texte.taille; k++) {
-        unsigned char o = (unsigned char)t[k];
-        if (!octet_de_mot(o)) {
-            dans_mot = 0;
+    const unsigned char *u = (const unsigned char *)t.donnees;
+    size_t debut = 0;
+    int dans_mot = 0, coupure = 0;
+    for (size_t k = 0; k < t.taille;) {
+        size_t lg;
+        uint32_t c = lire_point(u + k, t.taille - k, &lg);
+        k += lg;
+        if (c >= 0x80 || est_alnum_ascii(c)) {
+            if (!dans_mot) {
+                debut = m->nb_cp;
+                dans_mot = 1;
+            }
+            m->cp[m->nb_cp++] = c;
             continue;
         }
-        if (!dans_mot) {
-            if (m->nb == NOM_MOTS_MAX)
+        if (dans_mot) {
+            dans_mot = 0;
+            if (!mot_terminer(m, debut, coupure, outils, marquer))
                 break;
-            m->debut[m->nb] = j;
-            m->lg[m->nb] = 0;
-            m->nb++;
-            dans_mot = 1;
+            coupure = 0;
         }
-        t[j++] = (char)o;
-        m->lg[m->nb - 1]++;
+        coupure |= separateur_de_parties(c);
     }
-    m->texte.taille = j;
-    if (m->texte.capacite > 0)
-        t[j] = '\0';
+    if (dans_mot)
+        mot_terminer(m, debut, coupure, outils, marquer);
+    chaine_liberer(&t);
     return SM_OK;
 }
 
-/* Le nom d contient-il le nom protégé p ? Oui si des mots consécutifs de d, collés, donnent les mots
- * de p collés (« SUPCOM », « Sup Com », « Mohamed Benali »), ou si chaque mot de p est un mot de d,
- * dans n'importe quel ordre (« BEN ALI, Mohamed »). */
-static int mots_contiennent(const Mots *d, const Mots *p)
+enum { CMP_STRICT, CMP_JOKER, CMP_SUPPRESSION };
+#define CMP_ECHEC ((size_t)-1)
+
+/*
+ * Les mots d[s], d[s+1]… collés redonnent-ils exactement la cible tgt[0..lt) ? Renvoie le rang du
+ * premier mot qui suit, ou CMP_ECHEC. Un caractère incertain vaut n'importe quel caractère
+ * (CMP_JOKER) ou rien (CMP_SUPPRESSION) ; en CMP_STRICT, il doit être égal.
+ */
+static size_t correspondre(const Mots *d, size_t s, const uint32_t *tgt, size_t lt, int mode)
 {
-    size_t total = p->texte.taille;
-    if (p->nb == 0 || total < NOM_MIN)
-        return 0;
-    const char *td = d->texte.donnees, *tp = p->texte.donnees;
-    for (size_t s = 0; s < d->nb; s++) {
-        size_t pos = 0;
-        for (size_t j = s; j < d->nb && pos < total; j++) {
-            if (d->lg[j] > total - pos || memcmp(td + d->debut[j], tp + pos, d->lg[j]) != 0)
-                break;
-            pos += d->lg[j];
+    size_t pos = 0, j = s;
+    for (; j < d->nb && pos < lt; j++) {
+        const uint32_t *w = d->cp + d->debut[j];
+        for (size_t k = 0; k < d->lg[j]; k++) {
+            int incertain = (w[k] & CP_INCERTAIN) != 0;
+            uint32_t c = w[k] & ~CP_INCERTAIN;
+            if (incertain && mode == CMP_SUPPRESSION)
+                continue;
+            if (pos >= lt || !(c == tgt[pos] || (incertain && mode == CMP_JOKER)))
+                return CMP_ECHEC;
+            pos++;
         }
-        if (pos == total)
-            return 1;
     }
-    if (p->nb < 2)
-        return 0;
-    for (size_t k = 0; k < p->nb; k++) {
-        int trouve = 0;
-        for (size_t j = 0; j < d->nb && !trouve; j++)
-            trouve = d->lg[j] == p->lg[k]
-                  && memcmp(td + d->debut[j], tp + p->debut[k], p->lg[k]) == 0;
-        if (!trouve)
-            return 0;
+    return pos == lt ? j : CMP_ECHEC;
+}
+
+/*
+ * Compare le nom d au nom protégé p, dans l'ordre de ses mots ou en rotation (« BEN ALI, Mohamed »
+ * pour « Mohamed Ben Ali ») : NOM_PROTEGE_IMITE si tous les mots de d, collés, le redonnent
+ * (« SUPCOM », « Sup Com », « Mohamed Benali »), NOM_PROTEGE_CONTENU si des mots consécutifs de d le
+ * redonnent, NOM_PROTEGE_AUCUN sinon. cible a p->nb_cp places.
+ */
+static int comparer_nom(const Mots *d, const Mots *p, uint32_t *cible)
+{
+    size_t lt = p->nb_cp;
+    if (p->nb == 0 || lt < NOM_MIN)
+        return NOM_PROTEGE_AUCUN;
+    int res = NOM_PROTEGE_AUCUN;
+    for (size_t r = 0; r < p->nb && res != NOM_PROTEGE_IMITE; r++) {
+        if (!p->coupure[r])
+            continue;
+        size_t a = p->debut[r];
+        memcpy(cible, p->cp + a, (lt - a) * sizeof *cible);
+        memcpy(cible + (lt - a), p->cp, a * sizeof *cible);
+        for (int mode = CMP_STRICT; mode <= CMP_SUPPRESSION && res != NOM_PROTEGE_IMITE; mode++)
+            for (size_t s = 0; s < d->nb; s++) {
+                size_t fin = correspondre(d, s, cible, lt, mode);
+                if (fin == CMP_ECHEC)
+                    continue;
+                if (s == 0 && fin == d->nb && !d->deborde) {
+                    res = NOM_PROTEGE_IMITE;
+                    break;
+                }
+                res = NOM_PROTEGE_CONTENU;
+            }
     }
-    return 1;
+    return res;
 }
 
 int expediteur_nom_protege(const char *nom, const ConfigExpediteur *c)
@@ -1156,23 +1270,36 @@ int expediteur_nom_protege(const char *nom, const ConfigExpediteur *c)
         expediteur_config_defaut(&defaut);
         c = &defaut;
     }
-    if (nom == NULL || c->noms_proteges == NULL)
-        return 0;
+    if (nom == NULL || c->noms_proteges == NULL || c->nb_noms == 0)
+        return NOM_PROTEGE_AUCUN;
     Mots d, p;
-    if (mots_construire(nom, &d) != SM_OK)
+    if (mots_construire(nom, &d, 1, 1) != SM_OK) {
+        mots_liberer(&d);
         return -1;
-    int res = 0;
-    for (size_t i = 0; res == 0 && d.nb > 0 && i < c->nb_noms; i++) {
+    }
+    /* Un nom de plus de NOM_MOTS_MAX mots n'est pas lu jusqu'au bout : il est suspect. */
+    int res = d.deborde ? NOM_PROTEGE_CONTENU : NOM_PROTEGE_AUCUN;
+    for (size_t i = 0; res != NOM_PROTEGE_IMITE && d.nb > 0 && i < c->nb_noms; i++) {
         if (c->noms_proteges[i] == NULL)
             continue;
-        if (mots_construire(c->noms_proteges[i], &p) != SM_OK) {
+        int code = mots_construire(c->noms_proteges[i], &p, 1, 0);
+        if (code == SM_OK && p.nb == 0) {      /* rien que des mots outils : on les garde */
+            mots_liberer(&p);
+            code = mots_construire(c->noms_proteges[i], &p, 0, 0);
+        }
+        uint32_t *cible = code == SM_OK ? malloc((p.nb_cp + 1) * sizeof *cible) : NULL;
+        if (cible == NULL) {
+            mots_liberer(&p);
             res = -1;
             break;
         }
-        res = mots_contiennent(&d, &p);
-        chaine_liberer(&p.texte);
+        int r = comparer_nom(&d, &p, cible);
+        if (r > res)
+            res = r;
+        free(cible);
+        mots_liberer(&p);
     }
-    chaine_liberer(&d.texte);
+    mots_liberer(&d);
     return res;
 }
 
@@ -1225,13 +1352,43 @@ static int adresse_dans_nom(const char *nom, const char *domaine_reel, const Con
     return 0;
 }
 
-/* Le nom affiché imite-t-il un expéditeur de confiance (le domaine réel n'en est pas un) ? */
+/* Raison d'un faux nom, de la moins grave à la plus grave : l'alerte faux_nom (une par e-mail)
+ * reprend la plus grave des adresses du From. */
+typedef enum {
+    FN_AUCUN = 0,
+    FN_CONTIENT,     /* moyenne : nom protégé parmi d'autres mots */
+    FN_IMITE         /* haute : nom protégé (titres retirés), ou adresse de confiance ou sosie */
+} RaisonFauxNom;
+
+static Gravite gravite_faux_nom(RaisonFauxNom f)
+{
+    return f >= FN_IMITE ? GRAV_HAUTE : GRAV_MOYENNE;
+}
+
+static const char *detail_faux_nom(RaisonFauxNom f)
+{
+    return f >= FN_IMITE
+        ? "nom affich\xC3\xA9 d'un exp\xC3\xA9" "diteur de confiance, adresse ext\xC3\xA9rieure"
+        : "nom affich\xC3\xA9 qui contient un nom prot\xC3\xA9g\xC3\xA9, adresse ext\xC3\xA9rieure";
+}
+
+/* Le nom affiché imite-t-il un expéditeur de confiance (le domaine réel n'en est pas un) ? Raison,
+ * ou -1 si la mémoire manque. */
 static int nom_trompeur(const char *nom, const char *domaine_reel, const ConfigExpediteur *c)
 {
     if (nom == NULL || *nom == '\0')
-        return 0;
-    int res = expediteur_nom_protege(nom, c);
-    return res != 0 ? res : adresse_dans_nom(nom, domaine_reel, c);
+        return FN_AUCUN;
+    int p = expediteur_nom_protege(nom, c);
+    if (p < 0)
+        return -1;
+    if (p == NOM_PROTEGE_IMITE)
+        return FN_IMITE;
+    int a = adresse_dans_nom(nom, domaine_reel, c);
+    if (a < 0)
+        return -1;
+    if (a > 0)
+        return FN_IMITE;
+    return p == NOM_PROTEGE_CONTENU ? FN_CONTIENT : FN_AUCUN;
 }
 
 /* ======================================================================================
@@ -1251,6 +1408,7 @@ typedef struct {
     size_t                  premiere_alerte;  /* rang de la première alerte posée par cet appel */
     size_t                  nb_adresses;
     int                     confiance_vue;    /* une adresse du From est d'un domaine de confiance */
+    RaisonFauxNom           faux_nom;         /* la plus grave des adresses examinées */
 } Verification;
 
 static int alerter(ListeAlertes *l, const char *regle, Gravite g, const char *detail)
@@ -1316,11 +1474,8 @@ static int examiner_adresse(Verification *v, const Adresse *adr)
     int f = nom_trompeur(adr->nom, adr->domaine, v->c);
     if (f < 0)
         return SM_ERR_MEMOIRE;
-    if (f > 0 && !v->r->faux_nom) {
-        v->r->faux_nom = 1;
-        return alerter(v->alertes, "faux_nom", GRAV_HAUTE,
-                       "nom affich\xC3\xA9 d'un exp\xC3\xA9" "diteur de confiance, adresse ext\xC3\xA9rieure");
-    }
+    if (f > (int)v->faux_nom)
+        v->faux_nom = (RaisonFauxNom)f;
     return SM_OK;
 }
 
@@ -1415,6 +1570,11 @@ static int verifier_from(const Email *e, Verification *v)
             p = *fin != '\0' ? fin + 1 : NULL;
         }
     }
+    if (code == SM_OK && v->faux_nom != FN_AUCUN) {
+        v->r->faux_nom = 1;
+        code = alerter(v->alertes, "faux_nom", gravite_faux_nom(v->faux_nom),
+                       detail_faux_nom(v->faux_nom));
+    }
     if (code == SM_OK && (nb_champs > 1 || nb_morceaux > 1))
         code = alerter(v->alertes, "from_multiple", GRAV_MOYENNE,
                        "plusieurs exp\xC3\xA9" "diteurs (From)");
@@ -1457,7 +1617,7 @@ int expediteur_verifier(const Email *e, const ConfigExpediteur *c, ResultatExped
     if (code != SM_OK)
         return code;
 
-    Verification v = { c, r, alertes, alertes != NULL ? alertes->nb : 0, 0, from_confiance };
+    Verification v = { c, r, alertes, alertes != NULL ? alertes->nb : 0, 0, from_confiance, FN_AUCUN };
     code = verifier_from(e, &v);
     if (code != SM_OK)
         return code;

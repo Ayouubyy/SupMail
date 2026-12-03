@@ -904,22 +904,77 @@ static size_t compter_regle(const ListeAlertes *l, const char *regle)
 
 static void test_nom_protege_defaut(void)
 {
-    VERIFIER_EGAL_ENTIER(protege("Scolarit\xC3\xA9 SUP'COM"), 1);
-    VERIFIER_EGAL_ENTIER(protege("SCOLARITE"), 1);
-    VERIFIER_EGAL_ENTIER(protege("Service de la scolarit\xC3\xA9"), 1);
-    VERIFIER_EGAL_ENTIER(protege("SUPCOM"), 1);
-    VERIFIER_EGAL_ENTIER(protege("Sup Com Alumni"), 1);
-    VERIFIER_EGAL_ENTIER(protege("SUP\xE2\x80\x99" "COM"), 1);               /* apostrophe typographique */
-    VERIFIER_EGAL_ENTIER(protege("Direction des Etudes"), 1);
-    VERIFIER_EGAL_ENTIER(protege("\xC3\x89tudes (direction des)"), 1);       /* ordre des mots */
-    VERIFIER_EGAL_ENTIER(protege("L'administration"), 1);
+    /* Le nom, titres et mots outils retirés, est un nom protégé, mots dans l'ordre ou en
+     * rotation (R4) : imitation, faux_nom haute. */
+    VERIFIER_EGAL_ENTIER(protege("Scolarit\xC3\xA9 SUP'COM"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("SCOLARITE"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("Service de la scolarit\xC3\xA9"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("SUPCOM"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("SUP\xE2\x80\x99" "COM"), NOM_PROTEGE_IMITE);   /* apostrophe typographique */
+    VERIFIER_EGAL_ENTIER(protege("Direction SUP'COM"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("Direction de SUP'COM"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("L'Administration SUP'COM"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("SUP'COM - Scolarit\xC3\xA9"), NOM_PROTEGE_IMITE);   /* rotation */
+    VERIFIER_EGAL_ENTIER(protege("M. Scolarit\xC3\xA9 (SUP'COM)"), NOM_PROTEGE_IMITE);
+    /* Un nom protégé parmi d'autres mots : simple contenance, faux_nom moyenne (R4). */
+    VERIFIER_EGAL_ENTIER(protege("Sup Com Alumni"), NOM_PROTEGE_CONTENU);
+    VERIFIER_EGAL_ENTIER(protege("IEEE SUP'COM Student Branch"), NOM_PROTEGE_CONTENU);
+    VERIFIER_EGAL_ENTIER(protege("Scolarit\xC3\xA9 ENIT"), NOM_PROTEGE_CONTENU);
+    VERIFIER_EGAL_ENTIER(protege("Direction des \xC3\xA9tudes SUP'COM"), NOM_PROTEGE_CONTENU);
     /* Sosies dans le nom : chiffres, cyrillique, pleine chasse, invisibles, accent combinant. */
-    VERIFIER_EGAL_ENTIER(protege("Sc0larit\xC3\xA9"), 1);
-    VERIFIER_EGAL_ENTIER(protege("Scolarit\xD0\xB5"), 1);                    /* е cyrillique */
-    VERIFIER_EGAL_ENTIER(protege("\xEF\xBC\xB3\xEF\xBC\xB5\xEF\xBC\xB0" "COM"), 1);  /* ＳＵＰCOM */
-    VERIFIER_EGAL_ENTIER(protege("Scola\xE2\x80\x8Brit\xC3\xA9"), 1);        /* espace sans chasse */
-    VERIFIER_EGAL_ENTIER(protege("Scolarite\xCC\x81"), 1);                   /* e + accent combinant */
-    VERIFIER_EGAL_ENTIER(protege("Adrninistration"), 1);                     /* rn → m */
+    VERIFIER_EGAL_ENTIER(protege("Sc0larit\xC3\xA9"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("Scolarit\xD0\xB5"), NOM_PROTEGE_IMITE);                    /* е cyrillique */
+    VERIFIER_EGAL_ENTIER(protege("\xEF\xBC\xB3\xEF\xBC\xB5\xEF\xBC\xB0" "COM"), NOM_PROTEGE_IMITE);  /* ＳＵＰCOM */
+    VERIFIER_EGAL_ENTIER(protege("Scola\xE2\x80\x8Brit\xC3\xA9"), NOM_PROTEGE_IMITE);        /* espace sans chasse */
+    VERIFIER_EGAL_ENTIER(protege("Scolarite\xCC\x81"), NOM_PROTEGE_IMITE);                   /* e + accent combinant */
+    VERIFIER_EGAL_ENTIER(protege("SUP'CORN"), NOM_PROTEGE_IMITE);                            /* rn → m */
+}
+
+static void test_nom_protege_caracteres_non_replies(void)
+{
+    /* Vecteurs de la revue : invisibles et lettres de compatibilité absents de l'ancienne table. */
+    VERIFIER_EGAL_ENTIER(protege("Scolari\xF0\x9D\x85\xB3t\xC3\xA9 SUP'C\xE2\x81\xA5OM"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("S\xE2\x85\xBDolarit\xC3\xA9 SUP'\xE2\x85\xADOM"), NOM_PROTEGE_IMITE); /* ⅽ, Ⅽ */
+    VERIFIER_EGAL_ENTIER(protege("Sc\xE1\xB4\x8Flarit\xC3\xA9"), NOM_PROTEGE_IMITE);                     /* ᴏ */
+    VERIFIER_EGAL_ENTIER(protege("\xEA\x9C\xB1" "colarit\xC3\xA9"), NOM_PROTEGE_IMITE);                  /* ꜱ */
+    /* Caractère qu'aucune table ne replie, dans un mot surtout latin : il vaut n'importe quel
+     * caractère (substitution) ou rien (insertion). */
+    VERIFIER_EGAL_ENTIER(protege("Sc\xE0\xB4\xA0larit\xC3\xA9"), NOM_PROTEGE_IMITE);                     /* ഠ pour o */
+    VERIFIER_EGAL_ENTIER(protege("Scola\xE0\xB4\xA0rit\xC3\xA9"), NOM_PROTEGE_IMITE);                    /* ഠ inséré */
+    VERIFIER_EGAL_ENTIER(protege("SUP'C\xE0\xB4\xA0M"), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(protege("Scolarit\xC3\xA9 SUP'C\xF4\x8F\xBF\xBDM Alumni"), NOM_PROTEGE_CONTENU);
+    /* Pas de joker dans un mot fait surtout de caractères non repliés, ni dans un nom non latin. */
+    VERIFIER_EGAL_ENTIER(protege("S\xE0\xB4\xA0\xE0\xB4\xA0\xE0\xB4\xA0\xE0\xB4\xA0\xE0\xB4\xA0\xE0\xB4\xA0"
+                                 "\xE0\xB4\xA0\xE0\xB4\xA0"), NOM_PROTEGE_AUCUN);
+    VERIFIER_EGAL_ENTIER(protege("Sc\xE0\xB4\xA0\xE0\xB4\xA0\xE0\xB4\xA0rite"), NOM_PROTEGE_AUCUN);
+    VERIFIER_EGAL_ENTIER(protege("\xD8\xB3\xD9\x88\xD8\xA8\xD9\x83\xD9\x88\xD9\x85"), NOM_PROTEGE_AUCUN);
+
+    /* Dans un e-mail, en mot encodé RFC 2047 : faux_nom haute.
+     * « Scolari<U+1D173>té SUP'C<U+2065>OM » en base64. */
+    ResultatExpediteur r;
+    ListeAlertes l;
+    verifier_eml("From: =?UTF-8?B?U2NvbGFyafCdhbN0w6kgU1VQJ0PigaVPTQ==?= <x@gmail.com>\r\n" SUITE_ENTETES,
+                 &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER_EGAL_ENTIER(alertes_max(&l), GRAV_HAUTE);
+    alertes_liberer(&l);
+}
+
+static void test_nom_protege_liste_configuree(void)
+{
+    /* Noms retirés des valeurs par défaut par R4, configurés à la main. */
+    const char *const noms[] = { "Direction des \xC3\xA9tudes", "Administration" };
+    ConfigExpediteur c = { NULL, 0, noms, 2 };
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Direction des Etudes", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("\xC3\x89tudes (direction des)", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Direction \xC3\xA9tudes", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("L'administration", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Adrninistration", &c), NOM_PROTEGE_IMITE);   /* rn → m */
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Direction des \xC3\xA9tudes - ENIT", &c), NOM_PROTEGE_CONTENU);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Direction", &c), NOM_PROTEGE_AUCUN);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Etudes", &c), NOM_PROTEGE_AUCUN);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Direction g\xC3\xA9n\xC3\xA9rale des \xC3\xA9tudes", &c),
+                         NOM_PROTEGE_AUCUN);
 }
 
 static void test_nom_protege_non_reconnu(void)
@@ -928,6 +983,11 @@ static void test_nom_protege_non_reconnu(void)
         "Ami", "Paul Martin", "Directeur commercial", "Directions", "Administrateur r\xC3\xA9seau",
         "Scolaire", "SUPCOMM", "Sup", "Com", "Coursera", "LinkedIn", "", "   ", "@@@", "'''",
         "\xFF\xFE\xC3", "\xE2\x80\x8B\xE2\x80\x8B",
+        /* « Direction » et « Administration » seuls ne sont plus protégés par défaut (R4). */
+        "Direction", "Administration", "Direction Commerciale", "Direction des \xC3\xA9tudes",
+        "Tunisie Telecom - Direction Commerciale", "Universit\xC3\xA9 de Carthage - Administration",
+        "ISET'COM", "Mohamed Ben Ali", "Ali Ben Mohamed", "Sarra Ben Salah", "Ahmed Trabelsi",
+        "\xD9\x85\xD8\xAD\xD9\x85\xD8\xAF \xD8\xA8\xD9\x86 \xD8\xB9\xD9\x84\xD9\x8A",   /* arabe */
     };
     for (size_t i = 0; i < sizeof noms / sizeof noms[0]; i++)
         if (protege(noms[i]) != 0)
@@ -941,14 +1001,23 @@ static void test_nom_protege_professeurs(void)
 {
     const char *const noms[] = { NULL, "", "Mohamed Ben Ali", "Trabelsi", "M." };
     ConfigExpediteur c = { NULL, 0, noms, 5 };
-    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Prof. Mohamed BEN ALI", &c), 1);
-    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ben Ali Mohamed", &c), 1);
-    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("BEN ALI, Mohamed", &c), 1);
-    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Benali", &c), 1);
-    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Dr Trabelsi", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Prof. Mohamed BEN ALI", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ben Ali Mohamed", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("BEN ALI, Mohamed", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Benali", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Dr Trabelsi", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mme TRABELSI", &c), NOM_PROTEGE_IMITE);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Ben Ali (via Moodle)", &c), NOM_PROTEGE_CONTENU);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ahmed Trabelsi", &c), NOM_PROTEGE_CONTENU);
     VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Ben Salah", &c), 0);
     VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ali Mohamed", &c), 0);
     VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Trabelsii", &c), 0);
+    /* Noms tunisiens qui partagent Mohamed, Ben et Ali, dans un autre ordre : d'autres personnes
+     * (revue). Ni l'ordre donné, ni une rotation, pas de mots consécutifs. */
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Ali Ben Salah", &c), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ali Ben Mohamed", &c), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Ben Alia", &c), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ben Mohamed Ali", &c), 0);
     /* « M. » est trop court pour être cherché : tout nom avec « M. » serait signalé. */
     VERIFIER_EGAL_ENTIER(expediteur_nom_protege("M. Dupont", &c), 0);
     /* Une liste configurée remplace les noms par défaut. */
@@ -965,9 +1034,17 @@ static void test_nom_protege_long(void)
     for (size_t i = 0; i < n; i++)
         nom[i] = (i % 2) ? ' ' : 'x';
     strcpy(nom + n, "Scolarit\xC3\xA9");
-    VERIFIER(protege(nom) >= 0);
+    /* Au-delà de 128 mots, le nom n'est pas lu jusqu'au bout : il est suspect (moyenne). */
+    VERIFIER_EGAL_ENTIER(protege(nom), NOM_PROTEGE_CONTENU);
     memcpy(nom, "Scolarite ", 10);
-    VERIFIER_EGAL_ENTIER(protege(nom), 1);
+    VERIFIER_EGAL_ENTIER(protege(nom), NOM_PROTEGE_CONTENU);
+    /* 129 mots sans nom protégé : suspect aussi ; 128 mots : rien. */
+    for (size_t i = 0; i < 2 * 129; i++)
+        nom[i] = (i % 2) ? ' ' : 'x';
+    nom[2 * 129 - 1] = '\0';
+    VERIFIER_EGAL_ENTIER(protege(nom), NOM_PROTEGE_CONTENU);
+    nom[2 * 128 - 1] = '\0';
+    VERIFIER_EGAL_ENTIER(protege(nom), NOM_PROTEGE_AUCUN);
     /* Un seul mot très long. */
     memset(nom, 'a', n);
     nom[n] = '\0';
@@ -976,7 +1053,7 @@ static void test_nom_protege_long(void)
     for (size_t i = 0; i < n; i += 3)
         memcpy(nom + i, "\xE2\x80\x8B", 3);
     strcpy(nom + n, "Scolarit\xC3\xA9");
-    VERIFIER_EGAL_ENTIER(protege(nom), 1);
+    VERIFIER_EGAL_ENTIER(protege(nom), NOM_PROTEGE_IMITE);
     free(nom);
 }
 
@@ -1008,8 +1085,23 @@ static void test_faux_nom_dans_un_email(void)
     verifier_eml("From: =?UTF-8?B?U2NvbGFyaXTDqQ==?= <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
     VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
     alertes_liberer(&l);
-    verifier_eml("From: x@gmail.com (Direction des etudes)\r\n" SUITE_ENTETES, &r, &l);
+    verifier_eml("From: x@gmail.com (Scolarit\xC3\xA9 SUP'COM)\r\n" SUITE_ENTETES, &r, &l);
     VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER_EGAL_ENTIER(alertes_max(&l), GRAV_HAUTE);
+    alertes_liberer(&l);
+
+    /* Nom protégé parmi d'autres mots (club d'étudiants sur Gmail) : moyenne, à vérifier (R4). */
+    verifier_eml("From: \"IEEE SUP'COM Student Branch\" <ieee.supcom.sb@gmail.com>\r\n" SUITE_ENTETES,
+                 &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    a = alerte(&l, "faux_nom");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_MOYENNE);
+        VERIFIER(strstr(a->detail, "SUP") == NULL && strstr(a->detail, "IEEE") == NULL);
+        VERIFIER(strstr(a->detail, "gmail") == NULL);
+    }
+    VERIFIER_EGAL_ENTIER(l.nb, 1);
     alertes_liberer(&l);
 
     /* Même nom avec un domaine de confiance, sous-domaine compris : rien. */
@@ -1151,6 +1243,80 @@ static void test_expediteur_fixtures(void)
     }
 }
 
+/* Expéditeur extérieur ordinaire et gravité maximale attendue (0 : aucune alerte). */
+typedef struct {
+    const char *from;
+    int         gravite_max;
+} CasExterieur;
+
+static void verifier_cas_exterieurs(const CasExterieur *cas, size_t nb, const ConfigExpediteur *c)
+{
+    for (size_t i = 0; i < nb; i++) {
+        char eml[512];
+        snprintf(eml, sizeof eml, "From: %s\r\n" SUITE_ENTETES, cas[i].from);
+        ResultatExpediteur r;
+        ListeAlertes l;
+        if (verifier_eml_config(eml, c, &r, &l) != SM_OK)
+            VERIFIER_EGAL_TEXTE(cas[i].from, "(erreur)");
+        else if ((int)alertes_max(&l) != cas[i].gravite_max)
+            VERIFIER_EGAL_TEXTE(cas[i].from, cas[i].gravite_max == 0 ? "(aucune alerte attendue)"
+                                             : "(autre gravité attendue)");
+        alertes_liberer(&l);
+    }
+}
+
+static void test_expediteur_faux_positifs_exterieurs(void)
+{
+    /* Courrier ordinaire d'expéditeurs extérieurs (revue) : jamais en quarantaine. Un nom protégé
+     * parmi d'autres mots reste « à vérifier » (moyenne, R4). */
+    static const CasExterieur defaut[] = {
+        /* Clubs d'étudiants sur Gmail */
+        { "\"IEEE SUP'COM Student Branch\" <ieee.supcom.sb@gmail.com>", GRAV_MOYENNE },
+        { "\"Enactus SUP'COM\" <enactus.supcom@gmail.com>", GRAV_MOYENNE },
+        { "\"Club Robotique SUP'COM (CRS)\" <crs.supcom@gmail.com>", GRAV_MOYENNE },
+        { "\"Microsoft Tech Club SUPCOM\" <mtc.supcom@gmail.com>", GRAV_MOYENNE },
+        { "\"Club Radio\" <club.radio.supcom@gmail.com>", 0 },
+        /* Opérateurs tunisiens */
+        { "\"Tunisie Telecom - Direction Commerciale\" <info@tunisietelecom.tn>", 0 },
+        { "\"Ooredoo Tunisie\" <noreply@ooredoo.tn>", 0 },
+        { "\"Orange Tunisie - Service Clients\" <service.clients@orange.tn>", 0 },
+        /* Universités et institutions */
+        { "\"Universit\xC3\xA9 de Carthage - Administration\" <contact@ucar.rnu.tn>", 0 },
+        { "\"Direction des Etudes - INSAT\" <de@insat.rnu.tn>", 0 },
+        { "\"Direction G\xC3\xA9n\xC3\xA9rale des \xC3\x89tudes Technologiques\" <contact@dgset.rnu.tn>", 0 },
+        { "\"ISET'COM\" <contact@isetcom.tn>", 0 },
+        { "\"Administration ENIT\" <admin@enit.utm.tn>", 0 },
+        { "\"Scolarit\xC3\xA9 ENIT\" <scolarite@enit.utm.tn>", GRAV_MOYENNE },
+        { "\"Minist\xC3\xA8re de l'Enseignement Sup\xC3\xA9rieur\" <contact@mes.tn>", 0 },
+        /* Noms tunisiens courants */
+        { "Mohamed Ben Ali <m.benali@gmail.com>", 0 },
+        { "\"Ahmed Trabelsi\" <ahmed.trabelsi@yahoo.fr>", 0 },
+        { "\"Sarra Ben Salah\" <sarra.bensalah@outlook.com>", 0 },
+        { "\"Mohamed Amine Ben Mohamed\" <ma.benmohamed@gmail.com>", 0 },
+        { "\"Fatma Zahra Jlassi\" <fz.jlassi@hotmail.fr>", 0 },
+        { "\"Ali Ben Ali\" <ali.benali@gmail.com>", 0 },
+        /* Services en ligne */
+        { "Coursera <no-reply@m.mail.coursera.org>", 0 },
+        { "\"Google Classroom\" <no-reply@classroom.google.com>", 0 },
+        { "\"Ahmed Ben Salah (via Google Classroom)\" <no-reply@classroom.google.com>", 0 },
+    };
+    verifier_cas_exterieurs(defaut, sizeof defaut / sizeof defaut[0], NULL);
+
+    /* Professeur configuré : les homonymes partiels ne sont pas signalés. */
+    const char *const domaines[] = { "supcom.tn" };
+    const char *const noms[] = { "Mohamed Ben Ali" };
+    ConfigExpediteur c = { domaines, 1, noms, 1 };
+    static const CasExterieur profs[] = {
+        { "Mohamed Ali Ben Salah <ma.bensalah@gmail.com>", 0 },
+        { "Ali Ben Mohamed <abm@gmail.com>", 0 },
+        { "\"Mohamed Ben Salah\" <mbs@gmail.com>", 0 },
+        { "\"Ben Mohamed Ali\" <bma@gmail.com>", 0 },
+        { "\"Mohamed Ali\" <m.ali@gmail.com>", 0 },
+        { "\"Pr Mohamed Ben Ali\" <mba.prof@gmail.com>", GRAV_HAUTE },
+    };
+    verifier_cas_exterieurs(profs, sizeof profs / sizeof profs[0], &c);
+}
+
 static void test_confiance_idn(void)
 {
     /* Domaine de confiance à plusieurs caractères non ASCII (中文.com), dans ses deux formes. */
@@ -1223,7 +1389,7 @@ static void test_expediteur_entrees_hostiles(void)
         v = expediteur_domaine_confiance(s, &c);
         inattendus += v < 0 || v > 1;
         v = expediteur_nom_protege(s, &c);
-        inattendus += v < 0 || v > 1;
+        inattendus += v < 0 || v > NOM_PROTEGE_IMITE;
         ResultatExpediteur r;
         expediteur_lire_authentification(s, &r);
 
@@ -1277,6 +1443,8 @@ void suite_expediteur(void)
     LANCER(test_sosie_chaque_from);
     LANCER(test_sosie_beaucoup_d_adresses);
     LANCER(test_nom_protege_defaut);
+    LANCER(test_nom_protege_caracteres_non_replies);
+    LANCER(test_nom_protege_liste_configuree);
     LANCER(test_nom_protege_non_reconnu);
     LANCER(test_nom_protege_professeurs);
     LANCER(test_nom_protege_long);
@@ -1284,6 +1452,7 @@ void suite_expediteur(void)
     LANCER(test_faux_nom_adresse_dans_le_nom);
     LANCER(test_faux_nom_plusieurs_adresses);
     LANCER(test_expediteur_fixtures);
+    LANCER(test_expediteur_faux_positifs_exterieurs);
     LANCER(test_confiance_idn);
     LANCER(test_expediteur_entrees_hostiles);
 }
