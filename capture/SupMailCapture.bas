@@ -59,6 +59,10 @@ Private Const PJ_PAR_VALEUR As Long = 1        ' olByValue
 Private Const PJ_ELEMENT_INCLUS As Long = 5    ' olEmbeddeditem
 Private Const DESTINATAIRE_A As Long = 1       ' olTo (olRequired pour une reunion)
 Private Const DESTINATAIRE_CC As Long = 2      ' olCC (olOptional pour une reunion)
+' Plafond de chaque liste To ou Cc reconstruite (adresses, octets UTF-8 comptes large) : bien sous
+' la ligne d'en-tete de 64 Ko que supmail accepte, et autant de recherches dans l'annuaire au plus.
+Private Const DESTINATAIRES_MAX As Long = 200
+Private Const DESTINATAIRES_OCTETS_MAX As Double = 16384
 Private Const FORMAT_TEXTE_BRUT As Long = 1    ' olFormatPlain
 Private Const ENREGISTRER_ICAL As Long = 8      ' olICal
 Private Const FERMER_SANS_ENREGISTRER As Long = 1 ' olDiscard
@@ -480,25 +484,29 @@ End Function
 ' En-tetes reconstruits depuis les proprietes de l'element (quand les en-tetes d'origine manquent).
 ' To et Cc viennent des destinataires (adresses SMTP), pas de item.To qui ne donne que des noms.
 ' Sans adresse SMTP pour l'expediteur, From reste sans adresse et X-SupMail-Expediteur le signale.
-' Sans heure d'envoi plausible (brouillon), il n'y a pas de Date.
+' Sans heure d'envoi plausible (brouillon), il n'y a pas de Date. Une liste To ou Cc arretee au
+' plafond (DESTINATAIRES_MAX, DESTINATAIRES_OCTETS_MAX) est signalee par
+' X-SupMail-Destinataires: tronques.
 Private Function EntetesSynthetiques(ByVal item As Object) As String
     Dim s As String, adresse As String, nom As String, idMessage As String, liste As String
-    Dim envoi As Date
+    Dim envoi As Date, tronque As Boolean
     On Error Resume Next
     adresse = AdresseSmtpExpediteur(item)
     nom = item.SenderName
     s = "From: " & BoiteAuxLettres(nom, adresse) & vbCrLf
+    tronque = False
     liste = ""
-    liste = ListeDestinataires(item, DESTINATAIRE_A)
+    liste = ListeDestinataires(item, DESTINATAIRE_A, tronque)
     If Len(liste) > 0 Then s = s & "To: " & liste & vbCrLf
     liste = ""
-    liste = ListeDestinataires(item, DESTINATAIRE_CC)
+    liste = ListeDestinataires(item, DESTINATAIRE_CC, tronque)
     If Len(liste) > 0 Then s = s & "Cc: " & liste & vbCrLf
     s = s & "Subject: " & MotEncodeEntete(item.Subject) & vbCrLf
     If HeureEnvoi(item, envoi) Then s = s & "Date: " & DateRfc5322(envoi) & vbCrLf
     idMessage = UneLigne(ProprieteTexte(item.PropertyAccessor, PR_INTERNET_MESSAGE_ID))
     If Len(idMessage) > 0 Then s = s & "Message-ID: " & idMessage & vbCrLf
     s = s & "X-SupMail-Entetes: synthetiques" & vbCrLf
+    If tronque Then s = s & "X-SupMail-Destinataires: tronques" & vbCrLf
     If Len(adresse) = 0 Then
         s = s & "X-SupMail-Expediteur: sans-adresse-smtp" & vbCrLf
         Journaliser "adresse SMTP de l'expediteur introuvable (en-tetes reconstruits)"
@@ -528,11 +536,16 @@ Private Function AdresseSmtpExpediteur(ByVal item As Object) As String
     AdresseSmtpExpediteur = adresse
 End Function
 
-' Destinataires d'un type (DESTINATAIRE_A ou DESTINATAIRE_CC) en liste RFC 5322, separes par
-' des virgules. Les destinataires sans adresse SMTP sont omis.
-Private Function ListeDestinataires(ByVal item As Object, ByVal typeDestinataire As Long) As String
+' Destinataires d'un type (DESTINATAIRE_A ou DESTINATAIRE_CC) en liste RFC 5322, une adresse par
+' ligne : la valeur est pliee (CRLF et espace) apres chaque virgule. Les destinataires sans adresse
+' SMTP sont omis. La liste s'arrete avant le destinataire qui lui ferait passer DESTINATAIRES_MAX
+' adresses ou DESTINATAIRES_OCTETS_MAX octets, et tronque passe alors a True : sans ce plafond, un
+' envoi interne a plus de 1 000 etudiants donnerait une ligne que supmail refuse (quarantaine), et
+' autant de recherches dans l'annuaire Exchange.
+Private Function ListeDestinataires(ByVal item As Object, ByVal typeDestinataire As Long, _
+                                    ByRef tronque As Boolean) As String
     Dim destinataires As Object, r As Object, nom As String, adresse As String, liste As String
-    Dim i As Long, n As Long, t As Long
+    Dim entree As String, i As Long, n As Long, t As Long, nb As Long, octets As Double
     On Error Resume Next
     Set destinataires = item.Recipients
     n = 0
@@ -540,20 +553,46 @@ Private Function ListeDestinataires(ByVal item As Object, ByVal typeDestinataire
     For i = 1 To n
         Set r = Nothing
         t = -1
-        nom = ""
-        adresse = ""
         Set r = destinataires.item(i)
         t = r.Type
-        nom = r.Name
         If t = typeDestinataire Then
+            If nb >= DESTINATAIRES_MAX Then
+                tronque = True
+                Exit For
+            End If
+            nom = ""
+            adresse = ""
+            entree = ""
+            nom = r.Name
             adresse = AdresseSmtpDestinataire(r)
             If Len(adresse) > 0 Then
-                If Len(liste) > 0 Then liste = liste & ", "
-                liste = liste & BoiteAuxLettres(nom, adresse)
+                entree = BoiteAuxLettres(nom, adresse)
+                If nb > 0 Then entree = "," & vbCrLf & " " & entree
+                If octets + OctetsUtf8Max(entree) > DESTINATAIRES_OCTETS_MAX Then
+                    tronque = True
+                    Exit For
+                End If
+                liste = liste & entree
+                octets = octets + OctetsUtf8Max(entree)
+                nb = nb + 1
             End If
         End If
     Next i
     ListeDestinataires = liste
+End Function
+
+' Majorant de la taille UTF-8 d'un texte : 3 octets par caractere UTF-16 des qu'il y en a un hors
+' ASCII (une paire de substitution, 2 caracteres, fait 4 octets).
+Private Function OctetsUtf8Max(ByVal s As String) As Double
+    Dim i As Long, c As Long
+    For i = 1 To Len(s)
+        c = AscW(Mid$(s, i, 1))
+        If c < 0 Or c > 127 Then
+            OctetsUtf8Max = 3# * Len(s)
+            Exit Function
+        End If
+    Next i
+    OctetsUtf8Max = Len(s)
 End Function
 
 ' Adresse SMTP d'un destinataire : PR_SMTP_ADDRESS, puis Address, puis l'annuaire Exchange.
@@ -1310,13 +1349,14 @@ Private Sub RenommerFichier(ByVal chemin As String, ByVal nouveauNom As String)
     fichier.Name = nouveauNom
 End Sub
 
-' Supprime un fichier (de la macro) s'il existe ; ne leve jamais d'erreur. DeleteFile est appele
-' par CallByName : le controle statique du depot refuse tout appel de methode Delete ecrit en clair
-' dans ce module, pour garantir qu'aucun element Outlook n'est supprime.
+' Supprime un fichier de la macro (.tmp, copie de travail) s'il existe ; ne leve jamais d'erreur.
+' DeleteFile de FileSystemObject ne touche qu'au disque. Le controle statique du depot (voir
+' GUIDE_ACTIVATION.md) refuse toute suppression, tout deplacement et tout enregistrement d'un
+' element Outlook, ainsi que les appels de methode par leur nom : DeleteFile y passe.
 Private Sub SupprimerFichier(ByVal chemin As String)
     On Error Resume Next
     If Len(chemin) = 0 Then Exit Sub
-    If Fso().FileExists(chemin) Then CallByName Fso(), "DeleteFile", VbMethod, chemin, True
+    If Fso().FileExists(chemin) Then Fso().DeleteFile chemin, True
 End Sub
 
 ' AAAAMMJJ-HHMMSS-xxxxxxxx.eml, heure UTC de la capture (secondes comprises : l'ordre des noms
