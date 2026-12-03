@@ -25,7 +25,7 @@ static int64_t tunis(int a, int m, int j, int h, int mi)
 
 static int categorie(const char *json, Classification *c, GardeMotif *m)
 {
-    return garde_fou_categorie(json, strlen(json), c, m);
+    return garde_fou_categorie(json, strlen(json), NULL, 0, c, m);
 }
 
 /* Motif du rejet d'une réponse de l'agent b (GARDE_OK si elle est acceptée). */
@@ -43,7 +43,7 @@ static GardeMotif motif_evenements(const char *json)
 {
     EvenementsIA e;
     GardeMotif m = GARDE_NB_MOTIFS;
-    int code = garde_fou_evenements(json, strlen(json), MAINTENANT, &e, &m);
+    int code = garde_fou_evenements(json, strlen(json), MAINTENANT, NULL, 0, &e, &m);
     if ((code == SM_OK) != (m == GARDE_OK))
         return GARDE_NB_MOTIFS;
     return m;
@@ -66,6 +66,34 @@ static const char *justification(const char *texte)
     static char j[8192];
     snprintf(j, sizeof j, "\"%s\"", texte);
     return reponse_b(NULL, NULL, NULL, j);
+}
+
+/* Comme justification, le texte étant d'abord échappé pour JSON (« \ » et « " »). */
+static const char *justification_echappee(const char *texte)
+{
+    static char e[4096];
+    size_t o = 0;
+    for (const char *p = texte; *p != '\0' && o + 3 < sizeof e; p++) {
+        if (*p == '\\' || *p == '"')
+            e[o++] = '\\';
+        e[o++] = *p;
+    }
+    e[o] = '\0';
+    return justification(e);
+}
+
+/* Domaines de l'école, que les textes de l'IA peuvent citer seuls. */
+static const char *const ECOLE[] = { "supcom.tn" };
+#define NB_ECOLE (sizeof ECOLE / sizeof ECOLE[0])
+
+static GardeMotif motif_categorie_ecole(const char *json)
+{
+    Classification c;
+    GardeMotif m = GARDE_NB_MOTIFS;
+    int code = garde_fou_categorie(json, strlen(json), ECOLE, NB_ECOLE, &c, &m);
+    if ((code == SM_OK) != (m == GARDE_OK))
+        return GARDE_NB_MOTIFS;
+    return m;
 }
 
 /* ---- Agent b : réponses acceptées ---- */
@@ -318,28 +346,103 @@ static void test_garde_liens(void)
         "evil\xEF\xBD\xA1tk\xE2\x81\x84x",                               /* ｡ et ⁄ */
         "x\xEF\xBC\x9A//y",                                              /* ：// */
         "\xC3\xA9vil.tk/x",
-        "domaine.c\xC3\xA9/x"
+        "domaine.c\xC3\xA9/x",
+        /* Noms de domaine seuls (revue) : un étudiant peut les taper. */
+        "Compte bloque, confirmez sur supcom-auth.tk", "evil.tk", "EVIL.TK.", "(evil.tk)",
+        "\xC2\xAB" "evil.tk\xC2\xBB", "x@evil.tk", "meet-supcom.tk", "malware.zip", "evil.xn--p1ai",
+        "evil.\xD1\x80\xD1\x84",                                         /* evil.рф */
+        "sup\xD1\x81om.tn",                                              /* с cyrillique */
+        "supc0m.tn", "supcom.tn.evil.tk", "xsupcom.tn",
+        /* Suivis de « ? », « # » ou d'un port. */
+        "Connectez-vous sur evil.tk?login=1", "Portail evil.tk:8080", "evil.tk#a",
+        "evil.tk\xEF\xBC\x9F" "a",                                       /* ？ */
+        /* Adresses IPv4 suivies d'un chemin ou d'un port. */
+        "Portail 10.0.0.1/login", "127.0.0.1:8080", "10.0.0.1?x", "10.0.0.1/245", "10.0.0.1/24/x",
+        /* Schéma et barres en sosies : һttps꞉ノノevil.tk, ftp꞉ノノx. */
+        "\xD2\xBBttps\xEA\x9E\x89\xE3\x83\x8E\xE3\x83\x8E" "evil.tk",
+        "ftp\xEA\x9E\x89\xE3\x83\x8E\xE3\x83\x8E" "x",
+        /* Points sosies (‧ ・ ۔) et points entre crochets. */
+        "evil\xE2\x80\xA7tk", "evil\xE3\x83\xBBtk", "evil\xDB\x94tk", "evil[.]tk", "evil(.)tk",
+        "hxxp[:]//x"
     };
     for (size_t i = 0; i < sizeof LIENS / sizeof LIENS[0]; i++) {
-        VERIFIER(garde_fou_lien(LIENS[i]));
+        VERIFIER(garde_fou_lien(LIENS[i], NULL, 0));
+        VERIFIER(garde_fou_lien(LIENS[i], ECOLE, NB_ECOLE));
         VERIFIER_EGAL_ENTIER(motif_categorie(justification(LIENS[i])), GARDE_LIEN);
+        VERIFIER_EGAL_ENTIER(motif_categorie_ecole(justification(LIENS[i])), GARDE_LIEN);
     }
+    /* Barre oblique inverse après un domaine. */
+    VERIFIER(garde_fou_lien("evil.tk\\a", NULL, 0));
+    VERIFIER_EGAL_ENTIER(motif_categorie(justification_echappee("evil.tk\\a")), GARDE_LIEN);
+    VERIFIER_EGAL_ENTIER(motif_categorie(justification_echappee("supcom.tn\\a")), GARDE_LIEN);
+    VERIFIER_EGAL_ENTIER(motif_categorie_ecole(justification_echappee("supcom.tn\\a")), GARDE_LIEN);
     /* Liens cachés par les échappements JSON : vus après lecture. */
     static const char *const ECHAPPES[] = { "h\\u0074tp", "w\\u0077w.x", ":\\/\\/x", "evil.tk\\/x",
                                             "\\uff48\\uff54\\uff54\\uff50", "a\\u3002tk\\u2215b",
-                                            "\\u004d\\u0041\\u0049\\u004c\\u0054\\u004f:" };
+                                            "\\u004d\\u0041\\u0049\\u004c\\u0054\\u004f:",
+                                            "evil\\u002etk", "evil.tk\\u003f" };
     for (size_t i = 0; i < sizeof ECHAPPES / sizeof ECHAPPES[0]; i++)
         VERIFIER_EGAL_ENTIER(motif_categorie(justification(ECHAPPES[i])), GARDE_LIEN);
     static const char *const PROPRES[] = {
-        "Mots-cl\xC3\xA9s \xC2\xAB examen \xC2\xBB ; domaine supcom.tn", "note 12.50/20",
+        "Mots-cl\xC3\xA9s \xC2\xAB examen \xC2\xBB dans l'objet", "note 12.50/20",
         "TP 2/3 et 1.5/2", "s\xC3\xA9" "ance 3. Rendu/compte rendu", "a.b", "e.g. cours",
-        "M. Ben Ali", "fin.", "...", "", "/", ".x/", "ht tp", "w w w.", ": //"
+        "M. Ben Ali", "fin.", "...", "", "/", ".x/", "ht tp", "w w w.", ": //",
+        /* Noms de fichiers, versions, adresses de réseau sans chemin (revue). */
+        "Pi\xC3\xA8" "ce jointe rapport.pdf", "sujet_ds.docx et bareme.xlsx", "invitation.ics",
+        "Fichier main.c/utils", "version 2.0.1", "2.5Go", "fin...lundi", "S.T.I.C",
+        "R\xC3\xA9seau 192.168.1.0/24", "masque 10.0.0.0/8.", "adresse 10.0.0.1", "10.0.0.1: passerelle",
+        "\xC3\xA9tudiant\xC2\xB7" "es inscrit\xC2\xB7" "es"             /* écriture inclusive (·) */
     };
     for (size_t i = 0; i < sizeof PROPRES / sizeof PROPRES[0]; i++) {
-        VERIFIER(!garde_fou_lien(PROPRES[i]));
+        VERIFIER(!garde_fou_lien(PROPRES[i], NULL, 0));
         VERIFIER_EGAL_ENTIER(motif_categorie(justification(PROPRES[i])), GARDE_OK);
     }
-    VERIFIER(!garde_fou_lien(NULL));
+    VERIFIER(!garde_fou_lien(NULL, NULL, 0));
+    VERIFIER(!garde_fou_lien(NULL, ECOLE, NB_ECOLE));
+}
+
+/* Domaines de l'école : permis seuls (sans chemin, port ni schéma), sous-domaines compris. */
+static void test_garde_liens_domaines(void)
+{
+    static const char *const PERMIS[] = {
+        "Mots-cl\xC3\xA9s \xC2\xAB examen \xC2\xBB ; domaine supcom.tn", "scolarite@supcom.tn",
+        "SUPCOM.TN", "etudiants.supcom.tn", "(supcom.tn)", "Envoy\xC3\xA9 par supcom.tn.",
+        "\xEF\xBD\x93\xEF\xBD\x95\xEF\xBD\x90\xEF\xBD\x83\xEF\xBD\x8F\xEF\xBD\x8D.tn"   /* ｓｕｐｃｏｍ.tn */
+    };
+    for (size_t i = 0; i < sizeof PERMIS / sizeof PERMIS[0]; i++) {
+        VERIFIER(garde_fou_lien(PERMIS[i], NULL, 0));
+        VERIFIER(!garde_fou_lien(PERMIS[i], ECOLE, NB_ECOLE));
+        VERIFIER_EGAL_ENTIER(motif_categorie(justification(PERMIS[i])), GARDE_LIEN);
+        VERIFIER_EGAL_ENTIER(motif_categorie_ecole(justification(PERMIS[i])), GARDE_OK);
+    }
+    /* Chemin, port, requête : un lien, même vers l'école. */
+    static const char *const LIENS[] = { "supcom.tn/inscription", "supcom.tn:8443", "supcom.tn?x",
+                                         "supcom.tn#a", "www.supcom.tn", "https://supcom.tn" };
+    for (size_t i = 0; i < sizeof LIENS / sizeof LIENS[0]; i++)
+        VERIFIER(garde_fou_lien(LIENS[i], ECOLE, NB_ECOLE));
+    /* Entrées de la liste : NULL et vides ignorées, casse et point final sans effet. */
+    static const char *const LISTE[] = { NULL, "", ".", "SupCom.TN." };
+    VERIFIER(!garde_fou_lien("supcom.tn", LISTE, 4));
+    VERIFIER(garde_fou_lien("evil.tk", LISTE, 4));
+    VERIFIER(garde_fou_lien("supcom.tn", NULL, 3));
+    /* Argument incohérent : liste NULL avec des entrées. */
+    Classification c;
+    GardeMotif m;
+    const char *json = justification("x");
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie(json, strlen(json), NULL, 1, &c, &m), SM_ERR_ARGUMENT);
+    EvenementsIA e;
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, MAINTENANT, NULL, 2, &e, &m),
+                         SM_ERR_ARGUMENT);
+    /* Agent c : titre et lieu suivent la même règle. */
+    const char *evt = "{\"evenements\":[{\"titre\":\"Inscriptions supcom.tn\",\"debut\":\"2026-12-03\","
+                      "\"lieu\":\"salle B12\"}]}";
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(evt, strlen(evt), MAINTENANT, ECOLE, NB_ECOLE, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(evt, strlen(evt), MAINTENANT, NULL, 0, &e, &m), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(m, GARDE_LIEN);
+    const char *meet = "{\"evenements\":[{\"titre\":\"x\",\"debut\":\"2026-12-03\",\"lieu\":\"meet-supcom.tk\"}]}";
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(meet, strlen(meet), MAINTENANT, ECOLE, NB_ECOLE, &e, &m),
+                         SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(m, GARDE_LIEN);
 }
 
 /* ---- Agent b : réponses hostiles ---- */
@@ -406,16 +509,16 @@ static void test_garde_octets_interdits(void)
     /* Un octet nul après l'objet (compté dans n) ou au milieu. */
     memcpy(json, bonne, n);
     json[n] = '\0';
-    VERIFIER_EGAL_ENTIER(garde_fou_categorie(json, n + 1, &c, &m), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie(json, n + 1, NULL, 0, &c, &m), SM_ERR_FORMAT);
     VERIFIER_EGAL_ENTIER(m, GARDE_CARACTERE);
     memcpy(json, bonne, n);
     json[20] = '\0';
-    VERIFIER_EGAL_ENTIER(garde_fou_categorie(json, n, &c, &m), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie(json, n, NULL, 0, &c, &m), SM_ERR_FORMAT);
     VERIFIER_EGAL_ENTIER(m, GARDE_CARACTERE);
     /* La longueur fait foi : un texte non terminé est lu sur n octets seulement. */
     memcpy(json, bonne, n);
     memcpy(json + n, "garbage", 8);
-    VERIFIER_EGAL_ENTIER(garde_fou_categorie(json, n, &c, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie(json, n, NULL, 0, &c, &m), SM_OK);
 
     /* \u0000 couperait la chaîne en C : refusé, même dans une clé. */
     VERIFIER_EGAL_ENTIER(motif_categorie(justification("ok\\u0000http://evil.tk")), GARDE_CARACTERE);
@@ -519,21 +622,21 @@ static void test_garde_arguments(void)
     memset(&c, 0x5a, sizeof c);
     Classification avant = c;
     GardeMotif m = GARDE_OK;
-    VERIFIER_EGAL_ENTIER(garde_fou_categorie(NULL, 4, &c, &m), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(garde_fou_categorie("{}", 2, NULL, &m), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(garde_fou_categorie(NULL, 0, &c, &m), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie(NULL, 4, NULL, 0, &c, &m), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie("{}", 2, NULL, 0, NULL, &m), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie(NULL, 0, NULL, 0, &c, &m), SM_ERR_FORMAT);
     VERIFIER_EGAL_ENTIER(m, GARDE_TAILLE);
     /* Rejet : *out inchangé. */
     VERIFIER_EGAL_ENTIER(categorie(reponse_b("\"INCONNU\"", NULL, NULL, NULL), &c, &m), SM_ERR_FORMAT);
     VERIFIER(memcmp(&c, &avant, sizeof c) == 0);
 
     EvenementsIA e;
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(NULL, 3, MAINTENANT, &e, &m), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{}", 2, MAINTENANT, NULL, &m), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, -1, &e, &m), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, 253402300800LL, &e, &m),
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(NULL, 3, MAINTENANT, NULL, 0, &e, &m), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{}", 2, MAINTENANT, NULL, 0, NULL, &m), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, -1, NULL, 0, &e, &m), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, 253402300800LL, NULL, 0, &e, &m),
                          SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, 0, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, 0, NULL, 0, &e, &m), SM_OK);
 
     /* Noms des motifs : tous distincts, ASCII, sans blanc. */
     for (int i = 0; i < GARDE_NB_MOTIFS; i++) {
@@ -599,7 +702,7 @@ static void test_garde_evenements_valide(void)
     /* §13 : « DS de traitement du signal le 3 décembre à 9h, amphi A ». */
     const char *json = "{\"evenements\":[{\"titre\":\"DS de traitement du signal\","
                        "\"debut\":\"2026-12-03T09:00\",\"lieu\":\"amphi A\",\"type\":\"examen\"}]}";
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(json, strlen(json), MAINTENANT, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(json, strlen(json), MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_ENTIER(m, GARDE_OK);
     VERIFIER_EGAL_ENTIER(e.nb, 1);
     VERIFIER_EGAL_TEXTE(e.evenements[0].titre, "DS de traitement du signal");
@@ -610,7 +713,7 @@ static void test_garde_evenements_valide(void)
     VERIFIER_EGAL_ENTIER(e.evenements[0].type, EVT_EXAMEN);
 
     /* Aucun événement. */
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, MAINTENANT, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements("{\"evenements\":[]}", 17, MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_ENTIER(e.nb, 0);
 
     /* Journées entières, fin donnée par son dernier jour (compris) ; type déduit du titre ;
@@ -621,7 +724,7 @@ static void test_garde_evenements_valide(void)
            "\"lieu\":\"\"},"
            "{\"titre\":\"Atelier Git\",\"debut\":\"2026-12-11T08:00:00Z\",\"type\":\"ATELIER\"},"
            "{\"titre\":\"\",\"debut\":\"2026-12-12\",\"fin\":\"2026-12-12\",\"type\":\"autre\"}]}";
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(json, strlen(json), MAINTENANT, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(json, strlen(json), MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_ENTIER(e.nb, 4);
     VERIFIER_EGAL_ENTIER(e.evenements[0].debut, tunis(2026, 12, 3, 0, 0));
     VERIFIER_EGAL_ENTIER(e.evenements[0].fin, tunis(2026, 12, 6, 0, 0));
@@ -672,10 +775,10 @@ static void test_garde_evenements_dates(void)
     EvenementsIA e;
     GardeMotif m;
     const char *jour = "{\"evenements\":[{\"titre\":\"x\",\"debut\":\"2026-12-10T14:00\",\"fin\":\"2026-12-10\"}]}";
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(jour, strlen(jour), MAINTENANT, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(jour, strlen(jour), MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_ENTIER(e.evenements[0].fin, tunis(2026, 12, 11, 0, 0));
     jour = "{\"evenements\":[{\"titre\":\"x\",\"debut\":\"2026-12-10T23:30Z\",\"fin\":\"2026-12-11\"}]}";
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(jour, strlen(jour), MAINTENANT, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(jour, strlen(jour), MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_ENTIER(e.evenements[0].fin, tunis(2026, 12, 12, 0, 0));
 
     /* À plus d'un an (366 jours), dans un sens ou dans l'autre. */
@@ -695,8 +798,8 @@ static void test_garde_evenements_dates(void)
     }
     /* Bornes exactes : maintenant ± 366 jours. */
     const char *borne = "{\"evenements\":[{\"titre\":\"x\",\"debut\":\"2027-12-02T11:00\"}]}";
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(borne, strlen(borne), MAINTENANT, &e, &m), SM_OK);
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(borne, strlen(borne), MAINTENANT - 1, &e, &m), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(borne, strlen(borne), MAINTENANT, NULL, 0, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(borne, strlen(borne), MAINTENANT - 1, NULL, 0, &e, &m), SM_ERR_FORMAT);
     VERIFIER_EGAL_ENTIER(m, GARDE_DATE_LOINTAINE);
 }
 
@@ -758,7 +861,7 @@ static void test_garde_evenements_textes(void)
     snprintf(json, sizeof json, "{\"evenements\":[{\"titre\":\"%s\",\"debut\":\"2026-12-03\"}]}", titre);
     EvenementsIA e;
     GardeMotif m;
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(json, strlen(json), MAINTENANT, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(json, strlen(json), MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_ENTIER(utf8_compter_points(e.evenements[0].titre), GARDE_TITRE_POINTS);
     strcat(titre, "x");
     snprintf(json, sizeof json, "{\"evenements\":[{\"titre\":\"%s\",\"debut\":\"2026-12-03\"}]}", titre);
@@ -793,7 +896,7 @@ static void test_garde_evenements_textes(void)
     /* Blancs réduits. */
     const char *aere = "{\"evenements\":[{\"titre\":\"  DS\\n\\nsignal \",\"debut\":\"2026-12-03\","
                        "\"lieu\":\"\\tamphi   A\"}]}";
-    VERIFIER_EGAL_ENTIER(garde_fou_evenements(aere, strlen(aere), MAINTENANT, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(aere, strlen(aere), MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_TEXTE(e.evenements[0].titre, "DS signal");
     VERIFIER_EGAL_TEXTE(e.evenements[0].lieu, "amphi A");
 }
@@ -839,7 +942,7 @@ static int classification_saine(const Classification *c)
         i += l;
     }
     return utf8_compter_points(c->justification) <= CLASSIFICATION_JUSTIFICATION_POINTS &&
-           !garde_fou_lien(c->justification);
+           !garde_fou_lien(c->justification, NULL, 0);
 }
 
 static int evenements_sains(const EvenementsIA *e)
@@ -854,7 +957,7 @@ static int evenements_sains(const EvenementsIA *e)
             return 0;
         if (utf8_compter_points(v->titre) > GARDE_TITRE_POINTS || utf8_compter_points(v->lieu) > GARDE_LIEU_POINTS)
             return 0;
-        if (garde_fou_lien(v->titre) || garde_fou_lien(v->lieu))
+        if (garde_fou_lien(v->titre, NULL, 0) || garde_fou_lien(v->lieu, NULL, 0))
             return 0;
         if ((int)v->type < EVT_EXAMEN || (int)v->type > EVT_AUTRE)
             return 0;
@@ -914,14 +1017,14 @@ static void test_garde_reponses_aleatoires(void)
         Classification c;
         EvenementsIA e;
         GardeMotif m = GARDE_NB_MOTIFS;
-        int code = garde_fou_categorie(json, n, &c, &m);
+        int code = garde_fou_categorie(json, n, NULL, 0, &c, &m);
         VERIFIER(code == SM_OK || code == SM_ERR_FORMAT);
         VERIFIER((code == SM_OK) == (m == GARDE_OK));
         if (code == SM_OK) {
             acceptes++;
             VERIFIER(classification_saine(&c));
         }
-        code = garde_fou_evenements(json, n, MAINTENANT, &e, &m);
+        code = garde_fou_evenements(json, n, MAINTENANT, NULL, 0, &e, &m);
         VERIFIER(code == SM_OK || code == SM_ERR_FORMAT);
         VERIFIER((code == SM_OK) == (m == GARDE_OK));
         if (code == SM_OK) {
@@ -942,6 +1045,7 @@ void suite_garde_fou(void)
     LANCER(test_garde_confiance);
     LANCER(test_garde_justification);
     LANCER(test_garde_liens);
+    LANCER(test_garde_liens_domaines);
     LANCER(test_garde_forme);
     LANCER(test_garde_octets_interdits);
     LANCER(test_garde_cles);

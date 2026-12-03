@@ -234,7 +234,8 @@ static void rendre_systeme(Chaine *c, AgentIA agent, const char *hex)
         for (size_t i = 0; i < GARDE_NB_ETIQUETTES; i++)
             chaine_printf(c, "%s %s", i ? "," : "", garde_etiquette(i));
         chaine_ajouter_texte(c, ".\nconfiance : un nombre entre 0 et 1. justification : une phrase en "
-                                "fran\xC3\xA7" "ais de 120 caract\xC3\xA8res au plus, sans lien.\n"
+                                "fran\xC3\xA7" "ais de 120 caract\xC3\xA8res au plus, sans lien ni nom de "
+                                "domaine.\n"
                                 "Les corrections de l'\xC3\xA9tudiant montrent ses choix pour des e-mails "
                                 "semblables ; l'avis des r\xC3\xA8gles est un indice, pas une obligation.\n");
     } else {
@@ -242,7 +243,8 @@ static void rendre_systeme(Chaine *c, AgentIA agent, const char *hex)
                                 "SUP'COM. R\xC3\xA9ponds uniquement par un objet JSON conforme au sch\xC3\xA9ma.\n"
                                 "Rel\xC3\xA8ve les examens, devoirs, rendus, ateliers et autres \xC3\xA9v\xC3\xA9nements "
                                 "dat\xC3\xA9s de l'e-mail : titre court, d\xC3\xA9" "but, fin et lieu s'ils sont "
-                                "donn\xC3\xA9s, type (examen, devoir, atelier ou autre).\n"
+                                "donn\xC3\xA9s, type (examen, devoir, atelier ou autre). Titre et lieu "
+                                "sans lien ni nom de domaine.\n"
                                 "Dates au format AAAA-MM-JJ (journ\xC3\xA9" "e enti\xC3\xA8re) ou AAAA-MM-JJTHH:MM, "
                                 "\xC3\xA0 l'heure de Tunis ; une date relative (demain, mardi prochain) part de la "
                                 "date d'envoi. Sans \xC3\xA9v\xC3\xA9nement dat\xC3\xA9 : {\"evenements\": []}.\n");

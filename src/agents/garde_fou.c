@@ -67,6 +67,12 @@ int garde_etiquette_indice(const char *etiquette)
     return -1;
 }
 
+/* Domaines que les textes de l'IA peuvent citer seuls (garde_fou_lien). */
+typedef struct {
+    const char *const *domaines;
+    size_t             nb;
+} Permis;
+
 /* ---- Caractères ---- */
 
 /* Point de code d'une séquence UTF-8 valide de l octets. */
@@ -109,20 +115,41 @@ int garde_fou_caractere_interdit(uint32_t cp)
 }
 
 /* Forme repliée d'un caractère pour chercher les liens : ASCII en minuscules, pleine chasse
- * ramenée à l'ASCII, sosies de « . », « / » et « : », blancs → espace ; tout autre caractère
- * non ASCII → 0x80 (compte comme une lettre d'un nom de domaine). */
+ * ramenée à l'ASCII, sosies de « . », « / », « \ », « : », « ? » et « # », blancs → espace,
+ * guillemets, apostrophes, tirets et points de suspension typographiques → espace (ils bordent
+ * un mot) ; tout autre caractère non ASCII → 0x80 (compte comme une lettre d'un nom de domaine :
+ * « һttps », « еvil » ou « tк » restent des noms). Le point médian (U+00B7) n'est pas un point :
+ * « étudiant·es » est de l'écriture inclusive. */
 static unsigned char plier(uint32_t cp)
 {
     if (cp >= 0xFF01 && cp <= 0xFF5E)
         cp -= 0xFEE0;
     if (cp < 0x80)
         return minuscule((unsigned char)cp);
-    if (cp == 0x3002 || cp == 0xFF61 || cp == 0x2024 || cp == 0xFE52)
+    switch (cp) {
+    case 0x06D4: case 0x0701: case 0x0702: case 0x2024: case 0x2027: case 0x2219: case 0x22C5:
+    case 0x2E31: case 0x2E33: case 0x3002: case 0x30FB: case 0xA60E: case 0xFE52: case 0xFF61:
+    case 0xFF65: case 0x10A50: case 0x1D16D:
         return '.';
-    if (cp == 0x2044 || cp == 0x2215 || cp == 0x29F8 || cp == 0x2571)
+    case 0x1735: case 0x2044: case 0x2215: case 0x2571: case 0x27CB: case 0x29F8: case 0x2F03:
+    case 0x3033: case 0x30CE: case 0x31D3: case 0x4E3F: case 0xFF89:
         return '/';
-    if (cp == 0x2236 || cp == 0xA789 || cp == 0xFE55 || cp == 0xFE13 || cp == 0x589)
+    case 0x2216: case 0x27CD: case 0x29F5: case 0x29F9: case 0xFE68:
+        return '\\';
+    case 0x02D0: case 0x02F8: case 0x0589: case 0x05C3: case 0x0703: case 0x0704: case 0x0903:
+    case 0x0A83: case 0x16EC: case 0x1803: case 0x1809: case 0x205A: case 0x2236: case 0xA4FD:
+    case 0xA789: case 0xFE13: case 0xFE30: case 0xFE55:
         return ':';
+    case 0xFE56:
+        return '?';
+    case 0xFE5F:
+        return '#';
+    case 0xAB: case 0xBB: case 0x2013: case 0x2014: case 0x2018: case 0x2019: case 0x201C:
+    case 0x201D: case 0x2026: case 0x2039: case 0x203A:
+        return ' ';
+    default:
+        break;
+    }
     if (garde_fou_caractere_blanc(cp))
         return ' ';
     return 0x80;
@@ -133,31 +160,175 @@ static int caractere_domaine(unsigned char c)
     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == 0x80;
 }
 
-/* Un chemin « .xx/ » : un point précédé d'un caractère de nom de domaine, suivi d'au moins deux
- * autres dont une lettre, puis d'une barre. Chaque point ne lit que la suite qui le suit, jusqu'au
- * prochain caractère hors du nom : le coût reste linéaire. */
-static int chemin_domaine(const unsigned char *f, size_t n)
+static int lettre_domaine(unsigned char c)
 {
-    for (size_t i = 1; i < n; i++) {
-        if (f[i] != '.' || !caractere_domaine(f[i - 1]))
+    return (c >= 'a' && c <= 'z') || c == 0x80;
+}
+
+static int chiffre(unsigned char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/* Extensions de fichiers courantes qui ne sont pas des domaines de premier niveau : « rapport.pdf »
+ * n'est pas un lien. Celles qui en sont (zip, mov, py, md…) restent des liens. */
+static const char *const EXTENSIONS[] = {
+    "avif", "bat", "bmp", "cpp", "csv", "dll", "doc", "docx", "eml", "exe", "gif", "heic", "hpp",
+    "htm", "html", "ics", "ipynb", "java", "jpeg", "jpg", "json", "msg", "msi", "odp", "ods",
+    "odt", "pdf", "png", "pps", "ppsx", "ppt", "pptx", "rar", "rtf", "svg", "tar", "tex", "tgz",
+    "tif", "tiff", "txt", "vcf", "webp", "xls", "xlsm", "xlsx", "xml"
+};
+
+/* 1 si le label (forme repliée) peut être un domaine de premier niveau : « xn--… », ou deux
+ * lettres au moins (non ASCII comprises : « рф ») qui ne sont pas une extension de fichier. */
+static int premier_niveau(const unsigned char *l, size_t n)
+{
+    if (n >= 4 && memcmp(l, "xn--", 4) == 0)
+        return 1;
+    if (n < 2)
+        return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!lettre_domaine(l[i]))
+            return 0;
+    for (size_t k = 0; k < sizeof EXTENSIONS / sizeof EXTENSIONS[0]; k++)
+        if (strlen(EXTENSIONS[k]) == n && memcmp(l, EXTENSIONS[k], n) == 0)
+            return 0;
+    return 1;
+}
+
+/* 1 si le nom d (forme repliée, n octets) est l'un des domaines permis ou l'un de leurs
+ * sous-domaines (« etudiants.supcom.tn »), casse ASCII ignorée ; les points aux bouts d'une
+ * entrée sont ignorés, une entrée NULL ou vide aussi. */
+static int domaine_permis(const unsigned char *d, size_t n, const Permis *permis)
+{
+    if (permis == NULL || permis->domaines == NULL)
+        return 0;
+    for (size_t k = 0; k < permis->nb; k++) {
+        const char *p = permis->domaines[k];
+        if (p == NULL)
             continue;
-        size_t j = i + 1;
-        int lettre = 0;
-        while (j < n && caractere_domaine(f[j])) {
-            if ((f[j] >= 'a' && f[j] <= 'z') || f[j] == 0x80)
-                lettre = 1;
-            j++;
+        size_t lp = strlen(p);
+        while (lp > 0 && p[lp - 1] == '.')
+            lp--;
+        while (lp > 0 && *p == '.') {
+            p++;
+            lp--;
         }
-        if (j - i - 1 >= 2 && lettre && j < n && f[j] == '/')
+        if (lp == 0 || lp > n)
+            continue;
+        const unsigned char *s = d + n - lp;
+        size_t i = 0;
+        while (i < lp && s[i] == minuscule((unsigned char)p[i]))
+            i++;
+        if (i == lp && (lp == n || d[n - lp - 1] == '.'))
             return 1;
     }
     return 0;
 }
 
-int garde_fou_lien(const char *texte)
+/* f[i] suit un nom : « / », « ? », « # », « \ » ou « :chiffre » (port) en font une adresse. */
+static int suite_adresse(const unsigned char *f, size_t m, size_t i)
+{
+    if (i >= m)
+        return 0;
+    unsigned char c = f[i];
+    return c == '/' || c == '?' || c == '#' || c == '\\' || (c == ':' && i + 1 < m && chiffre(f[i + 1]));
+}
+
+/* « /24 » après une adresse IPv4 (f[i] == '/') : un masque de réseau, pas un chemin. */
+static int masque_reseau(const unsigned char *f, size_t m, size_t i)
+{
+    size_t j = i + 1, k = j;
+    while (k < m && chiffre(f[k]) && k - j < 3)
+        k++;
+    if (k == j || k - j > 2)
+        return 0;
+    if (k == m)
+        return 1;
+    unsigned char c = f[k];
+    if (caractere_domaine(c) || c == '/' || c == '?' || c == '#' || c == '\\' || c == ':')
+        return 0;
+    return !(c == '.' && k + 1 < m && caractere_domaine(f[k + 1]));
+}
+
+/*
+ * Cherche une adresse dans la forme repliée : une suite de labels (caractères de nom) séparés par
+ * un seul point, d'au moins deux labels, qui est
+ *   - suivie de « / », « ? », « # », « \ » ou d'un port, si son dernier label a au moins deux
+ *     caractères dont une lettre (« bit.ly/x », « evil.tk:8080 ») ;
+ *   - une adresse IPv4 (4 labels de 1 à 3 chiffres) suivie de même, sauf d'un masque « /24 » ;
+ *   - ou, seule, un nom de domaine dont le dernier label est un domaine de premier niveau
+ *     (premier_niveau) et qui n'est pas permis (« evil.tk », « supcom-auth.tk »).
+ * Chaque caractère n'est lu qu'une fois : le coût reste linéaire.
+ */
+static int adresse(const unsigned char *f, size_t m, const Permis *permis)
+{
+    size_t i = 0;
+    while (i < m) {
+        if (!caractere_domaine(f[i])) {
+            i++;
+            continue;
+        }
+        size_t debut = i, dernier = i, labels = 0;
+        int ipv4 = 1;
+        for (;;) {
+            size_t s = i;
+            while (i < m && caractere_domaine(f[i])) {
+                if (!chiffre(f[i]))
+                    ipv4 = 0;
+                i++;
+            }
+            if (i - s > 3)
+                ipv4 = 0;
+            labels++;
+            dernier = s;
+            if (i + 1 < m && f[i] == '.' && caractere_domaine(f[i + 1])) {
+                i++;
+                continue;
+            }
+            break;
+        }
+        if (labels < 2)
+            continue;
+        if (labels == 4 && ipv4) {
+            if (suite_adresse(f, m, i) && !(f[i] == '/' && masque_reseau(f, m, i)))
+                return 1;
+            continue;
+        }
+        int lettre = 0;
+        for (size_t k = dernier; k < i; k++)
+            lettre |= lettre_domaine(f[k]);
+        if (lettre && i - dernier >= 2 && suite_adresse(f, m, i))
+            return 1;
+        if (premier_niveau(f + dernier, i - dernier) && !domaine_permis(f + debut, i - debut, permis))
+            return 1;
+    }
+    return 0;
+}
+
+/* Points et deux-points écrits entre crochets ou parenthèses (« evil[.]tk », « hxxp[:]// ») :
+ * ramenés au caractère seul, en place. Renvoie la nouvelle longueur. */
+static size_t deplier_crochets(unsigned char *f, size_t m)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < m; i++) {
+        if ((f[i] == '[' || f[i] == '(' || f[i] == '{') && i + 2 < m &&
+            (f[i + 1] == '.' || f[i + 1] == ':' || f[i + 1] == '/') &&
+            (f[i + 2] == ']' || f[i + 2] == ')' || f[i + 2] == '}')) {
+            f[o++] = f[i + 1];
+            i += 2;
+            continue;
+        }
+        f[o++] = f[i];
+    }
+    return o;
+}
+
+int garde_fou_lien(const char *texte, const char *const *domaines_permis, size_t nb_domaines)
 {
     if (texte == NULL)
         return 0;
+    const Permis permis = { domaines_permis, domaines_permis == NULL ? 0 : nb_domaines };
     size_t n = strlen(texte);
     if (n == SIZE_MAX)
         return 1;
@@ -171,13 +342,14 @@ int garde_fou_lien(const char *texte)
         i += l == 0 ? 1 : l;
         f[m++] = plier(cp);
     }
+    m = deplier_crochets(f, m);
     f[m] = '\0';
-    static const char *const MOTIFS_LIEN[] = { "http", "www.", "://", "mailto:", "javascript:" };
+    static const char *const MOTIFS_LIEN[] = { "http", "www.", "://", ":\\\\", "mailto:", "javascript:" };
     int lien = 0;
     for (size_t k = 0; k < sizeof MOTIFS_LIEN / sizeof MOTIFS_LIEN[0] && !lien; k++)
         lien = strstr((const char *)f, MOTIFS_LIEN[k]) != NULL;
     if (!lien)
-        lien = chemin_domaine(f, m);
+        lien = adresse(f, m, &permis);
     free(f);
     return lien;
 }
@@ -187,7 +359,8 @@ int garde_fou_lien(const char *texte)
  * une espace, réduits et retirés aux bouts. Refuse un caractère interdit, plus de points_max
  * points de code, un texte qui ne tient pas dans dest, ou un lien.
  */
-static GardeMotif texte_propre(const char *s, size_t points_max, char *dest, size_t taille)
+static GardeMotif texte_propre(const char *s, size_t points_max, const Permis *permis, char *dest,
+                               size_t taille)
 {
     const unsigned char *u = (const unsigned char *)s;
     size_t n = strlen(s), o = 0, points = 0;
@@ -216,7 +389,7 @@ static GardeMotif texte_propre(const char *s, size_t points_max, char *dest, siz
         i += l;
     }
     dest[o] = '\0';
-    return garde_fou_lien(dest) ? GARDE_LIEN : GARDE_OK;
+    return garde_fou_lien(dest, permis->domaines, permis->nb) ? GARDE_LIEN : GARDE_OK;
 }
 
 /* ---- Forme de la réponse ---- */
@@ -347,7 +520,7 @@ static int finir(GardeMotif m, GardeMotif *motif)
 enum { B_CATEGORIE, B_ETIQUETTES, B_CONFIANCE, B_JUSTIFICATION, B_NB };
 static const char *const CHAMPS_B[B_NB] = { "categorie", "etiquettes", "confiance", "justification" };
 
-static GardeMotif verifier_classification(const cJSON *racine, Classification *c)
+static GardeMotif verifier_classification(const cJSON *racine, const Permis *permis, Classification *c)
 {
     const cJSON *v[B_NB];
     GardeMotif m = lire_champs(racine, CHAMPS_B, B_NB, v);
@@ -392,20 +565,22 @@ static GardeMotif verifier_classification(const cJSON *racine, Classification *c
         return GARDE_CONFIANCE;
     c->confiance = confiance == 0.0 ? 0.0f : (float)confiance;   /* -0 devient 0 */
 
-    return texte_propre(v[B_JUSTIFICATION]->valuestring, CLASSIFICATION_JUSTIFICATION_POINTS,
+    return texte_propre(v[B_JUSTIFICATION]->valuestring, CLASSIFICATION_JUSTIFICATION_POINTS, permis,
                         c->justification, sizeof c->justification);
 }
 
-int garde_fou_categorie(const char *reponse, size_t n, Classification *out, GardeMotif *motif)
+int garde_fou_categorie(const char *reponse, size_t n, const char *const *domaines_permis,
+                        size_t nb_domaines, Classification *out, GardeMotif *motif)
 {
-    if (out == NULL || (reponse == NULL && n > 0))
+    if (out == NULL || (reponse == NULL && n > 0) || (domaines_permis == NULL && nb_domaines > 0))
         return SM_ERR_ARGUMENT;
+    const Permis permis = { domaines_permis, nb_domaines };
     cJSON *racine = NULL;
     GardeMotif m = lire_objet(reponse, n, &racine);
     if (m == GARDE_OK) {
         Classification c;
         memset(&c, 0, sizeof c);
-        m = verifier_classification(racine, &c);
+        m = verifier_classification(racine, &permis, &c);
         cJSON_Delete(racine);
         if (m == GARDE_OK)
             *out = c;
@@ -477,7 +652,8 @@ static int proche(int64_t t, int64_t maintenant)
 enum { C_TITRE, C_DEBUT, C_FIN, C_LIEU, C_TYPE, C_NB };
 static const char *const CHAMPS_C[C_NB] = { "titre", "debut", "fin", "lieu", "type" };
 
-static GardeMotif verifier_evenement(const cJSON *objet, int64_t maintenant, EvenementIA *e)
+static GardeMotif verifier_evenement(const cJSON *objet, int64_t maintenant, const Permis *permis,
+                                     EvenementIA *e)
 {
     if (!cJSON_IsObject(objet))
         return GARDE_TYPE;
@@ -491,9 +667,9 @@ static GardeMotif verifier_evenement(const cJSON *objet, int64_t maintenant, Eve
         if (v[k] != NULL && !cJSON_IsString(v[k]))
             return GARDE_TYPE;
 
-    m = texte_propre(v[C_TITRE]->valuestring, GARDE_TITRE_POINTS, e->titre, sizeof e->titre);
+    m = texte_propre(v[C_TITRE]->valuestring, GARDE_TITRE_POINTS, permis, e->titre, sizeof e->titre);
     if (m == GARDE_OK && v[C_LIEU] != NULL)
-        m = texte_propre(v[C_LIEU]->valuestring, GARDE_LIEU_POINTS, e->lieu, sizeof e->lieu);
+        m = texte_propre(v[C_LIEU]->valuestring, GARDE_LIEU_POINTS, permis, e->lieu, sizeof e->lieu);
     if (m != GARDE_OK)
         return m;
 
@@ -534,7 +710,8 @@ static GardeMotif verifier_evenement(const cJSON *objet, int64_t maintenant, Eve
     return GARDE_TYPE_EVENEMENT;
 }
 
-static GardeMotif verifier_evenements(const cJSON *racine, int64_t maintenant, EvenementsIA *e)
+static GardeMotif verifier_evenements(const cJSON *racine, int64_t maintenant, const Permis *permis,
+                                      EvenementsIA *e)
 {
     static const char *const CHAMPS[] = { "evenements" };
     const cJSON *v[1];
@@ -551,7 +728,7 @@ static GardeMotif verifier_evenements(const cJSON *racine, int64_t maintenant, E
             return GARDE_TROP_EVENEMENTS;
     e->nb = 0;
     for (const cJSON *x = v[0]->child; x != NULL; x = x->next) {
-        m = verifier_evenement(x, maintenant, &e->evenements[e->nb]);
+        m = verifier_evenement(x, maintenant, permis, &e->evenements[e->nb]);
         if (m != GARDE_OK)
             return m;
         e->nb++;
@@ -559,11 +736,14 @@ static GardeMotif verifier_evenements(const cJSON *racine, int64_t maintenant, E
     return GARDE_OK;
 }
 
-int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant, EvenementsIA *out,
+int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant,
+                         const char *const *domaines_permis, size_t nb_domaines, EvenementsIA *out,
                          GardeMotif *motif)
 {
-    if (out == NULL || (reponse == NULL && n > 0) || maintenant < 0 || maintenant > MAINTENANT_MAX)
+    if (out == NULL || (reponse == NULL && n > 0) || maintenant < 0 || maintenant > MAINTENANT_MAX ||
+        (domaines_permis == NULL && nb_domaines > 0))
         return SM_ERR_ARGUMENT;
+    const Permis permis = { domaines_permis, nb_domaines };
     cJSON *racine = NULL;
     GardeMotif m = lire_objet(reponse, n, &racine);
     if (m == GARDE_OK) {
@@ -571,7 +751,7 @@ int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant, Even
         if (e == NULL) {
             m = GARDE_JSON;   /* mémoire insuffisante : refus, comme un échec de cJSON */
         } else {
-            m = verifier_evenements(racine, maintenant, e);
+            m = verifier_evenements(racine, maintenant, &permis, e);
             if (m == GARDE_OK)
                 *out = *e;
             free(e);

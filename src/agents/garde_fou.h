@@ -46,7 +46,8 @@
  *     - refusés : caractères de contrôle (C0, DEL, C1), caractères invisibles ou de mise en
  *       forme (largeur nulle, contrôles bidi, tiret conditionnel, sélecteurs de variante,
  *       caractères « tag »), zones privées et non-caractères ;
- *     - refusés aussi s'ils contiennent un lien (garde_fou_lien).
+ *     - refusés aussi s'ils contiennent un lien (garde_fou_lien), nom de domaine seul compris,
+ *       sauf l'un des domaines permis par l'appelant (ceux de l'école).
  *
  * En cas de rejet, l'orchestrateur refait une seule demande (nouveau délimiteur), puis garde le
  * résultat des règles, statut a_verifier, avec une alerte ia_rejet dont le détail est
@@ -125,33 +126,54 @@ typedef struct {
 
 /*
  * Vérifie la réponse de l'agent b (n octets, pas forcément terminés par un NUL ; un octet nul
- * est refusé). *motif (si motif n'est pas NULL) reçoit GARDE_OK ou la première règle violée.
+ * est refusé). domaines_permis (nb_domaines entrées, NULL si 0) : les domaines que les textes
+ * peuvent citer seuls, voir garde_fou_lien ; en pratique ConfigExpediteur.domaines_confiance.
+ * *motif (si motif n'est pas NULL) reçoit GARDE_OK ou la première règle violée.
  *   SM_OK          : réponse acceptée, *out est rempli (étiquettes en minuscules, dans l'ordre,
  *                    sans doublon) ;
  *   SM_ERR_FORMAT  : réponse rejetée, *out inchangé ;
- *   SM_ERR_ARGUMENT: out NULL, ou reponse NULL avec n > 0 (*out inchangé).
+ *   SM_ERR_ARGUMENT: out NULL, reponse NULL avec n > 0, ou domaines_permis NULL avec
+ *                    nb_domaines > 0 (*out inchangé).
  */
-int garde_fou_categorie(const char *reponse, size_t n, Classification *out, GardeMotif *motif);
+int garde_fou_categorie(const char *reponse, size_t n, const char *const *domaines_permis,
+                        size_t nb_domaines, Classification *out, GardeMotif *motif);
 
 /*
  * Vérifie la réponse de l'agent c. maintenant : date de référence (secondes UTC, de 1970 à
- * 9999 ; en pratique la date d'envoi de l'e-mail). Mêmes codes que garde_fou_categorie ;
- * SM_ERR_ARGUMENT aussi pour maintenant hors bornes.
+ * 9999 ; en pratique la date d'envoi de l'e-mail). domaines_permis : comme garde_fou_categorie,
+ * pour le titre et le lieu. Mêmes codes que garde_fou_categorie ; SM_ERR_ARGUMENT aussi pour
+ * maintenant hors bornes.
  */
-int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant, EvenementsIA *out,
+int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant,
+                         const char *const *domaines_permis, size_t nb_domaines, EvenementsIA *out,
                          GardeMotif *motif);
 
 /*
- * 1 si le texte UTF-8 contient un lien, 0 sinon. Sur une forme repliée (minuscules ; lettres,
- * points, barres et deux-points pleine chasse ou sosies, comme « ｗｗｗ » ou « 。 », ramenés à
- * l'ASCII), cherche : « http », « www. », « :// », « mailto: », « javascript: », et un chemin
- * « .xx/ » : un point entre un caractère de nom de domaine et au moins deux autres, dont une
- * lettre, suivis de « / » (« bit.ly/x », « evil.tk/ » ; pas « 12.50/20 »). Le plan de la phase 4
- * demande « http » seul : « protocole HTTP » est donc refusé (l'e-mail garde le résultat des
- * règles). Un nom de domaine seul (« supcom.tn ») n'est pas un lien. texte NULL → 0 ; mémoire
- * insuffisante → 1 (refus).
+ * 1 si le texte UTF-8 contient un lien, 0 sinon. Travaille sur une forme repliée : minuscules ;
+ * lettres, points, barres, deux-points, « ? » et « # » pleine chasse ou sosies (« ｗｗｗ », « 。 »,
+ * « ‧ », « ノ », « ꞉ ») ramenés à l'ASCII ; « [.] », « (.) », « [:] » ramenés au caractère ; tout
+ * autre caractère non ASCII compte comme une lettre (« һttps », « еvil.tк »). Y cherche :
+ *   - « http », « www. », « :// », « :\\ », « mailto: », « javascript: » ;
+ *   - une adresse : des labels [a-z0-9_-] (ou non ASCII) séparés par un point, au moins deux,
+ *       . suivis de « / », « ? », « # », « \ » ou d'un port « :8080 », le dernier label ayant
+ *         au moins deux caractères dont une lettre (« bit.ly/x », « evil.tk?a », pas
+ *         « 12.50/20 » ni « main.c/x ») ;
+ *       . ou une adresse IPv4 suivie de même (« 10.0.0.1/login », « 127.0.0.1:8080 »), sauf
+ *         d'un masque (« 192.168.1.0/24 ») ; une adresse IPv4 seule n'est pas un lien ;
+ *       . ou seuls, un nom de domaine dont le dernier label est un domaine de premier niveau
+ *         possible (« xn--… », ou deux lettres au moins qui ne sont pas une extension de fichier
+ *         courante comme pdf, docx, ics : « rapport.pdf » passe, « malware.zip » non), sauf si
+ *         c'est l'un des domaines_permis ou l'un de leurs sous-domaines (« supcom.tn »,
+ *         « etudiants.supcom.tn » ; pas « supcom.tn.evil.tk », « xsupcom.tn », « supсom.tn »).
+ *         Un domaine permis suivi d'un chemin ou d'un port reste un lien.
+ * domaines_permis : nb_domaines entrées (casse ignorée, points aux bouts ignorés, entrées NULL
+ * ou vides ignorées) ; NULL : aucun. Y mettre les domaines de l'école, jamais le domaine d'un
+ * expéditeur non vérifié : l'attaquant choisit le sien et ferait écrire « confirmez sur evil.tk ».
+ * Le plan de la phase 4 demande « http » seul : « protocole HTTP » est donc refusé (l'e-mail
+ * garde le résultat des règles). Le point médian (« étudiant·es ») n'est pas un point. texte
+ * NULL → 0 ; mémoire insuffisante → 1 (refus).
  */
-int garde_fou_lien(const char *texte);
+int garde_fou_lien(const char *texte, const char *const *domaines_permis, size_t nb_domaines);
 
 /* Classes de caractères (points de code), partagées avec prompt.c :
  *   interdit : contrôles (C0, DEL, C1), invisibles et mise en forme (largeur nulle, bidi, tiret
