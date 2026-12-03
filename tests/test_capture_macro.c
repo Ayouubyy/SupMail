@@ -2,9 +2,9 @@
  * test_capture_macro.c — contrat entre la macro Outlook (capture/SupMailCapture.bas) et l'analyseur.
  *
  * La macro VBA ne tourne pas ici. Ces tests analysent le texte exact qu'elle écrit dans les cas
- * ajoutés après la revue de la phase 1 : élément Outlook joint réécrit en message/rfc822, listes
- * de destinataires plafonnées et pliées, élément sans date de remise. Ils vérifient ce que
- * supmail en tire (voir aussi tests/fixtures/README.md).
+ * ajoutés après la revue de la phase 1 : élément Outlook joint réécrit en message/rfc822 (ou gardé
+ * en .msg s'il ne peut pas être rouvert), listes de destinataires plafonnées et pliées, élément
+ * sans date de remise. Ils vérifient ce que supmail en tire (voir aussi tests/fixtures/README.md).
  */
 #include "mini_test.h"
 #include "mime/avertissements.h"
@@ -116,19 +116,76 @@ static void test_capture_macro_element_inclus(void)
     email_liberer(e);
 }
 
-/* Ajoute à s une liste de destinataires construite comme ListeDestinataires : on s'arrête avant
- * le destinataire de trop (MACRO_DESTINATAIRES_MAX, ou liste déjà longue d'au moins
- * MACRO_DESTINATAIRES_OCTETS_MAX), et la ligne est pliée après chaque virgule. Renvoie la
- * longueur de la liste. */
+/* Repli de la macro quand l'élément joint ne peut pas être rouvert (OpenSharedItem en échec, élément
+ * qui n'est ni un e-mail ni une réunion, élément joint à un message joint) : le .msg reste une pièce
+ * opaque annoncée en application/vnd.ms-outlook, encodée en base64, et rien n'est lu dedans. */
+static void test_capture_macro_element_inclus_repli_msg(void)
+{
+    const char *s =
+        "From: \"Club Robotique\" <robotique@supcom.tn>\r\n"
+        "Subject: TR: Convocation\r\n"
+        "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n"
+        "Message-ID: <f-repli@supcom.tn>\r\n"
+        "X-SupMail-Entetes: synthetiques\r\n"
+        "X-SupMail-Capture: 1\r\n"
+        "X-SupMail-Type: mail\r\n"
+        "X-SupMail-Recu: Thu, 19 Nov 2026 13:05:30 +0000\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: multipart/mixed; boundary=\"" FRONTIERE "\"\r\n"
+        "\r\n"
+        "--" FRONTIERE "\r\n"
+        "Content-Type: multipart/alternative; boundary=\"" FRONTIERE "_alt\"\r\n"
+        "\r\n"
+        "--" FRONTIERE "_alt\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        "\r\n"
+        "Vm9pciBsZSBtZXNzYWdlIGNpLWpvaW50Lg0K\r\n"
+        "--" FRONTIERE "_alt--\r\n"
+        "\r\n"
+        "--" FRONTIERE "\r\n"
+        "Content-Type: application/vnd.ms-outlook\r\n"
+        "Content-Disposition: attachment; filename=\"Convocation.msg\"\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        "\r\n"
+        "0M8R4KGxGuE=\r\n"
+        "--" FRONTIERE "--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e == NULL)
+        return;
+    VERIFIER(e->texte_inclus == NULL);
+    VERIFIER_EGAL_ENTIER(e->nb_pieces, 1);
+    if (e->nb_pieces == 1) {
+        VERIFIER_EGAL_TEXTE(e->pieces[0].nom, "Convocation.msg");
+        VERIFIER_EGAL_TEXTE(e->pieces[0].type_declare, "application/vnd.ms-outlook");
+        VERIFIER_EGAL_OCTETS(e->pieces[0].donnees, e->pieces[0].taille,
+                             "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", (size_t)8);
+    }
+    VERIFIER_EGAL_ENTIER(e->avertissements, AV_ENTETES_SYNTHETIQUES);
+    email_liberer(e);
+}
+
+/* Ajoute à s une liste de destinataires construite comme ListeDestinataires : la ligne est pliée
+ * après chaque virgule (",\r\n " compté avec l'adresse qui suit), et on s'arrête avant le
+ * destinataire qui ferait passer MACRO_DESTINATAIRES_MAX adresses ou MACRO_DESTINATAIRES_OCTETS_MAX
+ * octets. Renvoie la longueur de la liste. */
 static size_t ajouter_liste(Chaine *s, const char *nom, const char *local)
 {
     size_t debut = s->taille, n = 0;
-    while (n < MACRO_DESTINATAIRES_MAX && s->taille - debut < MACRO_DESTINATAIRES_OCTETS_MAX) {
-        if (n > 0)
-            chaine_ajouter_texte(s, ",\r\n ");
-        chaine_printf(s, "%s <%s.%03zu@etudiants.supcom.tn>", nom, local, n);
+    Chaine entree;
+    chaine_init(&entree);
+    while (n < MACRO_DESTINATAIRES_MAX) {
+        chaine_vider(&entree);
+        chaine_printf(&entree, "%s%s <%s.%03zu@etudiants.supcom.tn>", n > 0 ? ",\r\n " : "", nom,
+                      local, n);
+        if (entree.echec || s->taille - debut + entree.taille > MACRO_DESTINATAIRES_OCTETS_MAX)
+            break;
+        chaine_ajouter(s, entree.donnees, entree.taille);
         n++;
     }
+    chaine_liberer(&entree);
     return s->taille - debut;
 }
 
@@ -178,8 +235,11 @@ static void test_capture_macro_destinataires_plafond(void)
         "\r\n"
         "--" FRONTIERE "--\r\n");
     VERIFIER(!s.echec && !nom_long.echec && !local_long.echec);
-    VERIFIER(lg_to < ENTETES_LIGNE_MAX);
-    VERIFIER(lg_cc < ENTETES_LIGNE_MAX);
+    /* Jamais au-delà du plafond, même d'un destinataire : la marge sous ENTETES_LIGNE_MAX ne dépend
+     * pas de la longueur d'un nom ou d'une adresse. */
+    VERIFIER(lg_to > 0 && lg_to <= MACRO_DESTINATAIRES_OCTETS_MAX);
+    VERIFIER(lg_cc > 0 && lg_cc <= MACRO_DESTINATAIRES_OCTETS_MAX);
+    VERIFIER(MACRO_DESTINATAIRES_OCTETS_MAX < ENTETES_LIGNE_MAX);
 
     int code;
     Email *e = analyser(s.donnees, s.taille, &code);
@@ -234,6 +294,7 @@ static void test_capture_macro_sans_date(void)
 void suite_capture_macro(void)
 {
     LANCER(test_capture_macro_element_inclus);
+    LANCER(test_capture_macro_element_inclus_repli_msg);
     LANCER(test_capture_macro_destinataires_plafond);
     LANCER(test_capture_macro_sans_date);
 }
