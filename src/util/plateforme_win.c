@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <io.h>
 
 /* ---- Conversions UTF-8 <-> UTF-16 ---- */
 
@@ -225,6 +226,28 @@ int pf_copier_fichier(const char *source, const char *dest)
     free(ws);
     free(wd);
     return ok ? SM_OK : SM_ERR_ES;
+}
+
+int pf_synchroniser(FILE *f)
+{
+    if (f == NULL)
+        return SM_ERR_ARGUMENT;
+    if (fflush(f) != 0)
+        return SM_ERR_ES;
+    intptr_t poignee = _get_osfhandle(_fileno(f));
+    if (poignee == -1)
+        return SM_ERR_ES;
+    return FlushFileBuffers((HANDLE)poignee) ? SM_OK : SM_ERR_ES;
+}
+
+int pf_synchroniser_dossier(const char *dossier)
+{
+    if (dossier == NULL)
+        return SM_ERR_ARGUMENT;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!attributs(dossier, &a) || !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return SM_ERR_ES;
+    return SM_OK;
 }
 
 int pf_renommer(const char *ancien, const char *nouveau)

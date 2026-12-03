@@ -43,10 +43,13 @@ int quarantaine_copie(const Email *e, const RapportSecurite *r, Chaine *sortie);
  * mémoire manque ou si rang vaut 0. */
 char *quarantaine_nom(const char *dossier, const char *nom, unsigned rang);
 
-/* Écrit la copie dans un fichier NEUF de dossier (création exclusive, au premier nom libre).
- * *chemin (malloc) reçoit le fichier créé ; l'appelant le retire lui-même s'il
- * renonce (c'est le seul fichier qu'il ait le droit de supprimer). En cas d'échec, *chemin vaut
- * NULL et rien n'est laissé : seul un fichier que cet appel a créé est retiré.
+/* Écrit la copie dans un fichier NEUF de dossier (création exclusive, au premier nom libre), puis
+ * la force sur le disque avec son entrée de dossier (pf_synchroniser, pf_synchroniser_dossier)
+ * avant de rendre la main : l'appelant peut ensuite retirer l'original sans risquer, après une
+ * coupure de courant, une copie vide. *chemin (malloc) reçoit le fichier créé ; l'appelant le
+ * retire lui-même s'il renonce (c'est le seul fichier qu'il ait le droit de supprimer). En cas
+ * d'échec, *chemin vaut NULL et rien n'est laissé : seul un fichier que cet appel a créé est
+ * retiré.
  * SM_OK, SM_ERR_ARGUMENT, SM_ERR_MEMOIRE, SM_ERR_ES (aucun nom libre, dossier absent, écriture). */
 int quarantaine_ecrire(const char *dossier, const char *nom, const Email *e, const RapportSecurite *r,
                        char **chemin);

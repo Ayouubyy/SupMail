@@ -354,8 +354,13 @@ int quarantaine_ecrire(const char *dossier, const char *nom, const Email *e, con
         cree = NULL;
     }
     if (f != NULL) {
+        /* Sur le disque avant de rendre la main : l'appelant retire ensuite l'original (revue). */
         int ok = c.taille == 0 || fwrite(c.donnees, 1, c.taille, f) == c.taille;
+        if (ok && pf_synchroniser(f) != SM_OK)
+            ok = 0;
         if (fclose(f) != 0)
+            ok = 0;
+        if (ok && pf_synchroniser_dossier(dossier) != SM_OK)
             ok = 0;
         if (ok) {
             *chemin = cree;
