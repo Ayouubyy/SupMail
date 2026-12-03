@@ -2,10 +2,12 @@
  * regles.c — classificateur à règles (voir regles.h).
  *
  * Les mots-clés (intégrés et règles mot_cle) et les textes sont découpés en jetons normalisés
- * (minuscules sans accents, pluriel ôté), puis chaque position du texte est comparée à la liste
- * triée des suites de jetons : à chaque jeton, l'intervalle des mots-clés encore possibles se
- * resserre par recherche dichotomique, comme dans un arbre préfixe. Le coût par position est
- * borné par la longueur du plus long mot-clé, quel que soit le nombre de règles.
+ * (minuscules sans accents), puis chaque position du texte est comparée à la liste triée des
+ * suites de jetons : à chaque jeton, l'intervalle des mots-clés encore possibles se resserre par
+ * recherche dichotomique, comme dans un arbre préfixe (un jeton du texte qui peut être un pluriel
+ * est cherché une seconde fois, sans son s ou x, s'il ne prolonge rien tel qu'il est écrit). Le
+ * coût par position est borné par la longueur du plus long mot-clé, quel que soit le nombre de
+ * règles.
  */
 #include "agents/regles.h"
 #include "mime/entetes.h"
@@ -51,25 +53,29 @@ typedef struct {
     Categorie   categorie;
 } MotCleIntegre;
 
+/* Écarts à l'annexe (revue de la phase 3, décision R6) :
+ *   - ajoutés, car un mot de 3 lettres ne perd plus son s : « tps » (DEVOIR), « tds » (COURS),
+ *     « dss » (EXAMEN) ; et, car un mot-clé ne perd plus son s : « slide », « diapositive » (COURS). */
 static const MotCleIntegre MOTS_CLES[] = {
     { "cours", CAT_COURS }, { "chapitre", CAT_COURS }, { "support", CAT_COURS },
-    { "polycopi\xC3\xA9", CAT_COURS }, { "slides", CAT_COURS }, { "diapositives", CAT_COURS },
+    { "polycopi\xC3\xA9", CAT_COURS }, { "slides", CAT_COURS }, { "slide", CAT_COURS },
+    { "diapositives", CAT_COURS }, { "diapositive", CAT_COURS },
     { "s\xC3\xA9" "ance de cours", CAT_COURS }, { "amphi", CAT_COURS }, { "td", CAT_COURS },
-    { "travaux dirig\xC3\xA9s", CAT_COURS }, { "lecture", CAT_COURS }, { "course", CAT_COURS },
-    { "lecture notes", CAT_COURS },
+    { "tds", CAT_COURS }, { "travaux dirig\xC3\xA9s", CAT_COURS }, { "lecture", CAT_COURS },
+    { "course", CAT_COURS }, { "lecture notes", CAT_COURS },
 
-    { "devoir", CAT_DEVOIR }, { "tp", CAT_DEVOIR }, { "travaux pratiques", CAT_DEVOIR },
-    { "compte rendu", CAT_DEVOIR }, { "rendu", CAT_DEVOIR }, { "remise", CAT_DEVOIR },
-    { "\xC3\xA0 rendre", CAT_DEVOIR }, { "date limite", CAT_DEVOIR }, { "deadline", CAT_DEVOIR },
-    { "projet", CAT_DEVOIR }, { "mini-projet", CAT_DEVOIR }, { "homework", CAT_DEVOIR },
-    { "assignment", CAT_DEVOIR }, { "submission", CAT_DEVOIR },
+    { "devoir", CAT_DEVOIR }, { "tp", CAT_DEVOIR }, { "tps", CAT_DEVOIR },
+    { "travaux pratiques", CAT_DEVOIR }, { "compte rendu", CAT_DEVOIR }, { "rendu", CAT_DEVOIR },
+    { "remise", CAT_DEVOIR }, { "\xC3\xA0 rendre", CAT_DEVOIR }, { "date limite", CAT_DEVOIR },
+    { "deadline", CAT_DEVOIR }, { "projet", CAT_DEVOIR }, { "mini-projet", CAT_DEVOIR },
+    { "homework", CAT_DEVOIR }, { "assignment", CAT_DEVOIR }, { "submission", CAT_DEVOIR },
 
-    { "examen", CAT_EXAMEN }, { "ds", CAT_EXAMEN }, { "devoir surveill\xC3\xA9", CAT_EXAMEN },
-    { "contr\xC3\xB4le", CAT_EXAMEN }, { "partiel", CAT_EXAMEN }, { "rattrapage", CAT_EXAMEN },
-    { "\xC3\xA9preuve", CAT_EXAMEN }, { "convocation", CAT_EXAMEN },
-    { "session principale", CAT_EXAMEN }, { "session de contr\xC3\xB4le", CAT_EXAMEN },
-    { "calendrier des examens", CAT_EXAMEN }, { "exam", CAT_EXAMEN }, { "midterm", CAT_EXAMEN },
-    { "final", CAT_EXAMEN },
+    { "examen", CAT_EXAMEN }, { "ds", CAT_EXAMEN }, { "dss", CAT_EXAMEN },
+    { "devoir surveill\xC3\xA9", CAT_EXAMEN }, { "contr\xC3\xB4le", CAT_EXAMEN },
+    { "partiel", CAT_EXAMEN }, { "rattrapage", CAT_EXAMEN }, { "\xC3\xA9preuve", CAT_EXAMEN },
+    { "convocation", CAT_EXAMEN }, { "session principale", CAT_EXAMEN },
+    { "session de contr\xC3\xB4le", CAT_EXAMEN }, { "calendrier des examens", CAT_EXAMEN },
+    { "exam", CAT_EXAMEN }, { "midterm", CAT_EXAMEN }, { "final", CAT_EXAMEN },
 
     { "scolarit\xC3\xA9", CAT_ADMINISTRATION }, { "inscription", CAT_ADMINISTRATION },
     { "r\xC3\xA9inscription", CAT_ADMINISTRATION }, { "attestation", CAT_ADMINISTRATION },
@@ -112,7 +118,7 @@ static const MotCleIntegre MOTS_CLES[] = {
 static const char *const EXPRESSIONS_NEUTRES[] = {
     "bonne journ\xC3\xA9" "e", "belle journ\xC3\xA9" "e", "excellente journ\xC3\xA9" "e",
     "fin de journ\xC3\xA9" "e", "au cours de", "au cours du", "au cours d'", "en cours",
-    "bonne lecture",
+    "bonne lecture", "les courses", "des courses", "mes courses", "ses courses",
 };
 #define NB_EXPRESSIONS (sizeof EXPRESSIONS_NEUTRES / sizeof EXPRESSIONS_NEUTRES[0])
 
@@ -243,32 +249,47 @@ static Classe classer_point(uint32_t cp, char repli[2], size_t *nb_repli)
 }
 
 typedef struct {
-    const char **jetons;   /* chacun terminé par NUL */
-    size_t       nb;
+    const char         **jetons;   /* chacun terminé par NUL */
+    const unsigned char *pluriel;  /* texte : 1 si le jeton peut aussi se lire sans son dernier
+                                      octet (s ou x) ; NULL pour un mot-clé */
+    size_t               nb;
 } Jetons;
 
-/* Termine le jeton en cours (pluriel ôté pour un mot d'au moins 3 lettres). */
-static void finir_jeton(char *t, size_t *pos, Classe classe, size_t lettres, size_t *nb)
+#define PLURIEL_LETTRES_MIN 4   /* R6 : « tps », « mls » gardent leur s */
+
+/* Termine le jeton en cours. Côté texte (pluriel non NULL), note si c'est un mot d'au moins
+ * PLURIEL_LETTRES_MIN lettres terminé par s ou x : il sera aussi cherché sans cette lettre. */
+static void finir_jeton(char *t, size_t *pos, Classe classe, size_t lettres, size_t *nb,
+                        unsigned char *pluriel)
 {
-    if (classe == CL_LETTRE && lettres >= 3 && (t[*pos - 1] == 's' || t[*pos - 1] == 'x'))
-        (*pos)--;
+    if (pluriel != NULL)
+        pluriel[*nb] = (unsigned char)(classe == CL_LETTRE && lettres >= PLURIEL_LETTRES_MIN &&
+                                       (t[*pos - 1] == 's' || t[*pos - 1] == 'x'));
     t[(*pos)++] = '\0';
     (*nb)++;
 }
 
 /* Découpe les n premiers octets de s en jetons normalisés (voir regles.h). Un octet qui n'est pas
- * de l'UTF-8 valide sépare deux mots. SM_OK ou SM_ERR_MEMOIRE. */
-static int decouper(Arene *a, const char *s, size_t n, Jetons *j)
+ * de l'UTF-8 valide sépare deux mots. texte : 1 pour un texte (objet, corps, nom), 0 pour un
+ * mot-clé. SM_OK ou SM_ERR_MEMOIRE. */
+static int decouper(Arene *a, const char *s, size_t n, int texte, Jetons *j)
 {
     j->jetons = NULL;
+    j->pluriel = NULL;
     j->nb = 0;
     /* Chaque point de code donne au plus 2 octets, plus un NUL par jeton (un jeton consomme au
-     * moins un octet) : 2n + 1 suffisent. */
+     * moins un octet) : 2n + 1 suffisent. Il y a donc au plus n jetons. */
     if (n > (SIZE_MAX - 2) / 2)
         return SM_ERR_MEMOIRE;
     char *t = arene_alloc(a, 2 * n + 2);
     if (t == NULL)
         return SM_ERR_MEMOIRE;
+    unsigned char *pluriel = NULL;
+    if (texte) {
+        pluriel = arene_alloc(a, n + 1);
+        if (pluriel == NULL)
+            return SM_ERR_MEMOIRE;
+    }
 
     const unsigned char *p = (const unsigned char *)s;
     size_t i = 0, pos = 0, lettres = 0, nb = 0;
@@ -289,10 +310,12 @@ static int decouper(Arene *a, const char *s, size_t n, Jetons *j)
             continue;
         }
         if (courante != CL_SEPARATEUR && c != courante) {
-            finir_jeton(t, &pos, courante, lettres, &nb);
+            finir_jeton(t, &pos, courante, lettres, &nb, pluriel);
             courante = CL_SEPARATEUR;
         }
         if (c == CL_POURCENT) {
+            if (pluriel != NULL)
+                pluriel[nb] = 0;
             t[pos++] = '%';
             t[pos++] = '\0';
             nb++;
@@ -314,7 +337,7 @@ static int decouper(Arene *a, const char *s, size_t n, Jetons *j)
         i += l;
     }
     if (courante != CL_SEPARATEUR)
-        finir_jeton(t, &pos, courante, lettres, &nb);
+        finir_jeton(t, &pos, courante, lettres, &nb, pluriel);
 
     const char **jetons = arene_alloc_tableau(a, nb == 0 ? 1 : nb, sizeof *jetons);
     if (jetons == NULL)
@@ -325,6 +348,7 @@ static int decouper(Arene *a, const char *s, size_t n, Jetons *j)
         q += strlen(q) + 1;
     }
     j->jetons = jetons;
+    j->pluriel = pluriel;
     j->nb = nb;
     return SM_OK;
 }
@@ -379,13 +403,24 @@ static int comparer_entrees(const void *a, const void *b)
     return (x->rang > y->rang) - (x->rang < y->rang);
 }
 
-/* Premier indice de [lo, hi) dont le jeton k est ≥ jeton (strict : > jeton). Les entrées de
- * l'intervalle ont toutes plus de k jetons et sont triées sur le jeton k. */
-static size_t borne(Entree *const *e, size_t lo, size_t hi, size_t k, const char *jeton, int strict)
+/* Compare le jeton d'un mot-clé (terminé par NUL) aux n premiers octets de jeton, lus comme une
+ * chaîne de longueur n (jeton a au moins n octets avant son NUL). Même signe que strcmp. */
+static int comparer_jeton(const char *mot, const char *jeton, size_t n)
+{
+    int c = strncmp(mot, jeton, n);
+    if (c != 0)
+        return c;
+    return mot[n] != '\0';   /* mot plus long que les n octets : après */
+}
+
+/* Premier indice de [lo, hi) dont le jeton k est ≥ (strict : >) les n premiers octets de jeton.
+ * Les entrées de l'intervalle ont toutes plus de k jetons et sont triées sur le jeton k. */
+static size_t borne(Entree *const *e, size_t lo, size_t hi, size_t k, const char *jeton, size_t n,
+                    int strict)
 {
     while (lo < hi) {
         size_t milieu = lo + (hi - lo) / 2;
-        int c = strcmp(e[milieu]->suite.jetons[k], jeton);
+        int c = comparer_jeton(e[milieu]->suite.jetons[k], jeton, n);
         if (c < 0 || (strict && c == 0))
             lo = milieu + 1;
         else
@@ -396,8 +431,14 @@ static size_t borne(Entree *const *e, size_t lo, size_t hi, size_t k, const char
 
 /* Le plus long mot-clé qui commence à la position i du texte, NULL s'il n'y en a pas. e est trié
  * et sans doublon : à chaque profondeur k, au plus une entrée de l'intervalle a exactement k
- * jetons, et elle est en tête. */
-static Entree *plus_long(Entree *const *e, size_t nb, const Jetons *t, size_t i)
+ * jetons, et elle est en tête.
+ * Un mot du texte qui peut être un pluriel se lit de deux façons : tel qu'il est écrit, ou sans
+ * son s ou x final (R6). pluriel_dabord = 0 : à chaque mot, la forme écrite si un mot-clé
+ * continue par elle, sinon l'autre ; pluriel_dabord = 1 : l'inverse. *choix (si choix n'est pas
+ * NULL) passe à 1 quand les deux formes d'un même mot continuaient chacune un mot-clé : l'autre
+ * lecture peut alors trouver un mot-clé plus long. */
+static Entree *plus_long(Entree *const *e, size_t nb, const Jetons *t, size_t i, int pluriel_dabord,
+                         int *choix)
 {
     size_t lo = 0, hi = nb;
     Entree *trouvee = NULL;
@@ -407,23 +448,45 @@ static Entree *plus_long(Entree *const *e, size_t nb, const Jetons *t, size_t i)
         if (lo >= hi || i + k >= t->nb)
             break;
         const char *jeton = t->jetons[i + k];
-        /* Cas courant : tout l'intervalle partage déjà ce jeton (préfixe commun). */
-        if (strcmp(e[lo]->suite.jetons[k], jeton) == 0 && strcmp(e[hi - 1]->suite.jetons[k], jeton) == 0)
+        size_t n = strlen(jeton);
+        /* Cas courant : tout l'intervalle partage déjà ce jeton (préfixe commun) ; aucun mot-clé de
+         * l'intervalle ne peut alors continuer par la forme sans s. */
+        if (comparer_jeton(e[lo]->suite.jetons[k], jeton, n) == 0 &&
+            comparer_jeton(e[hi - 1]->suite.jetons[k], jeton, n) == 0)
             continue;
-        lo = borne(e, lo, hi, k, jeton, 0);
-        hi = borne(e, lo, hi, k, jeton, 1);
+        size_t bas = borne(e, lo, hi, k, jeton, n, 0);
+        size_t haut = borne(e, bas, hi, k, jeton, n, 1);
+        if (t->pluriel != NULL && t->pluriel[i + k] && n > 1) {
+            size_t bas_p = borne(e, lo, hi, k, jeton, n - 1, 0);
+            size_t haut_p = borne(e, bas_p, hi, k, jeton, n - 1, 1);
+            if (bas < haut && bas_p < haut_p && choix != NULL)
+                *choix = 1;
+            if (bas_p < haut_p && (pluriel_dabord || bas == haut)) {
+                bas = bas_p;
+                haut = haut_p;
+            }
+        }
+        lo = bas;
+        hi = haut;
     }
     return trouvee;
 }
 
-/* Parcourt le texte : à chaque position, le plus long mot-clé l'emporte et ses mots sont consommés. */
+/* Parcourt le texte : à chaque position, le plus long mot-clé l'emporte et ses mots sont consommés
+ * (à longueur égale, la lecture qui préfère les mots tels qu'ils sont écrits). */
 static void chercher(Entree *const *e, size_t nb, const Jetons *t, int champ, size_t *ordre)
 {
     if (nb == 0)
         return;
     size_t i = 0;
     while (i < t->nb) {
-        Entree *m = plus_long(e, nb, t, i);
+        int choix = 0;
+        Entree *m = plus_long(e, nb, t, i, 0, &choix);
+        if (choix) {
+            Entree *autre = plus_long(e, nb, t, i, 1, NULL);
+            if (autre != NULL && (m == NULL || autre->suite.nb > m->suite.nb))
+                m = autre;
+        }
         if (m == NULL) {
             i++;
             continue;
@@ -446,7 +509,7 @@ static int preparer_entree(Arene *a, Entree *x, const char *forme, Categorie c, 
     x->regle = regle;
     x->rang = rang;
     x->ordre = SIZE_MAX;
-    int code = decouper(a, forme, strlen(forme), &x->suite);
+    int code = decouper(a, forme, strlen(forme), 0, &x->suite);
     if (code != SM_OK)
         return code;
     if (x->suite.nb == 1)
@@ -827,16 +890,16 @@ int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect
     Jetons j;
     size_t ordre = 0;
     const char *objet = e->objet != NULL ? e->objet : "";
-    if (decouper(a, objet, longueur_bornee(objet, REGLES_OBJET_MAX), &j) != SM_OK)
+    if (decouper(a, objet, longueur_bornee(objet, REGLES_OBJET_MAX), 1, &j) != SM_OK)
         goto memoire;
     chercher(tri, nb_tri, &j, CHAMP_OBJET, &ordre);
     if (texte_nettoye != NULL) {
-        if (decouper(a, texte_nettoye, longueur_bornee(texte_nettoye, REGLES_TEXTE_MAX), &j) != SM_OK)
+        if (decouper(a, texte_nettoye, longueur_bornee(texte_nettoye, REGLES_TEXTE_MAX), 1, &j) != SM_OK)
             goto memoire;
         chercher(tri, nb_tri, &j, CHAMP_TEXTE, &ordre);
     }
     if (e->de_nom != NULL && nb_tri_regles > 0) {
-        if (decouper(a, e->de_nom, longueur_bornee(e->de_nom, REGLES_OBJET_MAX), &j) != SM_OK)
+        if (decouper(a, e->de_nom, longueur_bornee(e->de_nom, REGLES_OBJET_MAX), 1, &j) != SM_OK)
             goto memoire;
         chercher(tri_regles, nb_tri_regles, &j, CHAMP_NOM, &ordre);
     }

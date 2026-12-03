@@ -33,11 +33,14 @@
  *     et ponctuation séparent les mots ; caractères invisibles et accents combinants ignorés ;
  *   - mots entiers : « cours » n'est pas trouvé dans « parcours » ni « concours » ; lettres et
  *     chiffres sont des mots distincts (« TP3 » contient « tp ») ; « % » est un mot à lui seul ;
- *   - le s ou x final d'un mot d'au moins 3 lettres est ignoré des deux côtés (« examens » =
- *     « examen », « comptes rendus » = « compte rendu ») ;
+ *   - pluriels (décision R6) : un mot-clé ne perd jamais son s ou x final (« MLS » n'est pas
+ *     « ML », « soldes » n'est pas « solde ») ; un mot du texte est cherché tel qu'il est écrit,
+ *     puis, s'il a au moins 4 lettres, sans son s ou x final (« examens » = « examen », « comptes
+ *     rendus » = « compte rendu », mais « TPs » ne devient pas « tp » : « tps » est un mot-clé) ;
  *   - le plus long mot-clé l'emporte à une position donnée : « emploi du temps » (ADMINISTRATION)
  *     cache « emploi » (OPPORTUNITÉ), « devoir surveillé » cache « devoir » ; quelques expressions
- *     courantes ne comptent pour rien (« bonne journée », « au cours de », « bonne lecture »).
+ *     courantes ne comptent pour rien (« bonne journée », « au cours de », « bonne lecture », « les
+ *     courses »).
  *   Seuls les REGLES_OBJET_MAX premiers octets de l'objet et du nom affiché, et REGLES_TEXTE_MAX du
  *   texte, sont lus.
  *

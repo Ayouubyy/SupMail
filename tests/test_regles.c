@@ -775,6 +775,71 @@ static void test_regles_declenchees(void)
 }
 
 /* ---------------------------------------------------------------------------------------------
+ * Revue de la phase 3 : pluriels (décision R6), mots de l'école, « % », égalités
+ * ------------------------------------------------------------------------------------------- */
+
+/* R6 : les mots-clés ne perdent jamais leur s ou x final ; un mot du texte est cherché tel quel,
+ * puis sans son s ou x final s'il a au moins 4 lettres. */
+static void test_regles_pluriels(void)
+{
+    size_t nb = 0;
+    const RegleClassement *defaut = regles_par_defaut(&nb);
+
+    /* « ML » (cours d'apprentissage automatique) n'est pas le club « MLS ». */
+    Classification c = classer("Sami Trabelsi", "s.trabelsi@supcom.tn", "[ML] Notebook de la s\xC3\xA9" "ance 3",
+                               "Bonjour, voici le notebook Jupyter de la s\xC3\xA9" "ance 3 de ML.", defaut, nb);
+    VERIFIER(c.categorie != CAT_CLUB);
+    VERIFIER(!a_etiquette(&c, "MLS"));
+    VERIFIER(c.confiance < 0.6f);
+    c = classer(NULL, "prof@supcom.tn", "S\xC3\xA9" "ance ML annul\xC3\xA9" "e", NULL, defaut, nb);
+    VERIFIER(c.categorie != CAT_CLUB);
+    c = classer(NULL, "a@exemple.tn", "R\xC3\xA9union MLS", NULL, defaut, nb);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_CLUB);
+    VERIFIER(a_etiquette(&c, "MLS"));
+    /* Une règle mot_cle garde son s : « news » ne trouve pas « new ». */
+    const RegleClassement news[] = { { REGLE_CHAMP_MOT_CLE, "news", CAT_CLUB } };
+    VERIFIER_EGAL_ENTIER(classer(NULL, "a@exemple.tn", "New schedule", NULL, news, 1).categorie, CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(classer(NULL, "a@exemple.tn", "Club news", NULL, news, 1).categorie, CAT_CLUB);
+
+    /* Mot-clé intégré : « cours » ne trouve pas « cour », « soldes » ne trouve pas « solde ». */
+    VERIFIER_EGAL_ENTIER(categorie_objet("Cour d'honneur ferm\xC3\xA9" "e"), CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Solde de votre compte"), CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Soldes d'hiver"), CAT_PUBLICITE);
+    /* « aux cours de » n'est pas l'expression neutre « au cours de ». */
+    c = classer(NULL, "a@exemple.tn", "Rappel", "Pr\xC3\xA9sence obligatoire aux cours de lundi.", NULL, 0);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_COURS);
+    VERIFIER(PROCHE(c.confiance, 0.75f));
+
+    /* Mots de 3 lettres ou moins : jamais raccourcis ; TPs, TDs et DSs sont des mots-clés. */
+    VERIFIER_EGAL_ENTIER(categorie_objet("Bus de 8 h"), CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(categorie_objet("TPs de r\xC3\xA9seaux"), CAT_DEVOIR);
+    VERIFIER_EGAL_ENTIER(categorie_objet("TDs d'analyse"), CAT_COURS);
+    VERIFIER_EGAL_ENTIER(categorie_objet("DSs du semestre"), CAT_EXAMEN);
+    /* 4 lettres ou plus : forme écrite d'abord, puis sans le s ou x final, mot après mot. */
+    VERIFIER_EGAL_ENTIER(categorie_objet("Jobs d'\xC3\xA9t\xC3\xA9"), CAT_OPPORTUNITE);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Slides du chapitre"), CAT_COURS);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Slide 12"), CAT_COURS);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Diapositive 3"), CAT_COURS);
+    const RegleClassement robot[] = { { REGLE_CHAMP_MOT_CLE, "atelier robotique", CAT_CLUB } };
+    c = classer(NULL, "a@exemple.tn", "Ateliers robotiques", NULL, robot, 1);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_CLUB);
+    VERIFIER(a_etiquette(&c, "atelier robotique"));
+    /* Forme écrite sans suite (« examens » commence la règle « examens blancs », sans « blancs »
+     * après) : la forme sans s est quand même essayée. */
+    const RegleClassement blancs[] = { { REGLE_CHAMP_MOT_CLE, "examens blancs", CAT_ADMINISTRATION } };
+    c = classer(NULL, "a@exemple.tn", "Examens du semestre", NULL, blancs, 1);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_EXAMEN);
+    VERIFIER(a_etiquette(&c, "examen"));
+    c = classer(NULL, "a@exemple.tn", "Examens blancs", NULL, blancs, 1);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_ADMINISTRATION);
+    VERIFIER(!a_etiquette(&c, "examen"));
+
+    /* « faire les courses » (commissions) n'est pas un cours. */
+    c = classer("Yasmine", "yasmine.b@gmail.com", "Ce soir", "On va faire les courses ce soir.", defaut, nb);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_PERSONNEL);
+}
+
+/* ---------------------------------------------------------------------------------------------
  * Entrées hostiles
  * ------------------------------------------------------------------------------------------- */
 
@@ -999,6 +1064,7 @@ void suite_regles(void)
     LANCER(test_regles_justification_120);
     LANCER(test_regles_sans_lien);
     LANCER(test_regles_declenchees);
+    LANCER(test_regles_pluriels);
     LANCER(test_regles_arguments);
     LANCER(test_regles_regles_invalides);
     LANCER(test_regles_textes_hostiles);
