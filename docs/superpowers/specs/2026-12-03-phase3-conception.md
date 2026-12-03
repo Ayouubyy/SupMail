@@ -25,7 +25,12 @@ depot/x.eml
 
 Les crochets de la phase 4 (`CrochetsAgents` : sentinelle, classer, evenements) valent NULL en v1 :
 `ContexteIntake.agents` reste NULL tant que la phase 4 ne les branche pas. L'enchaînement ne
-changera pas.
+changera pas. Ce que rendent les crochets est borné (revue p3-core) : chacun écrit ses alertes
+dans une liste vide à part, ajoutée ensuite à celle de l'e-mail, et les gravités déjà là sont
+remises au maximum de l'avant et de l'après (un crochet ne peut ni retirer ni abaisser une
+alerte) ; les événements de l'agent c sont forcés en source `texte`, sans UID ni SEQUENCE, dates
+entre l'an 1 et l'an 9999 ; le statut est redécidé après le crochet `evenements` (alerte haute :
+quarantaine, sans événement).
 
 Les règles de classement sont relues dans la base à chaque fichier
 (`orchestrateur_charger_regles`) : une règle ajoutée à la base vaut dès le fichier suivant, sans

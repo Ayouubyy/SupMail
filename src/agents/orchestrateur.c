@@ -139,17 +139,100 @@ static void decider(RapportSecurite *rs, int avec_suspect)
     }
 }
 
+/* ---- Garde des alertes autour des crochets (revue p3-core) ---- */
+
+/* Gravités des alertes de l'e-mail avant un crochet : le rapport qu'il reçoit n'est const qu'en
+ * surface (la liste pointée reste modifiable). Après le crochet, chaque gravité reprend le
+ * maximum de l'avant et de l'après ; une gravité hors bornes reprend celle d'avant. */
+typedef struct {
+    Gravite *avant;
+    size_t   nb;
+} GravitesAvant;
+
+static int noter_gravites(Arene *a, const RapportSecurite *rs, GravitesAvant *g)
+{
+    g->nb = rs->alertes.nb;
+    g->avant = NULL;
+    if (g->nb == 0)
+        return SM_OK;
+    g->avant = arene_alloc_tableau(a, g->nb, sizeof *g->avant);
+    if (g->avant == NULL) {
+        g->nb = 0;   /* retablir_gravites n'a alors rien à relire */
+        return SM_ERR_MEMOIRE;
+    }
+    for (size_t i = 0; i < g->nb; i++)
+        g->avant[i] = rs->alertes.liste[i].gravite;
+    return SM_OK;
+}
+
+static void retablir_gravites(RapportSecurite *rs, const GravitesAvant *g)
+{
+    for (size_t i = 0; i < g->nb && i < rs->alertes.nb; i++) {
+        Gravite apres = rs->alertes.liste[i].gravite;
+        if (apres < g->avant[i] || apres > GRAV_HAUTE)
+            rs->alertes.liste[i].gravite = g->avant[i];
+    }
+}
+
+/* Autour d'un crochet classer ou evenements : il écrit ses alertes dans une liste à part
+ * (entree->alertes), ajoutée ensuite à celle de l'e-mail. Il ne peut donc ni retirer ni abaisser
+ * une alerte. Une alerte ajoutée sans couche ou règle, ou de gravité inconnue, est une erreur
+ * du crochet (SM_ERR_ARGUMENT). */
+typedef struct {
+    ListeAlertes  ajouts;
+    GravitesAvant gravites;
+} GardeCrochet;
+
+static int garde_ouvrir(Arene *a, RapportSecurite *rs, EntreeAgents *entree, GardeCrochet *g)
+{
+    alertes_init(&g->ajouts);
+    entree->alertes = &g->ajouts;
+    return noter_gravites(a, rs, &g->gravites);
+}
+
+/* Ferme la garde après le crochet (code : son retour) ; libère la liste à part. */
+static int garde_fermer(RapportSecurite *rs, EntreeAgents *entree, GardeCrochet *g, int code)
+{
+    entree->alertes = NULL;
+    retablir_gravites(rs, &g->gravites);
+    for (size_t i = 0; code == SM_OK && i < g->ajouts.nb; i++) {
+        const AlerteSecu *al = &g->ajouts.liste[i];
+        if (al->couche == NULL || al->regle == NULL || al->gravite < GRAV_BASSE || al->gravite > GRAV_HAUTE)
+            code = SM_ERR_ARGUMENT;
+        else
+            code = alertes_ajouter(&rs->alertes, al->couche, al->regle, al->gravite, "%.159s", al->detail);
+    }
+    alertes_liberer(&g->ajouts);
+    return code;
+}
+
+/* Réponse de la sentinelle, gravités gardées. */
+static int sentinelle_ok(Arene *a, const OptionsOrchestrateur *o, RapportSecurite *rs, int *ok)
+{
+    GravitesAvant g;
+    int code = noter_gravites(a, rs, &g);
+    if (code != SM_OK)
+        return code;
+    *ok = o->agents.sentinelle(o->agents.contexte_sentinelle, rs);
+    retablir_gravites(rs, &g);
+    return SM_OK;
+}
+
 static int etape_securite(Arene *a, const Email *e, const OptionsOrchestrateur *o, RapportSecurite *rs)
 {
     int code = securite_analyser(a, e, o->securite, rs);
     if (code != SM_OK || o->agents.sentinelle == NULL)
         return code;
-    if (o->agents.sentinelle(o->agents.contexte_sentinelle, rs))
-        return SM_OK;
+    int ok = 0;
+    code = sentinelle_ok(a, o, rs, &ok);
+    if (code != SM_OK || ok)
+        return code;
     /* Rapport incomplet : la sécurité est refaite une fois. */
     securite_liberer(rs);
     code = securite_analyser(a, e, o->securite, rs);
-    if (code != SM_OK || o->agents.sentinelle(o->agents.contexte_sentinelle, rs))
+    if (code == SM_OK)
+        code = sentinelle_ok(a, o, rs, &ok);
+    if (code != SM_OK || ok)
         return code;
     code = alertes_ajouter(&rs->alertes, "sentinelle", "rapport_incomplet", GRAV_HAUTE,
                            "couches appliqu\xC3\xA9" "es : 0x%02x", rs->couches);
@@ -193,6 +276,38 @@ static int evenement_valide(const EnregistrementEvenement *ev)
     return (int)ev->type >= (int)EVT_EXAMEN && (int)ev->type <= (int)EVT_AUTRE && ev->source != NULL
         && (strcmp(ev->source, "ics") == 0 || strcmp(ev->source, "texte") == 0
             || strcmp(ev->source, "utilisateur") == 0);
+}
+
+#define INSTANT_MIN (-62135596800LL)   /* 0001-01-01T00:00:00Z */
+#define INSTANT_MAX 253402300799LL     /* 9999-12-31T23:59:59Z */
+
+/* Événement de l'agent c (revue p3-core) : source « texte », sans UID, SEQUENCE ni occurrence
+ * (il ne remplace ni n'annule aucune invitation, stockage.h) ; début entre l'an 1 et l'an 9999
+ * (sinon 0 : écarté) ; fin hors bornes ou pas après le début : sans fin. */
+static int borner_evenement_texte(EnregistrementEvenement *ev)
+{
+    ev->source = "texte";
+    ev->uid = "";
+    ev->sequence = 0;
+    ev->exception = 0;
+    ev->occurrence = 0;
+    ev->journee = ev->journee ? 1 : 0;
+    if (ev->debut < INSTANT_MIN || ev->debut > INSTANT_MAX)
+        return 0;
+    if (ev->fin <= ev->debut || ev->fin > INSTANT_MAX)
+        ev->fin = 0;
+    return 1;
+}
+
+/* F9 : statut final, du plus grave au moins grave. */
+static const char *statut_final(const RapportSecurite *rs, const Classification *cl)
+{
+    if (strcmp(rs->statut, "quarantaine") == 0)
+        return "quarantaine";
+    if (strcmp(rs->statut, "a_verifier") == 0 || rs->suspect
+        || !(cl->confiance >= ORCHESTRATEUR_SEUIL_CONFIANCE))
+        return "a_verifier";
+    return "traite";
 }
 
 /* ---- Étape 4 : agenda ---- */
@@ -409,10 +524,14 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
 
     /* Phase 4 : agents b et f (crochet classer). F8 : jamais pour un e-mail SUSPECT. */
     Classification avis = *cl;
-    EntreeAgents entree = { e, rs, &avis, declenchees, reception, &rs->alertes };
+    EntreeAgents entree = { e, rs, &avis, declenchees, reception, NULL };
+    GardeCrochet garde;
     if (!rs->suspect && o->agents.classer != NULL) {
         const char *source = "regle";
-        code = o->agents.classer(o->agents.contexte_classer, a, &entree, cl, &source);
+        code = garde_ouvrir(a, rs, &entree, &garde);
+        if (code == SM_OK)
+            code = o->agents.classer(o->agents.contexte_classer, a, &entree, cl, &source);
+        code = garde_fermer(rs, &entree, &garde, code);
         if (code != SM_OK)
             return code;
         if (!classification_valide(cl, source))
@@ -422,13 +541,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
 
     /* 3. F9 et statut final (les crochets ont pu ajouter des alertes). */
     decider(rs, 0);
-    if (strcmp(rs->statut, "quarantaine") == 0)
-        r->statut = "quarantaine";
-    else if (strcmp(rs->statut, "a_verifier") == 0 || rs->suspect
-             || !(cl->confiance >= ORCHESTRATEUR_SEUIL_CONFIANCE))
-        r->statut = "a_verifier";
-    else
-        r->statut = "traite";
+    r->statut = statut_final(rs, cl);
 
     /* 4. Agenda : .ics, puis agent c (crochet evenements, jamais pour un e-mail SUSPECT). Rien pour
      * un e-mail en quarantaine. Les événements d'un e-mail SUSPECT, classé SUSPECT ou signalé par
@@ -442,11 +555,31 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
         if (code == SM_OK && !rs->suspect && o->agents.evenements != NULL) {
             EnregistrementEvenement *texte = NULL;
             size_t nb_texte = 0;
-            code = o->agents.evenements(o->agents.contexte_evenements, a, &entree, &texte, &nb_texte);
+            code = garde_ouvrir(a, rs, &entree, &garde);
+            if (code == SM_OK)
+                code = o->agents.evenements(o->agents.contexte_evenements, a, &entree, &texte, &nb_texte);
+            code = garde_fermer(rs, &entree, &garde, code);
             if (code == SM_OK && nb_texte > 0 && texte == NULL)
                 code = SM_ERR_ARGUMENT;
-            for (size_t i = 0; code == SM_OK && i < nb_texte; i++)
-                code = evenement_valide(&texte[i]) ? ajouter_evenement(&g, &texte[i]) : SM_ERR_ARGUMENT;
+            for (size_t i = 0; code == SM_OK && i < nb_texte; i++) {
+                if (!evenement_valide(&texte[i])) {
+                    code = SM_ERR_ARGUMENT;
+                    break;
+                }
+                EnregistrementEvenement ev = texte[i];
+                if (borner_evenement_texte(&ev))
+                    code = ajouter_evenement(&g, &ev);
+            }
+            /* Le crochet a pu ajouter des alertes : statut décidé de nouveau. En quarantaine,
+             * plus aucun événement ni annulation. */
+            if (code == SM_OK) {
+                decider(rs, 0);
+                r->statut = statut_final(rs, cl);
+                if (strcmp(r->statut, "quarantaine") == 0) {
+                    g.nb = 0;
+                    g.nb_annulations = 0;
+                }
+            }
         }
         if (code != SM_OK)
             return code;

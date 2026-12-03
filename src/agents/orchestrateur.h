@@ -86,9 +86,15 @@ typedef struct {
     const Classification  *avis_regles;  /* étape 2 : avis de l'agent a */
     const unsigned char   *declenchees;  /* règles qui ont donné des points (une case par règle) */
     int64_t                reception;    /* secondes UTC */
-    ListeAlertes          *alertes;      /* alertes de l'e-mail : un crochet peut en ajouter (ex.
-                                            ia_rejet, moyenne ; couche et règle statiques) ; le
-                                            statut est décidé après les crochets */
+    ListeAlertes          *alertes;      /* liste VIDE propre à l'appel : le crochet y ajoute ses
+                                            alertes (ex. ia_rejet, moyenne ; couche et règle
+                                            statiques), ajoutées ensuite à celles de l'e-mail.
+                                            Un crochet ne peut ni retirer ni abaisser une alerte
+                                            de l'e-mail : les gravités de securite->alertes sont
+                                            remises au maximum de l'avant et de l'après. Une
+                                            alerte sans couche ou règle, ou de gravité inconnue :
+                                            SM_ERR_ARGUMENT. Le statut est décidé après chaque
+                                            crochet (revue p3-core) */
 } EntreeAgents;
 
 typedef struct {
@@ -107,10 +113,14 @@ typedef struct {
                     const char **source);
     void  *contexte_classer;
 
-    /* Agent c : événements trouvés dans le texte (source "texte" ; tableau dans l'arène). Leur
-     * priorité est recalculée à l'étape 5 ; type, source et dates sont vérifiés comme ceux des
-     * .ics. Jamais appelé pour un e-mail SUSPECT ou en quarantaine. SM_OK ; tout autre code arrête
-     * l'analyse. */
+    /* Agent c : événements trouvés dans le texte (tableau dans l'arène). Un type inconnu ou une
+     * source autre que "ics", "texte", "utilisateur" : SM_ERR_ARGUMENT. Puis chaque événement
+     * est borné (revue p3-core) : source forcée à "texte", UID vide, SEQUENCE, exception et
+     * occurrence à 0 (il ne remplace ni n'annule aucune invitation) ; début hors de l'an 1 à
+     * l'an 9999 : écarté ; fin hors bornes ou pas après le début : sans fin. Leur priorité est
+     * recalculée à l'étape 5. Une alerte haute ajoutée par le crochet met l'e-mail en
+     * quarantaine, sans événement ni annulation. Jamais appelé pour un e-mail SUSPECT ou en
+     * quarantaine. SM_OK ; tout autre code arrête l'analyse. */
     int  (*evenements)(void *contexte, Arene *a, const EntreeAgents *entree,
                        EnregistrementEvenement **evts, size_t *nb);
     void  *contexte_evenements;

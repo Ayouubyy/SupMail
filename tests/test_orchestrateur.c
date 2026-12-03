@@ -509,6 +509,116 @@ static void test_orchestrateur_crochets(void)
     email_liberer(s);
 }
 
+/* Crochet classer qui tente d'effacer ou d'abaisser les alertes déjà là : par sa liste
+ * (entree->alertes) et par le rapport (dont la liste n'est const qu'en surface). */
+static int hostile_classer(void *contexte, Arene *a, const EntreeAgents *entree, Classification *c,
+                           const char **source)
+{
+    (void)contexte;
+    (void)a;
+    for (size_t i = 0; i < entree->securite->alertes.nb; i++)
+        entree->securite->alertes.liste[i].gravite = GRAV_BASSE;
+    for (size_t i = 0; i < entree->alertes->nb; i++)
+        entree->alertes->liste[i].gravite = GRAV_BASSE;
+    entree->alertes->nb = 0;
+    c->categorie = CAT_ADMINISTRATION;
+    c->confiance = 0.95f;
+    *source = "ia";
+    return SM_OK;
+}
+
+/* Crochet evenements qui rend des événements « ics » forgés et des dates hors bornes ; avec
+ * *contexte non nul, il ajoute aussi une alerte haute. */
+static int hostile_evenements(void *contexte, Arene *a, const EntreeAgents *entree,
+                              EnregistrementEvenement **evts, size_t *nb)
+{
+    const int *haute = contexte;
+    EnregistrementEvenement *t = arene_alloc_tableau(a, 5, sizeof *t);
+    if (t == NULL)
+        return SM_ERR_MEMOIRE;
+    memset(t, 0, 5 * sizeof *t);
+    for (size_t i = 0; i < 5; i++) {
+        t[i].titre = "Faux";
+        t[i].type = EVT_EXAMEN;
+        t[i].source = "ics";
+        t[i].uid = "040000008200E00074C5B7101A82E00800000000DS-SIGNAL";
+        t[i].sequence = 99;
+        t[i].exception = 1;
+        t[i].occurrence = 123;
+    }
+    t[0].debut = entree->reception + JOUR;
+    t[0].fin = entree->reception;                    /* fin avant le début : sans fin */
+    t[1].debut = utc(10000, 1, 1, 0, 0);             /* an 10000 : écarté */
+    t[2].debut = utc(1, 1, 1, 0, 0) - 1;             /* avant l'an 1 : écarté */
+    t[3].debut = utc(9999, 12, 31, 12, 0);           /* dernière année : gardé */
+    t[3].fin = utc(10000, 1, 2, 0, 0);               /* fin hors bornes : sans fin */
+    t[3].source = "utilisateur";
+    t[4].debut = entree->reception + 2 * JOUR;
+    t[4].fin = entree->reception + 2 * JOUR + HEURE;
+    if (*haute && alertes_ajouter(entree->alertes, "ia", "essai_haute", GRAV_HAUTE, "crochet") != SM_OK)
+        return SM_ERR_MEMOIRE;
+    *evts = t;
+    *nb = 5;
+    return SM_OK;
+}
+
+/* Revue p3-core : ce que rendent les crochets de la phase 4 est borné. Un crochet ne peut ni
+ * retirer ni abaisser une alerte (liste à part, gravités gardées au maximum) ; ses événements sont
+ * forcés en source « texte », sans UID, SEQUENCE ni occurrence (ils ne remplacent ni n'annulent
+ * aucune invitation), dates entre l'an 1 et l'an 9999, fin hors bornes ou avant le début : sans
+ * fin. Une alerte haute ajoutée par le crochet evenements met l'e-mail en quarantaine, sans
+ * événement. */
+static void test_orchestrateur_crochets_bornes(void)
+{
+    Email *e = email_de(MT_ENTETES_SCOLARITE, "Votre attestation d'inscription est disponible.", NULL,
+                        NULL, 0);
+    AlerteSecu amont = { "porte", "doublon_different", GRAV_MOYENNE, "contenu diff\xC3\xA9rent" };
+    OptionsOrchestrateur o;
+    options(&o, utc(2026, 12, 1, 9, 0));
+    o.alertes_amont = &amont;
+    o.nb_alertes_amont = 1;
+    o.agents.classer = hostile_classer;
+    ResultatOrchestrateur r;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_TEXTE(r.statut, "a_verifier");   /* l'alerte moyenne reste, malgré 0,95 */
+    int moyenne = 0;
+    for (size_t i = 0; i < r.nb_alertes; i++)
+        moyenne |= strcmp(r.alertes[i].regle, "doublon_different") == 0
+                && strcmp(r.alertes[i].gravite, "moyenne") == 0;
+    VERIFIER(moyenne);
+    orchestrateur_liberer(&r);
+
+    int haute = 0;
+    options(&o, utc(2026, 12, 1, 9, 0));
+    o.agents.evenements = hostile_evenements;
+    o.agents.contexte_evenements = &haute;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb_evenements, 3);
+    for (size_t i = 0; i < r.nb_evenements; i++) {
+        const EnregistrementEvenement *x = &r.evenements[i];
+        VERIFIER_EGAL_TEXTE(x->source, "texte");
+        VERIFIER(x->uid == NULL || x->uid[0] == '\0');
+        VERIFIER_EGAL_ENTIER(x->sequence, 0);
+        VERIFIER_EGAL_ENTIER(x->exception, 0);
+        VERIFIER_EGAL_ENTIER(x->occurrence, 0);
+    }
+    if (r.nb_evenements == 3) {
+        VERIFIER_EGAL_ENTIER(r.evenements[0].fin, 0);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].debut, utc(9999, 12, 31, 12, 0));
+        VERIFIER_EGAL_ENTIER(r.evenements[1].fin, 0);
+        VERIFIER_EGAL_ENTIER(r.evenements[2].fin, utc(2026, 12, 3, 10, 0));
+    }
+    orchestrateur_liberer(&r);
+
+    haute = 1;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_TEXTE(r.statut, "quarantaine");
+    VERIFIER_EGAL_ENTIER(r.nb_evenements, 0);
+    VERIFIER_EGAL_ENTIER(r.enregistrement.nb_evenements, 0);
+    orchestrateur_liberer(&r);
+    email_liberer(e);
+}
+
 /* ---- Base ---- */
 
 typedef struct {
@@ -844,6 +954,7 @@ void suite_orchestrateur(void)
     LANCER(test_orchestrateur_annulation);
     LANCER(test_orchestrateur_ics_illisible);
     LANCER(test_orchestrateur_crochets);
+    LANCER(test_orchestrateur_crochets_bornes);
     LANCER(test_orchestrateur_enregistrer);
     LANCER(test_orchestrateur_occurrence_annulee);
     LANCER(test_orchestrateur_suspect_evenements_retenus);
