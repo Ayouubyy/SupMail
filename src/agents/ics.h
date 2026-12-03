@@ -34,9 +34,10 @@
  *     Tunis ;
  *   - années 1 à 9999, seconde 60 acceptée ; une date invalide est ignorée.
  *   Fin : DTEND s'il est valide (il l'emporte sur DURATION), sinon DURATION ; sans l'un ni
- *   l'autre, fin = debut pour une heure, debut + 1 jour pour une date seule. Une fin antérieure
- *   au début, ou une durée négative, donnent fin = debut ; une durée qui mènerait au-delà de
- *   l'an 9999 est ignorée.
+ *   l'autre, fin = debut pour une heure, debut + 1 jour pour une date seule. Une fin qui n'est
+ *   pas après le début (DTEND antérieur, durée nulle ou négative) donne fin = debut, et
+ *   debut + 1 jour pour une date seule (une échéance du jour court jusqu'à minuit) ; une durée
+ *   qui mènerait au-delà de l'an 9999 est ignorée.
  *
  * Annulation : annule = 1 si STATUS:CANCELLED, si le VCALENDAR porte METHOD:CANCEL, ou si la
  * méthode annoncée par le Content-Type vaut CANCEL (la macro la tire de la classe du message

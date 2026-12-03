@@ -802,8 +802,9 @@ static void resoudre_calendrier(Analyse *an)
                 e->fin = e->debut + (b->duree > 0 ? b->duree : 0);
             else
                 e->fin = e->journee ? e->debut + JOUR : e->debut;
-            if (e->fin < e->debut)
-                e->fin = e->debut;
+            /* Date seule : au moins la journée (debut <= an 9999, + 1 jour ne déborde pas). */
+            if (e->fin <= e->debut)
+                e->fin = e->journee ? e->debut + JOUR : e->debut;
         } else if (e->annule && e->uid[0] != '\0') {
             e->debut = e->fin = 0;
             e->journee = 0;

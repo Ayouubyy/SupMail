@@ -232,6 +232,24 @@ static void test_ics_date_seule(void)
     e = un_evenement(a, CAL(EVT("DTSTART;VALUE=DATE:20261220\r\nDURATION:P3D\r\n")), NULL);
     if (e != NULL)
         VERIFIER_EGAL_ENTIER(e->fin, utc(2026, 12, 22, 23, 0, 0));
+    /* Fin qui n'est pas après le début (DTEND le même jour ou avant, durée nulle ou négative) :
+     * la journée entière quand même, pour qu'une échéance du jour ne soit pas déjà passée à
+     * minuit (décision R7). */
+    static const char *const sans_duree[] = {
+        "DTEND;VALUE=DATE:20261220\r\n", "DTEND;VALUE=DATE:20261201\r\n", "DURATION:PT0S\r\n",
+        "DURATION:-P1D\r\n", "DTEND:20261219T200000Z\r\n",
+    };
+    for (size_t i = 0; i < sizeof sans_duree / sizeof sans_duree[0]; i++) {
+        char texte[256];
+        snprintf(texte, sizeof texte, CAL(EVT("DTSTART;VALUE=DATE:20261220\r\n%s")), sans_duree[i]);
+        e = un_evenement(a, texte, NULL);
+        if (e != NULL)
+            VERIFIER_EGAL_ENTIER(e->fin, utc(2026, 12, 20, 23, 0, 0));
+    }
+    /* Fin dans la journée, après le début : gardée. */
+    e = un_evenement(a, CAL(EVT("DTSTART;VALUE=DATE:20261220\r\nDTEND:20261220T120000Z\r\n")), NULL);
+    if (e != NULL)
+        VERIFIER_EGAL_ENTIER(e->fin, utc(2026, 12, 20, 12, 0, 0));
     arene_liberer(a);
 }
 
