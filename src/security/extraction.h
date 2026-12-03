@@ -42,9 +42,15 @@
  * Quand l'e-mail a un corps HTML, le texte vient du HTML nettoyé (la partie texte d'une
  * capture par la macro est le rendu du HTML par Outlook, texte caché compris) ; la partie
  * texte n'est prise que si le HTML ne contient aucun texte, ni visible ni caché (HTML fait
- * d'une seule image, par exemple). Le texte des messages
- * transférés (texte_inclus) suit, comme dans extrait_construire. Le texte rendu est de
- * l'UTF-8 valide (octets invalides → U+FFFD).
+ * d'une seule image, par exemple). Le texte des messages transférés suit, chacun après la
+ * ligne MIME_SEPARATEUR_TRANSFERE, comme dans extrait_construire ; mais chaque pièce
+ * message/rfc822 est relue (mime_analyser) et son corps passe par les mêmes étapes que celui
+ * de l'e-mail (HTML préféré, texte caché retiré) : texte_inclus, qui préfère la partie texte
+ * et garde le texte caché du HTML, n'est pas montré (il reste cherché à l'étape 4). Un message
+ * transféré dans un message transféré est lu (texte caché, formules) mais pas montré, comme
+ * dans texte_inclus ; un message transféré illisible (sans en-têtes, limites de l'analyse
+ * MIME) n'est pas montré et compte comme un passage caché. Le texte rendu est de l'UTF-8
+ * valide (octets invalides → U+FFFD).
  *
  * Alertes, couche "extraction" ; le détail ne cite jamais le texte de l'e-mail (seulement
  * des nombres, des libellés fixes et des noms de zones) :
@@ -69,7 +75,8 @@ typedef struct {
     char       *objet;               /* objet nettoyé, sur une seule ligne ("" s'il n'y en a pas) */
     char      **noms_pieces;         /* noms de pièces jointes nettoyés (une ligne chacun) */
     size_t      nb_pieces;           /* = e->nb_pieces ; noms_pieces vaut NULL si 0 */
-    int         texte_cache_retire;  /* passages de texte caché (non blanc) retirés du HTML */
+    int         texte_cache_retire;  /* passages de texte caché (non blanc) retirés du HTML, de
+                                        l'e-mail et des messages transférés */
     int         injection;           /* nombre de zones où une formule d'injection a été trouvée */
     const char *formule;             /* libellé (statique) de la première formule, NULL si aucune */
     int         confusables;         /* caractères sosies ramenés à l'alphabet latin */

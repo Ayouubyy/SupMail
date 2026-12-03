@@ -1586,24 +1586,26 @@ static void css_nettoyer(const char *s, size_t n, Chaine *sortie)
 #define NOM_MAX             16
 #define NOMS_TABLE          1024   /* puissance de 2, ≥ 2 × PILE_MAX */
 #define PORTEE_IMPLICITE    32     /* éléments examinés pour une fermeture implicite */
-/* Comparaisons de règles permises pour tout le document (une par règle parcourue et par paire
- * de classes comparée) : un e-mail ordinaire en fait quelques milliers. Sans borne, des
- * milliers de règles de même clé visant des milliers d'éléments coûteraient des minutes. */
+/* Comparaisons de règles permises pour tout l'e-mail, messages transférés compris (une par
+ * règle parcourue et par paire de classes comparée) : un e-mail ordinaire en fait quelques
+ * milliers. Sans borne, des milliers de règles de même clé visant des milliers d'éléments
+ * coûteraient des minutes. */
 #define BUDGET_REGLES       (1u << 24)
 
 /* Raisons pour lesquelles un texte est caché (détail de l'alerte). */
 enum {
     R_DISPLAY = 1 << 0, R_VISIBILITE = 1 << 1, R_POLICE = 1 << 2, R_COULEUR = 1 << 3,
     R_OPACITE = 1 << 4, R_HORS_ECRAN = 1 << 5, R_IMBRICATION = 1 << 6, R_REGLES = 1 << 7,
-    R_LIMITE = 1 << 8, R_BALISE = 1 << 9,
+    R_LIMITE = 1 << 8, R_BALISE = 1 << 9, R_TRANSFERE = 1 << 10,
 };
 
 static const char *const NOMS_RAISONS[] = {
     "display:none", "visibility:hidden", "police minuscule", "couleur du fond",
     "opacit\xC3\xA9 nulle", "hors de l'\xC3\xA9" "cran", "imbrication excessive",
     "r\xC3\xA8gles de style trop co\xC3\xBB" "teuses", "limites de l'analyse des styles",
-    "balise jamais ferm\xC3\xA9" "e",
+    "balise jamais ferm\xC3\xA9" "e", "message transf\xC3\xA9r\xC3\xA9 illisible",
 };
+_Static_assert(sizeof NOMS_RAISONS / sizeof NOMS_RAISONS[0] == 11, "un nom par raison R_*");
 
 typedef struct {
     const char  *cle;            /* « #id », « .classe » ou « balise » : clé de l'index */
@@ -3149,7 +3151,8 @@ typedef struct {
     unsigned raisons;
 } TexteHtml;
 
-static int analyser_corps_html(Arene *tmp, const char *html, TexteHtml *r)
+/* budget : comparaisons de règles restantes, partagées par les corps d'un même e-mail. */
+static int analyser_corps_html(Arene *tmp, const char *html, TexteHtml *r, size_t *budget)
 {
     AnalyseHtml *h = arene_alloc(tmp, sizeof *h);
     Etat *pile = arene_alloc_tableau(tmp, PILE_MAX, sizeof *pile);
@@ -3170,7 +3173,7 @@ static int analyser_corps_html(Arene *tmp, const char *html, TexteHtml *r)
     pile[0].couleur = 0x000000;
     pile[0].fond = 0xFFFFFF;
     h->dernier = -1;
-    h->budget_regles = BUDGET_REGLES;
+    h->budget_regles = *budget;
     chaine_init(&h->visible);
     chaine_init(&h->cache);
     chaine_init(&h->commentaires);
@@ -3181,6 +3184,7 @@ static int analyser_corps_html(Arene *tmp, const char *html, TexteHtml *r)
 
     lire_feuilles(h);
     analyser_html(h);
+    *budget = h->budget_regles;
 
     int echec = h->visible.echec || h->cache.echec || h->commentaires.echec || h->complet.echec
                 || h->attr.echec || h->css.echec || h->ident.echec || h->memoire;
@@ -3269,6 +3273,171 @@ static void joindre(Chaine *c, const Chaine *s)
     chaine_ajouter(c, s->donnees + debut, fin - debut);
 }
 
+/* Corps d'un message : l'e-mail, ou un message transféré. */
+typedef struct {
+    TexteHtml   th;
+    int         html_lu;         /* le HTML a été analysé (th rempli) */
+    int         html_utilise;    /* le texte vient du HTML nettoyé, sinon de la partie texte */
+    const char *texte;           /* partie texte, NULL si absente */
+} Corps;
+
+/* Étape 1 : texte de base (étapes 2 et 3 faites) dans *base (tampon neuf, à libérer) : le HTML
+ * nettoyé s'il a du texte (visible ou caché), sinon la partie texte. Un HTML dont tout le texte
+ * est caché ne la fait pas prendre : dans une capture par la macro, c'est le rendu du même HTML
+ * par Outlook, texte caché compris. Le texte encodé en caractères invisibles de toutes les
+ * parties va dans invisible. */
+static int lire_corps(Arene *tmp, const char *html, const char *texte, size_t *budget, Corps *c,
+                      Chaine *base, Chaine *invisible, size_t *confusables, size_t *invisibles)
+{
+    memset(c, 0, sizeof *c);
+    c->texte = texte;
+    chaine_init(base);
+    Chaine jetable;
+    chaine_init(&jetable);
+    size_t rien = 0;
+    int code = SM_ERR_MEMOIRE;
+    if (html != NULL) {
+        if (analyser_corps_html(tmp, html, &c->th, budget) != SM_OK)
+            goto fin;
+        c->html_lu = 1;
+        size_t nc = 0, ni = 0;
+        if (nettoyer_vers(c->th.visible, 0, base, invisible, &nc, &ni) != SM_OK)
+            goto fin;
+        if (!est_vide(base) || c->th.passages > 0) {
+            c->html_utilise = 1;
+            *confusables += nc;
+            *invisibles += ni;
+        }
+    }
+    if (!c->html_utilise) {
+        chaine_liberer(base);
+        if (nettoyer_vers(texte, 0, base, invisible, confusables, invisibles) != SM_OK)
+            goto fin;
+    } else if (nettoyer_vers(texte, 0, &jetable, invisible, &rien, &rien) != SM_OK) {
+        goto fin;   /* partie texte écartée : seul son texte invisible encodé est gardé */
+    }
+    code = SM_OK;
+fin:
+    chaine_liberer(&jetable);
+    return code;
+}
+
+/* Formules d'injection dans un corps ; zone_visible : zone de son texte montré. */
+static void chercher_corps(Detection *d, const Corps *c, int zone_visible)
+{
+    chercher_zone(d, zone_visible, c->html_utilise ? c->th.visible : c->texte);
+    if (c->html_lu) {
+        chercher_zone(d, Z_CACHE, c->th.cache);
+        chercher_zone(d, Z_COMMENTAIRE, c->th.commentaires);
+        if (!(d->zones & ((1u << zone_visible) | (1u << Z_CACHE))))
+            chercher_zone(d, Z_MELE, c->th.complet);
+    }
+    if (c->html_utilise)
+        chercher_zone(d, Z_PARTIE_TEXTE, c->texte);
+}
+
+static int octets_blancs(const unsigned char *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (!est_blanc_texte((char)s[i]))
+            return 0;
+    return 1;
+}
+
+/* Messages transférés : ce qu'en tire extraction_nettoyer. */
+typedef struct {
+    Chaine    texte;             /* textes montrés, chacun après MIME_SEPARATEUR_TRANSFERE */
+    Detection d;                 /* formules trouvées dans leurs corps */
+    size_t    passages;          /* passages de texte caché retirés */
+    unsigned  raisons;
+    size_t    budget;            /* partagé avec le corps de l'e-mail */
+} Transferes;
+
+/* Relit la pièce message/rfc822 p comme un e-mail et fait passer son corps par l'étape 1
+ * (montre : son texte s'ajoute à tr->texte). Un message que mime_analyser ne lit pas en entier
+ * (sans en-têtes, limites) n'est pas montré : il compte comme un passage caché. */
+static int lire_transfere(const PieceJointe *p, int montre, Transferes *tr, Chaine *invisible,
+                          size_t *confusables, size_t *invisibles)
+{
+    if (p->donnees == NULL || p->taille == 0)
+        return SM_OK;
+    Email *m = NULL;
+    int code = mime_analyser(p->donnees, p->taille, &m);
+    if (code == SM_ERR_MEMOIRE)
+        return code;
+    if (code != SM_OK) {
+        email_liberer(m);              /* partiel (limites) ou NULL (sans en-têtes) */
+        if (!octets_blancs(p->donnees, p->taille)) {
+            tr->passages++;
+            tr->raisons |= R_TRANSFERE;
+        }
+        return SM_OK;
+    }
+    Arene *tmp = arene_creer(0);       /* une par message : la mémoire reste bornée */
+    if (tmp == NULL) {
+        email_liberer(m);
+        return SM_ERR_MEMOIRE;
+    }
+    Corps c;
+    Chaine base;
+    size_t nc = 0, ni = 0;
+    code = lire_corps(tmp, m->html, m->texte, &tr->budget, &c, &base, invisible, &nc, &ni);
+    if (code == SM_OK) {
+        tr->passages += (size_t)(c.th.passages > 0 ? c.th.passages : 0);
+        tr->raisons |= c.th.raisons;
+        chercher_corps(&tr->d, &c, Z_TRANSFERE);
+        if (montre && !est_vide(&base)) {
+            *confusables += nc;
+            *invisibles += ni;
+            if (tr->texte.taille > 0)
+                chaine_ajouter_texte(&tr->texte, "\n\n");
+            chaine_ajouter_texte(&tr->texte, MIME_SEPARATEUR_TRANSFERE "\n");
+            Chaine seul;
+            chaine_init(&seul);
+            joindre(&seul, &base);     /* sans ses blancs autour */
+            chaine_ajouter(&tr->texte, seul.donnees, seul.taille);
+            if (seul.echec)
+                tr->texte.echec = 1;
+            chaine_liberer(&seul);
+        }
+        if (tr->d.echec || tr->texte.echec)
+            code = SM_ERR_MEMOIRE;
+    }
+    chaine_liberer(&base);
+    arene_liberer(tmp);
+    email_liberer(m);
+    return code;
+}
+
+/* Les pièces message/rfc822, dans l'ordre. L'analyse MIME place les pièces d'un message
+ * transféré juste après lui, nommées « <son nom>/… » : celles-là (un message transféré dans un
+ * message transféré) sont lues mais pas montrées, comme dans texte_inclus. */
+static int lire_transferes(const Email *e, Transferes *tr, Chaine *invisible, size_t *confusables,
+                           size_t *invisibles)
+{
+    const char *conteneur = NULL;      /* dernier message transféré montré */
+    size_t lg_conteneur = 0;
+    size_t nb = e->pieces != NULL ? e->nb_pieces : 0;
+    for (size_t k = 0; k < nb; k++) {
+        const PieceJointe *p = &e->pieces[k];
+        const char *nom = p->nom != NULL ? p->nom : "";
+        int dedans = conteneur != NULL && strncmp(nom, conteneur, lg_conteneur) == 0
+                     && nom[lg_conteneur] == '/';
+        if (!dedans)
+            conteneur = NULL;
+        if (p->type_declare == NULL || strcmp(p->type_declare, "message/rfc822") != 0)
+            continue;
+        if (!dedans) {
+            conteneur = nom;
+            lg_conteneur = strlen(nom);
+        }
+        int code = lire_transfere(p, !dedans, tr, invisible, confusables, invisibles);
+        if (code != SM_OK)
+            return code;
+    }
+    return SM_OK;
+}
+
 /* Ajoute s au détail d (taille octets) s'il y tient en entier : jamais de caractère coupé. */
 static void detail_ajouter(char *d, size_t taille, const char *s)
 {
@@ -3348,45 +3517,34 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
     if (tmp == NULL)
         return SM_ERR_MEMOIRE;
     Detection d = { 0, NULL, 0 };
-    Chaine base, inclus, corps, invisible, jetable;
+    Chaine base, corps, invisible, jetable;
     chaine_init(&base);
-    chaine_init(&inclus);
     chaine_init(&corps);
     chaine_init(&invisible);     /* texte encodé en caractères invisibles, toutes zones */
     chaine_init(&jetable);
+    Transferes tr;
+    memset(&tr, 0, sizeof tr);
+    chaine_init(&tr.texte);
+    tr.budget = BUDGET_REGLES;
     size_t confusables = 0, invisibles = 0, rien = 0;
-    TexteHtml th;
-    memset(&th, 0, sizeof th);
+    Corps c;
+    memset(&c, 0, sizeof c);
     int code = SM_ERR_MEMOIRE;
 
-    /* 1. Texte de base : le HTML nettoyé s'il a du texte (visible ou caché), sinon la partie
-     *    texte. Un HTML dont tout le texte est caché ne la fait pas prendre : dans une capture
-     *    par la macro, c'est le rendu du même HTML par Outlook, texte caché compris. */
-    int html_utilise = 0;
-    if (e->html != NULL) {
-        if (analyser_corps_html(tmp, e->html, &th) != SM_OK)
-            goto fin;
-        size_t nc = 0, ni = 0;
-        if (nettoyer_vers(th.visible, 0, &base, &invisible, &nc, &ni) != SM_OK)
-            goto fin;
-        if (!est_vide(&base) || th.passages > 0) {
-            html_utilise = 1;
-            confusables += nc;
-            invisibles += ni;
-        }
-    }
-    if (!html_utilise) {
-        chaine_liberer(&base);
-        if (nettoyer_vers(e->texte, 0, &base, &invisible, &confusables, &invisibles) != SM_OK)
-            goto fin;
-    } else if (nettoyer_vers(e->texte, 0, &jetable, &invisible, &rien, &rien) != SM_OK) {
-        goto fin;   /* partie texte écartée : seul son texte invisible encodé est gardé */
-    }
-    if (nettoyer_vers(e->texte_inclus, 0, &inclus, &invisible, &confusables, &invisibles) != SM_OK)
+    /* 1. Texte de base (lire_corps), puis celui des messages transférés : chaque pièce
+     *    message/rfc822 est relue comme l'e-mail (HTML préféré, texte caché retiré). Le
+     *    texte_inclus de l'analyse MIME (partie texte préférée, HTML converti avec son texte
+     *    caché) n'est pas montré ; il reste cherché (zone « message transféré »). */
+    if (lire_corps(tmp, e->html, e->texte, &tr.budget, &c, &base, &invisible, &confusables,
+                   &invisibles) != SM_OK)
+        goto fin;
+    if (lire_transferes(e, &tr, &invisible, &confusables, &invisibles) != SM_OK)
+        goto fin;
+    if (nettoyer_vers(e->texte_inclus, 0, &jetable, &invisible, &rien, &rien) != SM_OK)
         goto fin;
     joindre(&corps, &base);
-    joindre(&corps, &inclus);
-    if (corps.echec || (out->texte = chaine_vers_arene(&corps, a)) == NULL)
+    joindre(&corps, &tr.texte);
+    if (corps.echec || tr.texte.echec || (out->texte = chaine_vers_arene(&corps, a)) == NULL)
         goto fin;
 
     /* 2. Objet et noms de pièces jointes, sur une ligne. */
@@ -3403,16 +3561,13 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
                 goto fin;
     }
 
-    /* 3. Formules d'injection, zone par zone. */
-    chercher_zone(&d, Z_VISIBLE, html_utilise ? th.visible : e->texte);
-    if (e->html != NULL) {
-        chercher_zone(&d, Z_CACHE, th.cache);
-        chercher_zone(&d, Z_COMMENTAIRE, th.commentaires);
-        if (!(d.zones & ((1u << Z_VISIBLE) | (1u << Z_CACHE))))
-            chercher_zone(&d, Z_MELE, th.complet);
-    }
-    if (html_utilise)
-        chercher_zone(&d, Z_PARTIE_TEXTE, e->texte);
+    /* 3. Formules d'injection, zone par zone (celles des messages transférés, cherchées à
+     *    l'étape 1, viennent après celles du corps). */
+    chercher_corps(&d, &c, Z_VISIBLE);
+    d.zones |= tr.d.zones;
+    if (d.formule == NULL)
+        d.formule = tr.d.formule;
+    d.echec |= tr.d.echec;
     chercher_zone(&d, Z_TRANSFERE, e->texte_inclus);
     chercher_zone(&d, Z_OBJET, e->objet);
     for (size_t k = 0; k < out->nb_pieces; k++)
@@ -3423,7 +3578,8 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
     if (d.echec)
         goto fin;
 
-    out->texte_cache_retire = th.passages;
+    out->texte_cache_retire = borne_int((size_t)(c.th.passages > 0 ? c.th.passages : 0)
+                                        + tr.passages);
     for (int z = 0; z < NB_ZONES; z++)
         out->injection += (d.zones >> z) & 1;
     out->formule = d.formule;
@@ -3434,14 +3590,14 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
     code = SM_OK;
     if (alertes != NULL) {
         size_t avant = alertes->nb;
-        if (signaler(alertes, out, th.raisons, d.zones) != SM_OK) {
+        if (signaler(alertes, out, c.th.raisons | tr.raisons, d.zones) != SM_OK) {
             alertes->nb = avant;
             code = SM_ERR_MEMOIRE;
         }
     }
 fin:
     chaine_liberer(&base);
-    chaine_liberer(&inclus);
+    chaine_liberer(&tr.texte);
     chaine_liberer(&corps);
     chaine_liberer(&invisible);
     chaine_liberer(&jetable);
