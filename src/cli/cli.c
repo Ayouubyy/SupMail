@@ -434,6 +434,38 @@ static int cmd_afficher(const char *donnees, long long id, FILE *sortie, FILE *e
 
 /* ---- analyser ---- */
 
+/* Copie superficielle de e pour email_resumer, dont chaque champ d'une seule ligne venu de l'e-mail
+ * (identifiant, nom et adresse de l'expéditeur, domaine, objet, nom et type des pièces) est nettoyé
+ * sur une ligne (terminal.h, options 0) : un saut de ligne décodé d'un mot encodé RFC 2047 ou d'un
+ * paramètre RFC 2231 ne fabrique pas de fausse ligne « cle: valeur ». Le corps n'est résumé que
+ * jusqu'à sa première fin de ligne. SM_OK ou SM_ERR_MEMOIRE (copies dans a). */
+static int email_une_ligne(Arene *a, const Email *e, Email *copie)
+{
+    *copie = *e;
+    copie->message_id = terminal_texte(a, e->message_id, 0);
+    copie->de_nom = terminal_texte(a, e->de_nom, 0);
+    copie->de_adresse = terminal_texte(a, e->de_adresse, 0);
+    copie->domaine = terminal_texte(a, e->domaine, 0);
+    copie->objet = terminal_texte(a, e->objet, 0);
+    if (copie->message_id == NULL || copie->de_nom == NULL || copie->de_adresse == NULL
+        || copie->domaine == NULL || copie->objet == NULL)
+        return SM_ERR_MEMOIRE;
+    if (e->pieces == NULL || e->nb_pieces == 0)
+        return SM_OK;
+    PieceJointe *p = arene_alloc_tableau(a, e->nb_pieces, sizeof *p);
+    if (p == NULL)
+        return SM_ERR_MEMOIRE;
+    for (size_t k = 0; k < e->nb_pieces; k++) {
+        p[k] = e->pieces[k];
+        p[k].nom = terminal_texte(a, e->pieces[k].nom, 0);
+        p[k].type_declare = terminal_texte(a, e->pieces[k].type_declare, 0);
+        if (p[k].nom == NULL || p[k].type_declare == NULL)
+            return SM_ERR_MEMOIRE;
+    }
+    copie->pieces = p;
+    return SM_OK;
+}
+
 static int cmd_analyser(const char *fichier, FILE *sortie, FILE *erreurs)
 {
     unsigned char *octets = NULL;
@@ -446,18 +478,25 @@ static int cmd_analyser(const char *fichier, FILE *sortie, FILE *erreurs)
     Email *e = NULL;
     code = mime_analyser(octets, taille, &e);
     free(octets);
-    Chaine resume;
+    Arene *a = arene_creer(0);
+    Email propre_email;
+    int ok = a != NULL && (e == NULL || email_une_ligne(a, e, &propre_email) == SM_OK);
+    Chaine resume, propre;
     chaine_init(&resume);
-    email_resumer(e, code, &resume);
-    Chaine propre;
     chaine_init(&propre);
-    if (terminal_nettoyer(&propre, resume.donnees, resume.taille, TERMINAL_LIGNES) == SM_OK)
+    if (ok) {
+        email_resumer(e != NULL ? &propre_email : NULL, code, &resume);
+        /* Puis tout le résumé : contrôles et séquences d'échappement du début du corps. */
+        ok = terminal_nettoyer(&propre, resume.donnees, resume.taille, TERMINAL_LIGNES) == SM_OK;
+    }
+    if (ok)
         fputs(propre.donnees, sortie);
     else
         fputs("Erreur : m\xC3\xA9moire insuffisante.\n", erreurs);
     chaine_liberer(&propre);
     fprintf(sortie, "entetes: %zu\n", e ? e->entetes.nb : (size_t)0);
     chaine_liberer(&resume);
+    arene_liberer(a);
     email_liberer(e);
     return 0;
 }

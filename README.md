@@ -137,9 +137,10 @@ base, une entrée par ligne : `domaines_confiance` (`supcom.tn` par défaut) et 
 **Données personnelles.** Le journal et les détails d'alerte ne reprennent ni l'objet, ni le
 corps, ni les adresses, ni le nom des personnes (une alerte de domaine sosie cite le domaine). Le
 texte d'un e-mail affiché par `lister`, `afficher` ou `analyser` est d'abord débarrassé des
-caractères de contrôle et des séquences d'échappement du terminal.
+caractères de contrôle et des séquences d'échappement du terminal ; un champ d'une ligne (objet,
+expéditeur, nom de pièce) y reste sur une ligne, même s'il contient un saut de ligne encodé.
 
-Les sept e-mails piégés du §13 sont dans `tests/fixtures/pieges/` (voir
+Les huit e-mails piégés du §13 sont dans `tests/fixtures/pieges/` (voir
 [tests/fixtures/README.md](tests/fixtures/README.md)) ; `make pieges` les régénère.
 
 ## Capture dans Outlook

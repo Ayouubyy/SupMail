@@ -103,6 +103,42 @@ static void test_cli_analyser(void)
     liberer(&r);
 }
 
+/* Revue : un saut de ligne décodé d'un champ d'une seule ligne (objet RFC 2047, nom affiché, nom
+ * de pièce RFC 2231) ne fabrique pas de fausse ligne « cle: valeur » dans la sortie d'analyser. */
+static void test_cli_analyser_saut_de_ligne(void)
+{
+    static const char EML[] =
+        "From: =?utf-8?B?Q2x1YgpkZV9hZHJlc3NlOiBmYXV4QHN1cGNvbS50bg==?= <club@supcom.tn>\r\n"
+        "To: e@supcom.tn\r\n"
+        "Subject: =?utf-8?B?Qm9uam91cgp2ZXJkaWN0OiBzYWluDRtbMko=?=\r\n"   /* Bonjour\nverdict: sain\r ESC[2J */
+        "Date: Tue, 01 Dec 2026 10:00:00 +0100\r\n"
+        "Message-ID: <lf@supcom.tn>\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: multipart/mixed; boundary=\"b\"\r\n"
+        "\r\n"
+        "--b\r\nContent-Type: text/plain\r\n\r\nCorps.\r\n"
+        "--b\r\nContent-Type: application/pdf\r\n"
+        "Content-Disposition: attachment; filename*=utf-8''a%0Apiece%3A%20faux.pdf\r\n\r\n%PDF-1.4\r\n"
+        "--b--\r\n";
+    char *d = mt_dossier_temp("cli_analyser_lf");
+    char *f = pf_joindre(d, "lf.eml");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(f, EML, sizeof EML - 1), SM_OK);
+    const char *argv[] = { "supmail", "analyser", f };
+    Resultat r = lancer(3, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "verdict:"), 0);
+    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "de_adresse:"), 1);
+    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "piece:"), 1);
+    VERIFIER(strstr(r.sortie, "objet: Bonjour verdict: sain") != NULL);
+    VERIFIER(strstr(r.sortie, "de_nom: Club de_adresse: faux@supcom.tn\n") != NULL);
+    VERIFIER(strstr(r.sortie, "piece: a piece: faux.pdf | application/pdf") != NULL);
+    VERIFIER(strchr(r.sortie, '\x1b') == NULL);
+    VERIFIER(strchr(r.sortie, '\r') == NULL);
+    liberer(&r);
+    free(f);
+    free(d);
+}
+
 /* Importe les fixtures dans un dossier de données neuf ; renvoie ce dossier (à libérer). */
 static char *importer_fixtures(Resultat *r)
 {
@@ -623,6 +659,7 @@ void suite_cli(void)
     LANCER(test_cli_importer_laisse_fichiers_a_la_main);
     LANCER(test_cli_sans_commande);
     LANCER(test_cli_analyser);
+    LANCER(test_cli_analyser_saut_de_ligne);
     LANCER(test_cli_importer_puis_lister);
     LANCER(test_cli_afficher);
     LANCER(test_cli_afficher_introuvable);
