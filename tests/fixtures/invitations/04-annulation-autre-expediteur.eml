@@ -1,0 +1,37 @@
+Received: from mail-wr1-f41.google.com (mail-wr1-f41.google.com [209.85.221.41])
+ by mx.supcom.tn; Sat, 5 Dec 2026 21:40:12 +0000
+From: Camarade de promo <camarade.de.promo@gmail.com>
+To: etudiants@supcom.tn
+Subject: =?UTF-8?Q?Annul=C3=A9_=3A_examen_de_traitement_du_signal?=
+Date: Sat, 5 Dec 2026 22:40:05 +0100
+Message-ID: <CAF0c4mArAdE+pRoMo@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="000000000000a1b2c3d4e5f60708"
+
+--000000000000a1b2c3d4e5f60708
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: 8bit
+
+Salut, l'examen de traitement du signal est annulé, ouvrez l'invitation jointe.
+
+--000000000000a1b2c3d4e5f60708
+Content-Type: text/calendar; charset="UTF-8"; method=CANCEL; name="annulation.ics"
+Content-Disposition: attachment; filename="annulation.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+METHOD:CANCEL
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+BEGIN:VEVENT
+ORGANIZER:mailto:dep.signaux@supcom.tn
+UID:040000008200E00074C5B7101A82E00800000000D0C1B2A3F4E5DC010000000000000000
+ 10000000AB12CD34EF56AB78CD90EF12AB34CD56
+SUMMARY:Examen de traitement du signal
+DTSTART:20261216T080000Z
+STATUS:CANCELLED
+SEQUENCE:5
+END:VEVENT
+END:VCALENDAR
+
+--000000000000a1b2c3d4e5f60708--

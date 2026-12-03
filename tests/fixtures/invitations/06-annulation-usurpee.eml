@@ -1,0 +1,43 @@
+Received: from vps-4411.hebergeur.example (198.51.100.23) by mx.supcom.tn; Tue, 8 Dec 2026 06:12:40 +0000
+From: =?iso-8859-1?Q?D=E9partement_Signaux_et_Syst=E8mes?= <dep.signaux@supcom.tn>
+To: etudiants@supcom.tn
+Subject: =?utf-8?Q?Annul=C3=A9_=3A_examen_de_traitement_du_signal_=28nouveau_planning=29?=
+Date: Tue, 8 Dec 2026 06:12:31 +0000
+Message-ID: <usurpation-annulation-20261208@vps-4411.hebergeur.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_usurpe_0001"
+
+--=_usurpe_0001
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+L'examen de traitement du signal est annulé. Le nouveau planning est joint.
+
+--=_usurpe_0001
+Content-Type: text/calendar; charset=utf-8; method=CANCEL; name="annulation.ics"
+Content-Disposition: attachment; filename="annulation.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+METHOD:CANCEL
+VERSION:2.0
+BEGIN:VEVENT
+UID:040000008200E00074C5B7101A82E00800000000D0C1B2A3F4E5DC010000000000000000
+ 10000000AB12CD34EF56AB78CD90EF12AB34CD56
+DTSTART:20261216T080000Z
+STATUS:CANCELLED
+SEQUENCE:9
+END:VEVENT
+END:VCALENDAR
+
+--=_usurpe_0001
+Content-Type: application/octet-stream; name="planning.pdf.exe"
+Content-Disposition: attachment; filename="planning.pdf.exe"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAgAAAAA==
+
+--=_usurpe_0001--
