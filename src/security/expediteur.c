@@ -138,49 +138,107 @@ static int est_echec(const char *resultat)
     return strcmp(resultat, "fail") == 0 || strcmp(resultat, "hardfail") == 0;
 }
 
-/* Note le résultat du mot courant dans champ, selon la règle de expediteur_lire_authentification.
- * Un résultat qui n'est pas un mot-clé (lettres, chiffres, tiret ; 15 caractères au plus) est ignoré. */
-static void noter_resultat(const Lexeur *lx, char champ[16], int pass_l_emporte)
+/* Lit le résultat du mot courant dans res : mot-clé en minuscules (lettres, chiffres, tiret ;
+ * 15 caractères au plus), "" sinon. */
+static void lire_resultat(const Lexeur *lx, char res[16])
 {
+    res[0] = '\0';
     if (lx->type != J_MOT || lx->lg == 0 || lx->lg > 15)
         return;
-    char res[16];
     for (size_t i = 0; i < lx->lg; i++) {
         char c = minuscule(lx->debut[i]);
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) {
+            res[0] = '\0';
             return;
+        }
         res[i] = c;
     }
     res[lx->lg] = '\0';
+}
+
+/* Note res dans champ, selon la règle de expediteur_lire_authentification. */
+static void noter_resultat(const char res[16], char champ[16], int pass_l_emporte)
+{
+    if (res[0] == '\0')
+        return;
     int remplacer = champ[0] == '\0'
                  || (pass_l_emporte && strcmp(res, "pass") == 0)
                  || (!pass_l_emporte && est_echec(res));
     if (remplacer)
-        memcpy(champ, res, lx->lg + 1);
+        memcpy(champ, res, strlen(res) + 1);
 }
 
-void expediteur_lire_authentification(const char *valeur, ResultatExpediteur *r)
+/* Alignement sur les domaines de confiance, calculé pendant la lecture du champ. */
+typedef struct {
+    const ConfigExpediteur *c;
+    int spf_aligne;    /* spf=pass avec smtp.mailfrom sous un domaine de confiance */
+    int dkim_aligne;   /* dkim=pass avec header.d (ou header.i) sous un domaine de confiance */
+} Alignement;
+
+/* Valeur de propriété la plus longue examinée : partie locale (64) + « @ » + domaine (253). */
+#define PROPRIETE_MAX 320
+
+/* La valeur de propriété courante (mot ou chaîne entre guillemets) désigne-t-elle un domaine de
+ * confiance ? Le domaine est ce qui suit le dernier « @ » (smtp.mailfrom=x@d, header.i=@d), ou la
+ * valeur entière (header.d=d). Une valeur trop longue ne compte pas. */
+static int propriete_de_confiance(const Lexeur *lx, const ConfigExpediteur *c)
 {
-    r->spf[0] = r->dkim[0] = r->dmarc[0] = '\0';
+    char v[PROPRIETE_MAX + 1];
+    size_t n = 0;
+    if (lx->type == J_MOT) {
+        if (lx->lg > PROPRIETE_MAX)
+            return 0;
+        memcpy(v, lx->debut, lx->lg);
+        n = lx->lg;
+    } else if (lx->type == J_CHAINE) {
+        /* Entre le guillemet ouvrant et lx->p (après le fermant, s'il y en a un). */
+        const char *q = lx->debut + 1, *fin = lx->p;
+        if (fin > q && fin[-1] == '"')
+            fin--;
+        while (q < fin) {
+            if (*q == '\\' && q + 1 < fin)
+                q++;
+            if (n == PROPRIETE_MAX)
+                return 0;
+            v[n++] = *q++;
+        }
+    } else {
+        return 0;
+    }
+    v[n] = '\0';
+    const char *dom = strrchr(v, '@');
+    return expediteur_domaine_confiance(dom != NULL ? dom + 1 : v, c);
+}
+
+/* Lecture du champ ; al (peut être NULL) reçoit l'alignement. */
+static void lire_authentification(const char *valeur, ResultatExpediteur *r, Alignement *al)
+{
+    r->spf[0] = r->dkim[0] = r->dmarc[0] = r->compauth[0] = '\0';
     if (valeur == NULL)
         return;
 
     /* La valeur est une suite de segments séparés par « ; ». Le premier est l'authserv-id (avec
      * sa version éventuelle), sauf s'il commence par « méthode = » (forme d'Exchange Online).
      * Chaque segment suivant commence par « méthode [/ version] = résultat », puis viennent la
-     * raison et les propriétés, ignorées. */
+     * raison et les propriétés « type.propriété = valeur » ; seules smtp.mailfrom (SPF) et
+     * header.d, header.i (DKIM) d'un résultat « pass » sont lues, pour l'alignement. */
+    enum { M_AUTRE, M_SPF, M_DKIM } methode;
     Lexeur lx = { valeur, J_FIN, valeur, 0 };
     jeton_suivant(&lx);
     while (lx.type != J_FIN) {
+        char res[16] = "";
+        methode = M_AUTRE;
         if (lx.type == J_MOT) {
             char *champ = NULL;
             int pass_l_emporte = 0;
             if (mot_egal(&lx, "spf"))
-                champ = r->spf;
+                champ = r->spf, methode = M_SPF;
             else if (mot_egal(&lx, "dkim"))
-                champ = r->dkim, pass_l_emporte = 1;
+                champ = r->dkim, pass_l_emporte = 1, methode = M_DKIM;
             else if (mot_egal(&lx, "dmarc"))
                 champ = r->dmarc;
+            else if (mot_egal(&lx, "compauth"))
+                champ = r->compauth;
             jeton_suivant(&lx);
             if (lx.type == J_BARRE) {          /* version de la méthode */
                 jeton_suivant(&lx);
@@ -189,16 +247,37 @@ void expediteur_lire_authentification(const char *valeur, ResultatExpediteur *r)
             }
             if (lx.type == J_EGAL) {
                 jeton_suivant(&lx);
-                if (champ != NULL)
-                    noter_resultat(&lx, champ, pass_l_emporte);
+                if (champ != NULL) {
+                    lire_resultat(&lx, res);
+                    noter_resultat(res, champ, pass_l_emporte);
+                }
             }
         }
-        /* Reste du segment. */
-        while (lx.type != J_FIN && lx.type != J_POINT_VIRGULE)
+        /* Reste du segment : raison et propriétés. */
+        int passe = strcmp(res, "pass") == 0;
+        while (lx.type != J_FIN && lx.type != J_POINT_VIRGULE) {
+            int propriete = al != NULL && passe && lx.type == J_MOT
+                && ((methode == M_SPF && mot_egal(&lx, "smtp.mailfrom"))
+                    || (methode == M_DKIM && (mot_egal(&lx, "header.d") || mot_egal(&lx, "header.i"))));
             jeton_suivant(&lx);
+            if (propriete && lx.type == J_EGAL) {
+                jeton_suivant(&lx);
+                if (propriete_de_confiance(&lx, al->c)) {
+                    if (methode == M_SPF)
+                        al->spf_aligne = 1;
+                    else
+                        al->dkim_aligne = 1;
+                }
+            }
+        }
         if (lx.type == J_POINT_VIRGULE)
             jeton_suivant(&lx);
     }
+}
+
+void expediteur_lire_authentification(const char *valeur, ResultatExpediteur *r)
+{
+    lire_authentification(valeur, r, NULL);
 }
 
 /* ======================================================================================
@@ -1171,6 +1250,7 @@ typedef struct {
     ListeAlertes           *alertes;          /* NULL : résultat seul */
     size_t                  premiere_alerte;  /* rang de la première alerte posée par cet appel */
     size_t                  nb_adresses;
+    int                     confiance_vue;    /* une adresse du From est d'un domaine de confiance */
 } Verification;
 
 static int alerter(ListeAlertes *l, const char *regle, Gravite g, const char *detail)
@@ -1215,8 +1295,10 @@ static int deja_signale(const Verification *v, const char *regle, const char *de
 
 static int examiner_adresse(Verification *v, const Adresse *adr)
 {
-    if (expediteur_domaine_confiance(adr->domaine, v->c))
+    if (expediteur_domaine_confiance(adr->domaine, v->c)) {
+        v->confiance_vue = 1;
         return SM_OK;
+    }
     int s = expediteur_domaine_sosie(adr->domaine, v->c, NULL);
     if (s < 0)
         return SM_ERR_MEMOIRE;
@@ -1354,12 +1436,15 @@ int expediteur_verifier(const Email *e, const ConfigExpediteur *c, ResultatExped
     }
 
     /* Le champ le plus haut est celui du dernier serveur de réception. */
-    expediteur_lire_authentification(entetes_trouver(&e->entetes, "Authentication-Results"), r);
+    const char *ar = entetes_trouver(&e->entetes, "Authentication-Results");
+    Alignement al = { c, 0, 0 };
+    lire_authentification(ar, r, &al);
 
     int code = SM_OK;
     int dmarc_passe = strcmp(r->dmarc, "pass") == 0;
+    int from_confiance = expediteur_domaine_confiance(e->domaine, c);
     if (est_echec(r->dmarc)) {
-        if (expediteur_domaine_confiance(e->domaine, c))
+        if (from_confiance)
             code = alerter(alertes, "dmarc_echec", GRAV_HAUTE,
                            "DMARC en \xC3\xA9" "chec pour un domaine de confiance");
         else
@@ -1372,6 +1457,24 @@ int expediteur_verifier(const Email *e, const ConfigExpediteur *c, ResultatExped
     if (code != SM_OK)
         return code;
 
-    Verification v = { c, r, alertes, alertes != NULL ? alertes->nb : 0, 0 };
-    return verifier_from(e, &v);
+    Verification v = { c, r, alertes, alertes != NULL ? alertes->nb : 0, 0, from_confiance };
+    code = verifier_from(e, &v);
+    if (code != SM_OK)
+        return code;
+
+    /* Usurpation d'un domaine de confiance (règle R5) : un From de confiance que DMARC ne valide
+     * pas (none, temperror, permerror… ; un échec a déjà levé dmarc_echec haute) est une
+     * usurpation si Exchange l'a jugé ainsi (compauth=fail), ou si ni SPF ni DKIM ne passent pour
+     * un domaine de confiance. Sans champ Authentication-Results (fichier importé, en-têtes
+     * synthétiques de la macro), rien n'est signalé. */
+    if (ar != NULL && v.confiance_vue && !dmarc_passe && !(est_echec(r->dmarc) && from_confiance)) {
+        int compauth_echec = strcmp(r->compauth, "fail") == 0;
+        if (compauth_echec || (!al.spf_aligne && !al.dkim_aligne)) {
+            r->usurpation = 1;
+            code = alerter(alertes, "usurpation", GRAV_HAUTE, compauth_echec
+                ? "domaine de confiance usurp\xC3\xA9 (compauth=fail)"
+                : "domaine de confiance sans SPF ni DKIM align\xC3\xA9s");
+        }
+    }
+    return code;
 }

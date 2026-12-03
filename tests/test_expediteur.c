@@ -8,6 +8,7 @@
 #include "security/rapport.h"
 #include "util/erreurs.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -216,7 +217,7 @@ static void test_auth_plusieurs_resultats(void)
     VERIFIER_EGAL_TEXTE(r.dmarc, "fail");
     lire_auth("mx; spf=softfail; spf=pass", &r);
     VERIFIER_EGAL_TEXTE(r.spf, "softfail");
-    /* Seul le premier methodspec d'un segment compte ; arc, compauth… sont ignorés. */
+    /* Seul le premier methodspec d'un segment compte ; arc… est ignoré. */
     lire_auth("mx; arc=pass; spf=pass dmarc=fail; smtp.spf=fail", &r);
     VERIFIER_EGAL_TEXTE(r.spf, "pass");
     VERIFIER_EGAL_TEXTE(r.dmarc, "");
@@ -345,13 +346,23 @@ static void test_auth_gravites(void)
     VERIFIER(a != NULL && a->gravite == GRAV_HAUTE);
     alertes_liberer(&l);
 
-    /* SPF et DKIM en échec sans DMARC : deux alertes moyennes. */
+    /* SPF et DKIM en échec sans DMARC : deux alertes moyennes ; le domaine du From est de
+     * confiance et rien n'est aligné : usurpation haute en plus (R5). */
     verifier_eml("Authentication-Results: mx; spf=fail; dkim=fail\r\n"
                  "From: <x@supcom.tn>\r\n" SUITE_ENTETES, &r, &l);
     a = alerte(&l, "spf_echec");
     VERIFIER(a != NULL && a->gravite == GRAV_MOYENNE);
     a = alerte(&l, "dkim_echec");
     VERIFIER(a != NULL && a->gravite == GRAV_MOYENNE);
+    a = alerte(&l, "usurpation");
+    VERIFIER(a != NULL && a->gravite == GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(l.nb, 3);
+    alertes_liberer(&l);
+    /* Même chose pour un domaine extérieur : les deux alertes moyennes seules. */
+    verifier_eml("Authentication-Results: mx; spf=fail; dkim=fail\r\n"
+                 "From: <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER(alerte(&l, "spf_echec") != NULL);
+    VERIFIER(alerte(&l, "dkim_echec") != NULL);
     VERIFIER_EGAL_ENTIER(l.nb, 2);
     alertes_liberer(&l);
 
@@ -375,6 +386,119 @@ static void test_auth_gravites(void)
     VERIFIER_EGAL_TEXTE(r.dkim, "temperror");
     VERIFIER_EGAL_TEXTE(r.dmarc, "permerror");
     VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+}
+
+static void test_auth_compauth(void)
+{
+    ResultatExpediteur r;
+    lire_auth("spf=pass (sender IP is 203.0.113.9) smtp.mailfrom=evil.example; dkim=none (message "
+              "not signed) header.d=none;dmarc=none action=none header.from=supcom.tn;compauth=fail "
+              "reason=001", &r);
+    VERIFIER_EGAL_TEXTE(r.spf, "pass");
+    VERIFIER_EGAL_TEXTE(r.dkim, "none");
+    VERIFIER_EGAL_TEXTE(r.dmarc, "none");
+    VERIFIER_EGAL_TEXTE(r.compauth, "fail");
+    lire_auth("mx; spf=pass", &r);
+    VERIFIER_EGAL_TEXTE(r.compauth, "");
+    lire_auth(NULL, &r);
+    VERIFIER_EGAL_TEXTE(r.compauth, "");
+}
+
+/* Vérifie « Authentication-Results: <ar> » suivi de « From: <from> » ; renvoie la gravité de
+ * l'alerte usurpation (0 sans alerte). */
+static int usurpation(const char *ar, const char *from)
+{
+    char eml[1024];
+    if (ar != NULL)
+        snprintf(eml, sizeof eml, "Authentication-Results: %s\r\nFrom: %s\r\n" SUITE_ENTETES, ar, from);
+    else
+        snprintf(eml, sizeof eml, "From: %s\r\n" SUITE_ENTETES, from);
+    ResultatExpediteur r;
+    ListeAlertes l;
+    verifier_eml(eml, &r, &l);
+    const AlerteSecu *a = alerte(&l, "usurpation");
+    int g = a != NULL ? (int)a->gravite : 0;
+    VERIFIER_EGAL_ENTIER(r.usurpation, g != 0);
+    if (a != NULL) {
+        VERIFIER_EGAL_TEXTE(a->couche, "expediteur");
+        VERIFIER(strstr(a->detail, "colarit") == NULL && strstr(a->detail, "evil") == NULL);
+    }
+    alertes_liberer(&l);
+    return g;
+}
+
+static void test_usurpation_domaine_de_confiance(void)
+{
+    const char *scolarite = "\"Scolarit\xC3\xA9 SUP'COM\" <scolarite@supcom.tn>";
+    /* En-tête exact de la revue : SPF passe pour le domaine de l'attaquant, pas de DKIM, pas de
+     * DMARC publié, compauth=fail. */
+    VERIFIER_EGAL_ENTIER(usurpation(
+        "spf=pass (sender IP is 203.0.113.9) smtp.mailfrom=evil.example; dkim=none (message not "
+        "signed) header.d=none;dmarc=none action=none header.from=supcom.tn;compauth=fail reason=001",
+        scolarite), GRAV_HAUTE);
+    /* DMARC temperror ou permerror, rien d'aligné. */
+    VERIFIER_EGAL_ENTIER(usurpation("spf=softfail smtp.mailfrom=evil.example; dmarc=temperror "
+                                    "header.from=supcom.tn", scolarite), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=evil.example; dkim=pass "
+                                    "header.d=evil.example; dmarc=permerror", scolarite), GRAV_HAUTE);
+    /* compauth=fail l'emporte sur un SPF aligné. */
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=supcom.tn; dmarc=none; compauth=fail",
+                                    scolarite), GRAV_HAUTE);
+    /* Résultats alignés seulement dans un commentaire, pour une autre méthode, ou en échec. */
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass (smtp.mailfrom=supcom.tn) smtp.mailfrom=evil.example; "
+                                    "dmarc=none", scolarite), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(usurpation("spf=fail smtp.mailfrom=supcom.tn; dkim=pass header.d=evil.example; "
+                                    "dmarc=none", scolarite), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(usurpation("dkim=fail header.d=supcom.tn; dkim=pass header.d=evil.example; "
+                                    "dmarc=none", scolarite), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.helo=supcom.tn smtp.mailfrom=evil.example; dmarc=none",
+                                    scolarite), GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(usurpation("dkim=pass header.d=supcom.tn.evil.example; dmarc=none", scolarite),
+                         GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(usurpation("dkim=pass header.d=supc0m.tn; dmarc=none", scolarite), GRAV_HAUTE);
+    /* Champ sans aucun résultat : rien n'est aligné. */
+    VERIFIER_EGAL_ENTIER(usurpation("mx.example.org; none", scolarite), GRAV_HAUTE);
+    /* Sous-domaine de confiance dans le From. */
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=evil.example; dmarc=none", "<x@etud.supcom.tn>"),
+                         GRAV_HAUTE);
+
+    /* Pas d'usurpation : SPF ou DKIM passe pour un domaine de confiance (sous-domaine compris),
+     * DMARC passe, ou il n'y a pas de champ du tout. */
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass (sender IP is 10.0.0.5) smtp.mailfrom=supcom.tn; "
+                                    "dkim=none; dmarc=none action=none header.from=supcom.tn;"
+                                    "compauth=pass reason=100", scolarite), 0);
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=bounces@etud.supcom.tn; dmarc=none",
+                                    scolarite), 0);
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=\"x@SUPCOM.TN\"; dmarc=temperror", scolarite), 0);
+    VERIFIER_EGAL_ENTIER(usurpation("spf=fail smtp.mailfrom=evil.example; dkim=pass header.d=supcom.tn; "
+                                    "dmarc=none", scolarite), 0);
+    VERIFIER_EGAL_ENTIER(usurpation("mx.google.com; dkim=pass header.i=@supcom.tn header.s=s1; "
+                                    "spf=neutral smtp.mailfrom=x@evil.example", scolarite), 0);
+    VERIFIER_EGAL_ENTIER(usurpation("dkim=pass header.d=evil.example; dkim=pass header.d=supcom.tn; "
+                                    "dmarc=none", scolarite), 0);
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=evil.example; dmarc=pass header.from=supcom.tn",
+                                    scolarite), 0);
+    VERIFIER_EGAL_ENTIER(usurpation(NULL, scolarite), 0);
+    /* DMARC en échec : dmarc_echec haute suffit, pas d'alerte de plus. */
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=evil.example; dmarc=fail", scolarite), 0);
+    /* Domaine extérieur : la règle ne s'applique pas. */
+    VERIFIER_EGAL_ENTIER(usurpation("spf=pass smtp.mailfrom=evil.example; dmarc=none; compauth=fail",
+                                    "Ami <ami@gmail.com>"), 0);
+
+    /* Seul le champ le plus haut compte, même pour l'alignement. */
+    ResultatExpediteur r;
+    ListeAlertes l;
+    verifier_eml("Authentication-Results: spf=pass smtp.mailfrom=evil.example; dmarc=none\r\n"
+                 "Authentication-Results: spf=pass smtp.mailfrom=supcom.tn; dkim=pass header.d=supcom.tn\r\n"
+                 "From: <scolarite@supcom.tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.usurpation, 1);
+    alertes_liberer(&l);
+    /* Deuxième adresse du From de confiance : la règle s'applique aussi. */
+    verifier_eml("Authentication-Results: spf=pass smtp.mailfrom=evil.example; dmarc=none\r\n"
+                 "From: <a@gmail.com>, <scolarite@supcom.tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.usurpation, 1);
+    VERIFIER(alerte(&l, "from_multiple") != NULL);
     alertes_liberer(&l);
 }
 
@@ -1139,6 +1263,8 @@ void suite_expediteur(void)
     LANCER(test_auth_champ_le_plus_haut);
     LANCER(test_auth_champ_plie);
     LANCER(test_auth_gravites);
+    LANCER(test_auth_compauth);
+    LANCER(test_usurpation_domaine_de_confiance);
     LANCER(test_auth_absent);
     LANCER(test_domaine_confiance);
     LANCER(test_sosie_signales);

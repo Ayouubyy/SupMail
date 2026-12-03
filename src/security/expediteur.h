@@ -2,11 +2,16 @@
  * expediteur.h — vérification de l'expéditeur (cahier des charges §7.4), couche "expediteur".
  *
  * Trois contrôles :
- *   1. Authentication-Results (RFC 8601) : résultats SPF, DKIM et DMARC. Seul le champ le plus haut
- *      compte, celui qu'a ajouté le dernier serveur de réception (Exchange Online) ; ceux du dessous
- *      ont pu être écrits par l'expéditeur. Exchange Online n'écrit pas d'authserv-id : la forme
- *      « spf=pass …; dkim=… » sans identifiant est donc acceptée. Pas de champ (en-têtes
- *      synthétiques de la macro, courrier interne) = pas d'information, jamais un échec.
+ *   1. Authentication-Results (RFC 8601) : résultats SPF, DKIM, DMARC et compauth (Exchange). Seul
+ *      le champ le plus haut compte, celui qu'a ajouté le dernier serveur de réception (Exchange
+ *      Online) ; ceux du dessous ont pu être écrits par l'expéditeur. Exchange Online n'écrit pas
+ *      d'authserv-id : la forme « spf=pass …; dkim=… » sans identifiant est donc acceptée. Pas de
+ *      champ (en-têtes synthétiques de la macro, courrier interne, fichier importé) = pas
+ *      d'information, jamais un échec. Les propriétés smtp.mailfrom (SPF) et header.d / header.i
+ *      (DKIM) d'un résultat « pass » disent si l'authentification est alignée sur un domaine de
+ *      confiance : un From de confiance que DMARC ne valide pas (none, temperror…) n'est accepté
+ *      que si SPF ou DKIM passe ainsi pour un domaine de confiance, et si compauth n'est pas
+ *      « fail » (règle usurpation).
  *   2. Domaines sosies : un domaine qui n'est pas de confiance mais en imite un. Les deux domaines
  *      sont d'abord ramenés à un « squelette » : labels « xn-- » décodés (Punycode), points IDNA
  *      (。．｡) changés en points, pleine chasse, lettres mathématiques, entourées, en exposant,
@@ -43,6 +48,8 @@
  *
  * Règles et gravités (plan de la phase 2) :
  *   dmarc_echec    haute si le domaine du From est de confiance, moyenne sinon ;
+ *   usurpation     haute : From de confiance, DMARC ni « pass » ni « fail », et compauth=fail ou
+ *                  aucun SPF / DKIM « pass » aligné sur un domaine de confiance (R5) ;
  *   spf_echec, dkim_echec  moyenne, sauf si DMARC passe (l'alignement a réussi par l'autre voie) ;
  *   domaine_sosie  haute, une par domaine, détail « domaine sosie supc0m.tn » (domaine seul, jamais
  *                  l'adresse ; tout caractère hors ASCII imprimable devient « ? », 100 au plus) ;
@@ -68,8 +75,10 @@ typedef struct {
 
 typedef struct {
     char spf[16], dkim[16], dmarc[16];  /* résultat en minuscules ("pass", "fail"…), "" si inconnu */
+    char compauth[16];                  /* authentification composite d'Exchange Online, "" si absente */
     int  sosie;                         /* 1 : un domaine d'expéditeur imite un domaine de confiance */
-    int  faux_nom;                      /* 1 : faux nom affiché */
+    int  faux_nom;                      /* 1 : faux nom affiché (alerte faux_nom, haute ou moyenne) */
+    int  usurpation;                    /* 1 : domaine de confiance sans authentification alignée */
 } ResultatExpediteur;
 
 /* Configuration par défaut (tableaux statiques) : domaine supcom.tn ; noms SUP'COM, Scolarité,
@@ -86,10 +95,10 @@ int expediteur_verifier(const Email *e, const ConfigExpediteur *c, ResultatExped
 
 /* ---- Briques, exposées pour les tests et pour le classificateur à règles (F6) ---- */
 
-/* Lit la valeur (dépliée) d'un champ Authentication-Results : remplit r->spf, r->dkim et r->dmarc
- * ("" pour une méthode absente), sans toucher au reste de *r. Plusieurs résultats pour une même
- * méthode : DKIM garde « pass » s'il y en a un (une signature valide suffit), SPF et DMARC gardent
- * « fail » s'il y en a un ; sinon le premier compte. valeur NULL = champ absent. */
+/* Lit la valeur (dépliée) d'un champ Authentication-Results : remplit r->spf, r->dkim, r->dmarc et
+ * r->compauth ("" pour une méthode absente), sans toucher au reste de *r. Plusieurs résultats pour
+ * une même méthode : DKIM garde « pass » s'il y en a un (une signature valide suffit), les autres
+ * gardent « fail » s'il y en a un ; sinon le premier compte. valeur NULL = champ absent. */
 void expediteur_lire_authentification(const char *valeur, ResultatExpediteur *r);
 
 /* Pour les trois fonctions suivantes, c NULL = configuration par défaut ; une liste configurée
