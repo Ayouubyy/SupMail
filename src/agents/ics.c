@@ -61,6 +61,8 @@ typedef struct {
 typedef struct {
     EvenementIcs e;
     Horodatage   debut, fin;
+    Horodatage   occurrence;     /* RECURRENCE-ID (première valeur valide) */
+    int          a_occurrence;   /* RECURRENCE-ID présent, valide ou non */
     int          a_duree;
     int64_t      duree;
     int          a_uid, a_titre, a_lieu, a_description, a_statut, a_sequence;
@@ -811,6 +813,8 @@ static void resoudre_calendrier(Analyse *an)
         } else {
             continue;
         }
+        e->exception = b->a_occurrence;
+        e->occurrence = b->occurrence.valide ? vers_utc(an, &b->occurrence) : 0;
         e->type = evenement_type(e->titre, e->description);
         if (j != i)
             an->evts[j] = *b;
@@ -894,7 +898,7 @@ static void fermer(Analyse *an, const char *nom, size_t n)
 
 /* ---------- Propriétés ---------- */
 
-/* DTSTART ou DTEND d'un VEVENT ; une valeur invalide est ignorée. */
+/* DTSTART, DTEND ou RECURRENCE-ID d'un VEVENT ; une valeur invalide est ignorée. */
 static int lire_instant(Analyse *an, const Ligne *li, Horodatage *h)
 {
     Horodatage t;
@@ -947,6 +951,10 @@ static int propriete_evenement(Analyse *an, const Ligne *li)
         return lire_instant(an, li, &b->debut);
     } else if (egal_ci(li->nom, li->l_nom, "DTEND") && !b->fin.valide) {
         return lire_instant(an, li, &b->fin);
+    } else if (egal_ci(li->nom, li->l_nom, "RECURRENCE-ID")) {
+        b->a_occurrence = 1;
+        if (!b->occurrence.valide)
+            return lire_instant(an, li, &b->occurrence);
     } else if (egal_ci(li->nom, li->l_nom, "DURATION") && !b->a_duree) {
         b->a_duree = lire_duree(v, n, &b->duree);
     } else if (egal_ci(li->nom, li->l_nom, "STATUS") && !b->a_statut) {

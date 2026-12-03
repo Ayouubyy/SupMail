@@ -813,6 +813,48 @@ static void test_ics_sequence(void)
     arene_liberer(a);
 }
 
+/* RECURRENCE-ID : un VEVENT d'exception (même UID que la série) dit quelle occurrence il remplace
+ * ou annule ; l'instant est converti comme DTSTART (Z, TZID, heure flottante, date seule). */
+static void test_ics_recurrence_id(void)
+{
+    Arene *a = arene_creer(0);
+    EvenementIcs *e = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(analyser(a, CAL("METHOD:REQUEST\r\n"
+        EVT("UID:serie\r\nSUMMARY:TP\r\nDTSTART:20261207T080000Z\r\nRRULE:FREQ=WEEKLY;COUNT=10\r\n")
+        EVT("UID:serie\r\nRECURRENCE-ID:20261214T080000Z\r\nDTSTART:20261215T080000Z\r\n")
+        EVT("UID:serie\r\nRECURRENCE-ID;TZID=W. Central Africa Standard Time:20261221T090000\r\n"
+            "DTSTART:20261222T080000Z\r\n")
+        EVT("UID:serie\r\nRECURRENCE-ID;VALUE=DATE:20261228\r\nDTSTART;VALUE=DATE:20261229\r\n")
+        EVT("UID:serie\r\nRECURRENCE-ID:n'importe quoi\r\nDTSTART:20261230T080000Z\r\n")
+        EVT("UID:serie\r\nRECURRENCE-ID:x\r\nRECURRENCE-ID:20270104T080000Z\r\n"
+            "RECURRENCE-ID:20270111T080000Z\r\nDTSTART:20270105T080000Z\r\n")),
+        NULL, &e, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 6);
+    if (nb == 6) {
+        VERIFIER_EGAL_ENTIER(e[0].exception, 0);              /* la série elle-même */
+        VERIFIER_EGAL_ENTIER(e[0].occurrence, 0);
+        VERIFIER_EGAL_ENTIER(e[1].exception, 1);
+        VERIFIER_EGAL_ENTIER(e[1].occurrence, utc(2026, 12, 14, 8, 0, 0));
+        VERIFIER_EGAL_ENTIER(e[1].debut, utc(2026, 12, 15, 8, 0, 0));
+        VERIFIER_EGAL_ENTIER(e[2].occurrence, utc(2026, 12, 21, 8, 0, 0));   /* TZID : Tunis */
+        VERIFIER_EGAL_ENTIER(e[3].exception, 1);
+        VERIFIER_EGAL_ENTIER(e[3].occurrence, utc(2026, 12, 27, 23, 0, 0)); /* minuit à Tunis */
+        VERIFIER_EGAL_ENTIER(e[4].exception, 1);              /* illisible : exception quand même */
+        VERIFIER_EGAL_ENTIER(e[4].occurrence, 0);
+        VERIFIER_EGAL_ENTIER(e[5].occurrence, utc(2027, 1, 4, 8, 0, 0));    /* la première valide */
+    }
+    /* Annulation d'une seule occurrence, sans DTSTART : gardée (UID connu). */
+    EvenementIcs *x = un_evenement(a, CAL("METHOD:CANCEL\r\n"
+        EVT("UID:serie\r\nRECURRENCE-ID:20261228T080000Z\r\nSTATUS:CANCELLED\r\n")), NULL);
+    if (x != NULL) {
+        VERIFIER_EGAL_ENTIER(x->annule, 1);
+        VERIFIER_EGAL_ENTIER(x->exception, 1);
+        VERIFIER_EGAL_ENTIER(x->occurrence, utc(2026, 12, 28, 8, 0, 0));
+    }
+    arene_liberer(a);
+}
+
 /* Fichier de n VEVENT (UID 0 à n-1), suivi de bourrage lignes X-PAD. */
 static void construire(Chaine *c, int n, int bourrage, int fermer)
 {
@@ -1067,6 +1109,7 @@ void suite_ics(void)
     LANCER(test_ics_format);
     LANCER(test_ics_dates_invalides);
     LANCER(test_ics_sequence);
+    LANCER(test_ics_recurrence_id);
     LANCER(test_ics_limites_nombre);
     LANCER(test_ics_limites_longueur);
     LANCER(test_ics_robustesse);
