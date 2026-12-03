@@ -92,6 +92,10 @@ static void agir(struct mg_connection *c, FauxAction action, int statut, const c
     case FAUX_FERMER:
         c->is_closing = 1;
         break;
+    case FAUX_BRUT_OUVERT:
+        if (n > 0)
+            mg_send(c, corps, n);
+        break;            /* pfn_data reste posé, comme pour FAUX_MUET */
     }
 }
 

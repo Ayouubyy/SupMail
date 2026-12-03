@@ -433,6 +433,54 @@ static void test_client_ia_trop_gros(void)
     banc_fermer(&b);
 }
 
+/* Réponse qui ne finit jamais (ni fermeture, ni morceau de longueur nulle) : la limite de taille
+ * coupe la connexion au fil des octets reçus, bien avant la limite de temps. Sans ce contrôle,
+ * mongoose n'aurait rien livré : l'appel aurait fini en délai dépassé. */
+static void test_client_ia_trop_gros_sans_fin(void)
+{
+    Banc b;
+    if (!banc_ouvrir(&b, DELAI_LONG))
+        return;
+    char *grand = malloc(4096);
+    if (grand == NULL) {
+        banc_fermer(&b);
+        return;
+    }
+    memset(grand, 'a', 4096);
+    Chaine brut;
+    chaine_init(&brut);
+    /* Cas 0 : sans Content-Length, lu jusqu'à une fermeture qui ne vient pas.
+     * Cas 1 : en morceaux, sans le morceau final de longueur nulle.
+     * 17 fois 4096 octets de corps : plus de CLIENT_IA_MAX_REPONSE dans les deux cas. */
+    for (int cas = 0; cas < 2; cas++) {
+        chaine_vider(&brut);
+        chaine_ajouter_texte(&brut, cas == 0
+                                        ? "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                                        : "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+        for (int i = 0; i < 17; i++) {
+            if (cas == 1)
+                chaine_ajouter_texte(&brut, "1000\r\n");
+            chaine_ajouter(&brut, grand, 4096);
+            if (cas == 1)
+                chaine_ajouter_texte(&brut, "\r\n");
+        }
+        VERIFIER_EGAL_ENTIER(client_ia_verifier(b.c), 1);     /* chaque cas part d'un état connu */
+        VERIFIER_EGAL_ENTIER(faux_llama_programmer(b.f, FAUX_BRUT_OUVERT, 0, brut.donnees,
+                                                   brut.taille), SM_OK);
+        uint64_t t0 = mg_millis();
+        completer_echec(&b, SM_ERR_TAILLE, IA_CAUSE_TROP_GROS);
+        if (mg_millis() - t0 >= 1000 || client_ia_cause(b.c) != IA_CAUSE_TROP_GROS)
+            printf("    cas %d : cause %d\n", cas, (int)client_ia_cause(b.c));
+        VERIFIER(mg_millis() - t0 < 1000);
+        /* Une réponse trop grosse ne change pas la disponibilité. */
+        VERIFIER_EGAL_ENTIER(client_ia_disponible(b.c), 1);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), cas + 1);
+    }
+    chaine_liberer(&brut);
+    free(grand);
+    banc_fermer(&b);
+}
+
 /* Formes HTTP admises en plus de Content-Length : morceaux, et lecture jusqu'à la fermeture. */
 static void test_client_ia_formes_http(void)
 {
@@ -812,6 +860,7 @@ void suite_client_ia(void)
     LANCER(test_client_ia_http_500);
     LANCER(test_client_ia_delai);
     LANCER(test_client_ia_trop_gros);
+    LANCER(test_client_ia_trop_gros_sans_fin);
     LANCER(test_client_ia_formes_http);
     LANCER(test_client_ia_connexion_refusee);
     LANCER(test_client_ia_enveloppe_invalide);

@@ -25,7 +25,9 @@ typedef enum {
     FAUX_MUET,           /* lit la requête et ne répond jamais (la connexion reste ouverte) */
     FAUX_BRUT,           /* envoie les octets tels quels (ligne d'état et en-têtes compris),
                             puis ferme la connexion */
-    FAUX_FERMER          /* ferme la connexion sans rien envoyer */
+    FAUX_FERMER,         /* ferme la connexion sans rien envoyer */
+    FAUX_BRUT_OUVERT     /* envoie les octets tels quels, puis garde la connexion ouverte sans
+                            plus rien envoyer (réponse qui ne finit jamais) */
 } FauxAction;
 
 typedef struct FauxLlama FauxLlama;
