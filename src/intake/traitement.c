@@ -96,6 +96,18 @@ static ResultatTraitement mettre_en_quarantaine(ContexteIntake *ctx, const char 
     r.empreinte = empreinte;
     r.extrait = "";
     r.statut = "quarantaine";
+    /* Revue p3-core : comme une quarantaine de l'orchestrateur, l'e-mail est suspect (R9) et classé
+     * SUSPECT, confiance 1, source « regle » : jamais « non classé », jamais un exemple du prompt
+     * (stockage_corrections_recentes). La justification ne cite que la règle (statique). */
+    Classification c;
+    memset(&c, 0, sizeof c);
+    c.categorie = CAT_SUSPECT;
+    c.confiance = 1.0f;
+    snprintf(c.justification, sizeof c.justification,
+             "quarantaine de l'intake (%s) : e-mail non analys\xC3\xA9", regle);
+    r.suspect = 1;
+    r.classification = &c;
+    r.source_classification = "regle";
     Alerte alerte = { "intake", regle, gravite, detail };
     int code = stockage_enregistrer(ctx->stockage, &r, &alerte, 1, NULL);
     if (code != SM_OK && code != SM_ERR_DOUBLON) {

@@ -50,6 +50,9 @@ Du plus grave au moins grave :
 - Une alerte moyenne n'est jamais effacée par un classement sûr.
 - L'intake n'écrit plus le statut `recu` : chaque e-mail enregistré est classé. Les lignes d'avant
   la v3 gardent le leur et restent « non classées » (`FicheClassification.presente = 0`).
+- Un fichier que l'intake met en quarantaine sans l'analyser (trop gros, `.eml` illisible, MIME
+  trop profond ou hors limites) est enregistré suspect et classé SUSPECT, confiance 1, source
+  `regle` (revue p3-core) : il n'est ni « non classé », ni un exemple du prompt (F17).
 
 Effet constaté de bout en bout : la couche expéditeur (phase 2) donne `faux_nom` (moyenne) à un
 nom affiché qui contient un nom protégé (« GDG SUP'COM ») avec une adresse extérieure (gmail.com).

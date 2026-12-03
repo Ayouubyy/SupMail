@@ -157,6 +157,22 @@ static void test_traitement_macro_puis_owa(void)
     banc_fermer(&b);
 }
 
+/* Revue p3-core : une quarantaine décidée par l'intake (fichier trop gros, illisible, MIME trop
+ * profond) est enregistrée suspecte et classée SUSPECT (confiance 1, source « regle ») : elle ne
+ * reste pas « non classée », et son objet ne devient jamais un exemple du prompt (F17). */
+static void verifier_quarantaine_intake(const FicheEmail *f)
+{
+    VERIFIER(f != NULL);
+    if (f == NULL)
+        return;
+    VERIFIER_EGAL_ENTIER(f->suspect, 1);
+    VERIFIER_EGAL_ENTIER(f->classification.presente, 1);
+    VERIFIER_EGAL_ENTIER(f->classification.categorie, CAT_SUSPECT);
+    VERIFIER(f->classification.confiance > 0.999);
+    VERIFIER_EGAL_TEXTE(f->classification.source, "regle");
+    VERIFIER(f->classification.justification[0] != '\0');
+}
+
 static void test_traitement_trop_gros(void)
 {
     Banc b;
@@ -178,6 +194,7 @@ static void test_traitement_trop_gros(void)
             VERIFIER_EGAL_TEXTE(f->alertes[0].gravite, "moyenne");
         }
     }
+    verifier_quarantaine_intake(f);
     arene_liberer(a);
     banc_fermer(&b);
 }
@@ -195,6 +212,7 @@ static void test_traitement_mal_forme(void)
         VERIFIER_EGAL_TEXTE(f->alertes[0].regle, "eml_mal_forme");
     else
         VERIFIER(0 && "alerte eml_mal_forme absente");
+    verifier_quarantaine_intake(f);
     arene_liberer(a);
     banc_fermer(&b);
 }
@@ -222,6 +240,7 @@ static void test_traitement_trop_profond(void)
         }
     }
     VERIFIER(f != NULL && f->nb_alertes == 1);
+    verifier_quarantaine_intake(f);
     arene_liberer(a);
     banc_fermer(&b);
 }

@@ -10,7 +10,10 @@
  * copie nettoyée (quarantaine.h), fichier NEUF écrit AVANT l'enregistrement ; l'original n'est
  * retiré du dépôt qu'après la validation de la ligne (jamais rangé dans traites/, même avec
  * conserver). Si l'enregistrement échoue, seule cette copie neuve est retirée.
- * Un fichier illisible (taille, MIME) part toujours tel quel dans quarantaine/.
+ * Un fichier illisible (taille, MIME) part toujours tel quel dans quarantaine/ ; sa ligne
+ * (alerte intake/taille_email, eml_mal_forme, mime_trop_profond ou mime_limite) est marquée
+ * suspecte et classée SUSPECT, confiance 1, source « regle », comme une quarantaine de
+ * l'orchestrateur.
  * Dans quarantaine/, rien n'est jamais remplacé ni supprimé : un nom déjà pris donne
  * <base>-2<.ext>, -3… (quarantaine_nom). Un arrêt brutal entre la copie et la validation laisse
  * au pire une copie en double, jamais une copie perdue.
