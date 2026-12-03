@@ -6,6 +6,7 @@
 #   make test-linux   lance les tests sous ASan/UBSan puis Valgrind dans un conteneur Docker
 #   make asan         (Linux) tests compilés avec AddressSanitizer et UBSan
 #   make valgrind     (Linux) tests sous Valgrind
+#   make test-ui      tests de l'interface web (app.js) sous Node.js, sautés sans node
 #   make clean        supprime le dossier de construction
 
 BUILD ?= build
@@ -63,7 +64,7 @@ ASAN_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
 # Code tiers sous ASan seulement : UBSan y relèverait des écarts qui ne sont pas les nôtres.
 ASAN_TIERS = -fsanitize=address -fno-omit-frame-pointer
 
-.PHONY: all test tests-bin pieges asan valgrind test-linux clean
+.PHONY: all test tests-bin pieges asan valgrind test-linux test-ui clean
 
 all: $(PROGRAMME)
 
@@ -140,6 +141,20 @@ test-linux:
 	docker build -t supmail-test tests/docker
 	MSYS2_ARG_CONV_EXCL='*' docker run --rm -v "$(DOSSIER_DOCKER):/src" -w /src \
 	        supmail-test make BUILD=build-linux asan valgrind
+
+# Tests de l'interface : app.js chargé dans Node.js avec un faux DOM et une fausse API
+# (tests/ui/). Facultatifs et hors de make test : sautés si node est introuvable (NODE=chemin
+# pour l'indiquer ; sous Windows, l'emplacement d'installation habituel est essayé).
+NODE ?=
+test-ui:
+	@node="$(NODE)"; \
+	if [ -z "$$node" ]; then node=$$(command -v node 2>/dev/null || true); fi; \
+	if [ -z "$$node" ] && [ -x "/c/Program Files/nodejs/node.exe" ]; then \
+	    node="/c/Program Files/nodejs/node.exe"; fi; \
+	if [ -z "$$node" ]; then \
+	    echo "test-ui : node introuvable, tests de l'interface sautés (NODE=chemin pour l'indiquer)."; \
+	    exit 0; fi; \
+	"$$node" tests/ui/test_app.js
 
 clean:
 	rm -rf $(BUILD)
