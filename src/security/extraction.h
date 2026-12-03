@@ -10,7 +10,9 @@
  *      texte rejeté hors de l'écran (text-indent, left/top négatifs) ; styles en ligne et
  *      règles simples des blocs <style> (balise, .classe, #id et leurs combinaisons, listes
  *      « a, b » ; les règles dans @media et les sélecteurs à combinateurs sont ignorés) ;
- *      commentaires HTML retirés, commentaires conditionnels d'Outlook compris ;
+ *      commentaires HTML retirés, commentaires conditionnels d'Outlook compris. Au-delà de
+ *      512 éléments imbriqués, ou d'un budget de 2^24 comparaisons de règles par document,
+ *      la suite est tenue pour cachée (l'analyse reste linéaire sur une entrée hostile) ;
  *   2. caractères invisibles retirés : largeur nulle, contrôles bidi, tiret conditionnel,
  *      sélecteurs de variante, caractères « tag », caractères de contrôle ; espaces
  *      spéciales ramenées à l'espace ;
