@@ -602,6 +602,18 @@ int pieces_ext_zip(const char *ext)
     return ext != NULL && dans_liste(ext, EXT_ZIP, NB(EXT_ZIP));
 }
 
+/* Documents Office Open XML (paquets OPC de Word, Excel, PowerPoint, Visio). */
+static const char *const EXT_OOXML[] = {
+    "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlsb", "xlam",
+    "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam", "sldx", "sldm", "thmx",
+    "vsdx", "vsdm", "vstx", "vstm", "vssx", "vssm",
+};
+
+int pieces_ext_ooxml(const char *ext)
+{
+    return ext != NULL && dans_liste(ext, EXT_OOXML, NB(EXT_OOXML));
+}
+
 /* Images disque que Windows monte d'un double clic. */
 static const char *const EXT_IMAGES_DISQUE[] = { "iso", "img", "vhd", "vhdx" };
 
@@ -685,7 +697,7 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
     const char *autre = NULL;
     if (strcmp(type, "zip") == 0) {
         InfoZip info;
-        int r = zip_inspecter_budget(d, n, 1, budget, &info, alertes);
+        int r = zip_inspecter_piece(d, n, ex.ext, budget, &info, alertes);
         if (r == SM_ERR_MEMOIRE)
             an.code = SM_ERR_MEMOIRE;
         /* L'extension d'archive ne compte plus, le contenu a été lu ; sauf sous un nom d'image

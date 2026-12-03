@@ -73,6 +73,9 @@ void pieces_ext_sure(const char *ext, char *dst);
  * xlsx, pptx, odt, epub… ? */
 int pieces_ext_zip(const char *ext);
 
+/* ext est-elle celle d'un document Office Open XML : docx, xlsm, pptx, vsdx… ? */
+int pieces_ext_ooxml(const char *ext);
+
 /* Le type réel « type » (magic_type_reel) est-il attendu sous l'extension ext ? Une extension
  * sans attente connue accepte tout. */
 int pieces_type_compatible(const char *ext, const char *type);

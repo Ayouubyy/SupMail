@@ -1418,6 +1418,109 @@ static void test_pieces_zip_ooxml_macros(void)
     chaine_liberer(&ole);
 }
 
+/* Le document OOXML n'est pas un niveau d'archive que s'il en est un : extension OOXML et partie
+ * principale (word/document.xml…), pas un simple « [Content_Types].xml » vide. */
+static void test_pieces_zip_ooxml_niveau(void)
+{
+    static const char *const MILIEUX[][3] = {
+        /* nom du membre, partie principale (NULL : aucune), niveau gagné */
+        { "a.docx", NULL, "non" },
+        { "a.zip", "word/document.xml", "non" },
+        { "a.docx", "word/document.xml", "oui" },
+        { "a.xlsx", "xl/workbook.xml", "oui" },
+    };
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    Chaine bas, milieu, haut;
+    chaine_init(&bas);
+    chaine_init(&milieu);
+    chaine_init(&haut);
+    MtEntreeZip t = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&t, 1, NULL, &bas), 0);
+    for (size_t i = 0; i < sizeof MILIEUX / sizeof MILIEUX[0]; i++) {
+        /* x.zip ⊃ milieu ⊃ b.zip ⊃ a.txt : trois niveaux, sauf si milieu est un vrai document. */
+        MtEntreeZip m[3] = { mt_zip_entree("[Content_Types].xml", "", 0),
+                             mt_zip_entree("word/media/b.zip", bas.donnees, bas.taille),
+                             mt_zip_entree(MILIEUX[i][1] != NULL ? MILIEUX[i][1] : "", DOCUMENT,
+                                           sizeof DOCUMENT - 1) };
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(m, MILIEUX[i][1] != NULL ? 3 : 2, NULL, &milieu), 0);
+        MtEntreeZip h = mt_zip_entree(MILIEUX[i][0], milieu.donnees, milieu.taille);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&h, 1, NULL, &haut), 0);
+        int document = strcmp(MILIEUX[i][2], "oui") == 0;
+        VERIFIER_EGAL_ENTIER(inspecter(&haut, &info, &l), (document ? SM_OK : SM_ERR_LIMITE));
+        VERIFIER((alerte(&l, "zip_imbrication") != NULL) == !document);
+        alertes_liberer(&l);
+    }
+    /* rendu.zip ⊃ a.zip ⊃ b.zip ⊃ c.zip, rendu.zip et a.zip avec un « [Content_Types].xml » vide :
+     * quatre niveaux. */
+    MtEntreeZip m[2] = { mt_zip_entree("[Content_Types].xml", "", 0),
+                         mt_zip_entree("b.zip", NULL, 0) };
+    MtEntreeZip c = mt_zip_entree("c.zip", bas.donnees, bas.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&c, 1, NULL, &milieu), 0);
+    m[1] = mt_zip_entree("b.zip", milieu.donnees, milieu.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(m, 2, NULL, &haut), 0);
+    m[1] = mt_zip_entree("a.zip", haut.donnees, haut.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(m, 2, NULL, &milieu), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&milieu, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "zip_imbrication") != NULL);
+    alertes_liberer(&l);
+
+    /* Pièce jointe : seul son nom dit si c'est un document. pj ⊃ a.zip ⊃ b.zip ⊃ a.txt, pj avec
+     * [Content_Types].xml et word/document.xml : trois niveaux sous rendu.zip, deux sous
+     * rapport.docx. */
+    MtEntreeZip b = mt_zip_entree("b.zip", bas.donnees, bas.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&b, 1, NULL, &milieu), 0);
+    MtEntreeZip a = mt_zip_entree("word/media/a.zip", milieu.donnees, milieu.taille);
+    MtEntreeZip p[3] = { mt_zip_entree("[Content_Types].xml", TYPES_DOCX, sizeof TYPES_DOCX - 1),
+                         mt_zip_entree("word/document.xml", DOCUMENT, sizeof DOCUMENT - 1), a };
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(p, 3, NULL, &haut), 0);
+    VerdictPiece v;
+    VERIFIER_EGAL_ENTIER(pieces_analyser("rendu.zip", (const unsigned char *)haut.donnees,
+                                         haut.taille, &v, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "zip_imbrication") != NULL);
+    alertes_liberer(&l);
+    VERIFIER_EGAL_ENTIER(pieces_analyser("rapport.docx", (const unsigned char *)haut.donnees,
+                                         haut.taille, &v, &l), SM_OK);
+    VERIFIER(alerte(&l, "zip_imbrication") == NULL);
+    alertes_liberer(&l);
+    chaine_liberer(&bas);
+    chaine_liberer(&milieu);
+    chaine_liberer(&haut);
+}
+
+/* Une alerte par règle et par pièce jointe, même répétée dans mille archives imbriquées. */
+static void test_pieces_zip_alertes_par_piece(void)
+{
+    Chaine petit, externe;
+    chaine_init(&petit);
+    chaine_init(&externe);
+    MtEntreeZip e = mt_zip_entree("secret.txt", TEXTE, LG_TEXTE);
+    e.drapeaux = 1;
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &petit), 0);
+    enum { NB = 40 };
+    MtEntreeZip m[NB];
+    char noms[NB][16];
+    for (size_t i = 0; i < NB; i++) {
+        snprintf(noms[i], sizeof noms[i], "td%u.zip", (unsigned)i);
+        m[i] = mt_zip_entree(noms[i], petit.donnees, petit.taille);
+    }
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(m, NB, NULL, &externe), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    VERIFIER_EGAL_ENTIER(inspecter(&externe, &info, &l), SM_OK);
+    size_t nb = 0;
+    for (size_t i = 0; i < l.nb; i++)
+        if (strcmp(l.liste[i].regle, "zip_chiffre") == 0)
+            nb++;
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    alertes_liberer(&l);
+    chaine_liberer(&petit);
+    chaine_liberer(&externe);
+}
+
 static void test_pieces_zip_non_inspectable(void)
 {
     /* Archive RAR ou tar dans un ZIP : on ne sait pas l'ouvrir. */
@@ -2277,6 +2380,8 @@ void suite_pieces(void)
     LANCER(test_pieces_zip_entetes_incoherents);
     LANCER(test_pieces_zip_nom_unicode);
     LANCER(test_pieces_zip_ooxml_macros);
+    LANCER(test_pieces_zip_ooxml_niveau);
+    LANCER(test_pieces_zip_alertes_par_piece);
     LANCER(test_pieces_zip_non_inspectable);
     LANCER(test_pieces_zip_budget);
     LANCER(test_pieces_zip_limites_propres);

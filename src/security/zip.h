@@ -65,10 +65,13 @@ typedef struct {
 /*
  * Inspecte l'archive d[0..n). profondeur : 1 pour une pièce jointe (moins de 1 compte comme 1),
  * +1 par archive imbriquée ; une archive au-delà de ZIP_PROFONDEUR_MAX est rejetée. Un document
- * OOXML (docx, xlsx, pptx : « [Content_Types].xml » à la racine) n'est pas un niveau d'archive :
- * un rapport zippé dont le docx incorpore un graphique Excel (zip → docx → xlsx) est accepté ;
- * il est inspecté comme les autres, et ZIP_NIVEAUX_MAX borne le nombre total de ZIP emboîtés.
- * Ajoute les alertes de la couche "pj" (au plus une par règle et par archive). Renvoie :
+ * OOXML (membre au nom de document docx, xlsx, pptx… avec « [Content_Types].xml » et sa partie
+ * principale word/document.xml, xl/workbook.xml, ppt/presentation.xml…) n'est pas un niveau
+ * d'archive : un rapport zippé dont le docx incorpore un graphique Excel (zip → docx → xlsx) est
+ * accepté ; il est inspecté comme les autres, et ZIP_NIVEAUX_MAX borne le nombre total de ZIP
+ * emboîtés. Le nom de d n'étant pas connu ici, d lui-même peut être un tel document.
+ * Ajoute les alertes de la couche "pj" (au plus une par règle pour d et ses archives
+ * imbriquées). Renvoie :
  *   SM_OK          aucune alerte haute (une alerte moyenne « non inspectable » reste possible) ;
  *   SM_ERR_FORMAT  archive mal formée ou non prise en charge (ZIP64, plusieurs volumes, méthode) ;
  *   SM_ERR_LIMITE  seuil dépassé ou contenu interdit (taux, taille, nombre, imbrication,
@@ -83,6 +86,12 @@ int zip_inspecter(const unsigned char *d, size_t n, int profondeur, InfoZip *inf
 /* Comme zip_inspecter, avec un budget partagé (diminué de ce qui est décompressé et examiné). */
 int zip_inspecter_budget(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
                          InfoZip *info, ListeAlertes *alertes);
+
+/* Comme zip_inspecter_budget pour une pièce jointe (profondeur 1) dont l'extension, en
+ * minuscules, est ext ("" si aucune) : d n'est un document OOXML que sous une extension de
+ * document (pieces_ext_ooxml). */
+int zip_inspecter_piece(const unsigned char *d, size_t n, const char *ext, BudgetZip *budget,
+                        InfoZip *info, ListeAlertes *alertes);
 
 /* Une fin de répertoire central se termine-t-elle exactement à la fin de d[0..n) ? Les lecteurs
  * ZIP cherchent l'archive par sa fin : ils ouvrent alors ces données comme une archive, même si

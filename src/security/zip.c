@@ -104,9 +104,11 @@ typedef struct {
     BudgetZip    *budget;
     int           profondeur;   /* niveaux d'archives (un document OOXML ne compte pas) */
     int           niveau;       /* niveaux de ZIP, documents OOXML compris */
-    unsigned      vues;         /* bit r : règle r déjà signalée pour cette archive */
+    unsigned     *vues;         /* bit r : règle r déjà signalée pour cette pièce jointe */
     int           code;         /* le pire code rencontré */
     size_t        nb_entrees;   /* entrées du répertoire central de cette archive */
+    int           document;     /* le nom permet un document OOXML (docx, xlsx…) */
+    int           partie_principale; /* word/document.xml, xl/workbook.xml… présent */
 } Contexte;
 
 /* Ordre de gravité des codes : mémoire > format > limite > OK. */
@@ -128,14 +130,14 @@ static void fixer_code(Contexte *c, int code)
 
 static void signaler(Contexte *c, Regle r, const char *fmt, ...) SM_FORMAT_PRINTF(3, 4);
 
-/* Ajoute l'alerte de la règle r, une seule fois par archive. */
+/* Ajoute l'alerte de la règle r, une seule fois par pièce jointe (archives imbriquées comprises). */
 static void signaler(Contexte *c, Regle r, const char *fmt, ...)
 {
     if (REGLES[r].gravite == GRAV_HAUTE)
         fixer_code(c, REGLES[r].code);
-    if (c->vues & (1u << r))
+    if (*c->vues & (1u << r))
         return;
-    c->vues |= 1u << r;
+    *c->vues |= 1u << r;
     char detail[sizeof(((AlerteSecu *)0)->detail)];
     va_list args;
     va_start(args, fmt);
@@ -409,6 +411,13 @@ static void examiner_nom_membre(Contexte *c, const Entree *x, uint32_t systeme, 
     }
     if (egal_mot(x->nom, x->lg_nom, "[content_types].xml"))
         info->ooxml = 1;
+    static const char *const PRINCIPALES[] = {
+        "word/document.xml", "xl/workbook.xml", "xl/workbook.bin", "ppt/presentation.xml",
+        "visio/document.xml",
+    };
+    for (size_t i = 0; i < sizeof PRINCIPALES / sizeof PRINCIPALES[0]; i++)
+        if (egal_mot(x->nom, x->lg_nom, PRINCIPALES[i]))
+            c->partie_principale = 1;
 }
 
 /* Noms équivalents : identiques ; ou, pour un nom principal non ASCII (page de code OEM, comme
@@ -763,8 +772,8 @@ static int dans(const char *type, const char *const *liste, size_t nb)
     return 0;
 }
 
-static int inspecter(const unsigned char *d, size_t n, int profondeur, int niveau,
-                     BudgetZip *budget, InfoZip *info, ListeAlertes *alertes);
+static int inspecter(const unsigned char *d, size_t n, int profondeur, int niveau, int document,
+                     unsigned *vues, BudgetZip *budget, InfoZip *info, ListeAlertes *alertes);
 
 static void signaler_imbrication(Contexte *c)
 {
@@ -873,7 +882,8 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
         return;
     if (archive) {
         InfoZip sous;
-        int r = inspecter(contenu, taille, c->profondeur + 1, c->niveau + 1, c->budget, &sous,
+        int r = inspecter(contenu, taille, c->profondeur + 1, c->niveau + 1,
+                          pieces_ext_ooxml(ex.ext), c->vues, c->budget, &sous,
                           c->alertes);
         if (sous.a_macro_vba)
             info->a_macro_vba = 1;
@@ -932,12 +942,13 @@ static void inspecter_contenu(Contexte *c, const unsigned char *d, const Entree 
 /* ---------- Point d'entrée ---------- */
 
 /* profondeur : niveaux d'archives, celle-ci comprise si ce n'est pas un document OOXML ; niveau :
- * niveaux de ZIP, celui-ci compris. */
-static int inspecter(const unsigned char *d, size_t n, int profondeur, int niveau,
-                     BudgetZip *budget, InfoZip *info, ListeAlertes *alertes)
+ * niveaux de ZIP, celui-ci compris ; document : le nom de l'archive est celui d'un document OOXML
+ * (ou inconnu) ; vues : règles déjà signalées pour la pièce jointe. */
+static int inspecter(const unsigned char *d, size_t n, int profondeur, int niveau, int document,
+                     unsigned *vues, BudgetZip *budget, InfoZip *info, ListeAlertes *alertes)
 {
     memset(info, 0, sizeof *info);
-    Contexte c = { alertes, budget, profondeur, niveau, 0, SM_OK, 0 };
+    Contexte c = { alertes, budget, profondeur, niveau, vues, SM_OK, 0, document, 0 };
     char t1[32], t2[32];
 
     if (niveau > ZIP_NIVEAUX_MAX) {
@@ -990,8 +1001,9 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
         return SM_ERR_MEMOIRE;
     if (lire_repertoire(&c, d, debut_cd, taille_cd, e, nb, info)) {
         /* Un document OOXML n'est pas un niveau d'archive : ses membres restent au niveau de
-         * l'archive qui le contient. */
-        if (info->ooxml)
+         * l'archive qui le contient. Il faut un nom de document et sa partie principale ; un
+         * « [Content_Types].xml » vide dans un ZIP ordinaire ne fait pas gagner de niveau. */
+        if (info->ooxml && c.document && c.partie_principale)
             c.profondeur--;
         if (c.profondeur > ZIP_PROFONDEUR_MAX) {
             signaler_imbrication(&c);
@@ -1012,7 +1024,17 @@ int zip_inspecter_budget(const unsigned char *d, size_t n, int profondeur, Budge
         return SM_ERR_ARGUMENT;
     if (profondeur < 1)
         profondeur = 1;
-    return inspecter(d, n, profondeur, profondeur, budget, info, alertes);
+    unsigned vues = 0;
+    return inspecter(d, n, profondeur, profondeur, 1, &vues, budget, info, alertes);
+}
+
+int zip_inspecter_piece(const unsigned char *d, size_t n, const char *ext, BudgetZip *budget,
+                        InfoZip *info, ListeAlertes *alertes)
+{
+    if (d == NULL || ext == NULL || budget == NULL || info == NULL || alertes == NULL)
+        return SM_ERR_ARGUMENT;
+    unsigned vues = 0;
+    return inspecter(d, n, 1, 1, pieces_ext_ooxml(ext), &vues, budget, info, alertes);
 }
 
 int zip_inspecter(const unsigned char *d, size_t n, int profondeur, InfoZip *info,
