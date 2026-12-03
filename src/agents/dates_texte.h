@@ -29,8 +29,9 @@
  * Message cité (réponse, transfert) : ses en-têtes ne sont pas des événements. Sont sautés les
  * lignes qui commencent par « > », la ligne « Le … a écrit : » / « On … wrote: » (même coupée en
  * deux lignes) et le bloc de lignes « De : … Envoyé : … À : … Objet : … » / « From: … Sent: … »
- * (une suite de lignes à étiquette qui contient « Envoyé : » ou « Sent: », ou « De : » et
- * « Date : »). Le texte cité sans « > » (corps d'un message Outlook cité) reste lu.
+ * (une suite de lignes à étiquette qui contient « Envoyé : » ou « Sent: », ou « De : » et une
+ * ligne « Date : » avec l'heure d'envoi « 09:15 » ; une note de service « De : … Date :
+ * 15/12/2026 » reste lue). Le texte cité sans « > » (corps d'un message Outlook cité) reste lu.
  *
  * Fuseau : Africa/Tunis, UTC+1 toute l'année (pas d'heure d'été en Tunisie depuis 2009).
  * Année absente : la première date valide à partir de la veille de `maintenant` (un e-mail de

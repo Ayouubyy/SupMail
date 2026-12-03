@@ -452,6 +452,10 @@ static void test_dates_texte_citations(void)
     /* Transfert Thunderbird : l'objet vient en premier. */
     AUCUNE_DATE("-------- Message transféré --------\nSujet : DS le 4 décembre\n"
                 "Date : Thu, 3 Dec 2026 09:15:00 +0100\nDe : Prof <p@supcom.tn>\nPour : etudiants", JEU3);
+    /* Une note de service « De : … Date : … » sans heure d'envoi (« 09:15 ») n'est pas un en-tête
+       cité : sa date est lue. */
+    UNE_DATE("De : Direction des études\nÀ : Étudiants\nDate : 15/12/2026", JEU3, minuit(2026, 12, 15),
+             0, 0, "", "");
     /* Le bloc s'arrête à la première ligne sans étiquette, même sans ligne vide. */
     UNE_DATE("De : Prof\nEnvoyé : jeudi 3 décembre 2026 09:15\nObjet : DS\nLe DS aura lieu le 10 décembre",
              JEU3, minuit(2026, 12, 10), 0, 0, "", "Le DS aura lieu");

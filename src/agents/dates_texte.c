@@ -1230,10 +1230,26 @@ static Etiquette etiquette(const Texte *x, const Jeton *j)
     return est_signe(&k, ':') ? e->genre : E_AUCUNE;
 }
 
+/* La ligne de j contient-elle une heure d'envoi « 09:15 » (dans ses FENETRE premiers octets) ? */
+static int heure_envoi(const Texte *x, const Jeton *j)
+{
+    Jeton k = *j, s, m;
+    while (k.debut - j->debut < FENETRE) {
+        if (!sur_la_ligne(x, &k, &s))
+            return 0;
+        if (k.type == J_NOMBRE && est_signe(&s, ':') && !s.blanc && sur_la_ligne(x, &s, &m)
+            && m.type == J_NOMBRE && !m.blanc && m.chiffres == 2)
+            return 1;
+        k = s;
+    }
+    return 0;
+}
+
 /* Suite de lignes consécutives à étiquette qui commence à la ligne de j ; *fin reçoit la fin de sa
  * dernière ligne (j->debut si la ligne n'a pas d'étiquette). C'est l'en-tête d'un message cité si
- * elle contient « Envoyé : » (« Sent: »), ou à la fois « De : » (« From: ») et « Date : » : un
- * « De : 8h à 10h » ou un « Objet : … » suivi de « Date : … » dans le corps restent lus. */
+ * elle contient « Envoyé : » (« Sent: »), ou à la fois « De : » (« From: ») et une ligne « Date : »
+ * avec une heure d'envoi (« 09:15 ») : un « De : 8h à 10h », un « Objet : … » suivi de « Date : … »
+ * ou une note de service « De : Direction … Date : 15/12/2026 » restent lus. */
 static int bloc_entetes(const Texte *x, const Jeton *j, size_t *fin)
 {
     int de = 0, date = 0, envoye = 0;
@@ -1244,7 +1260,7 @@ static int bloc_entetes(const Texte *x, const Jeton *j, size_t *fin)
         if (e == E_AUCUNE)
             break;
         de |= e == E_DE;
-        date |= e == E_DATE;
+        date |= e == E_DATE && heure_envoi(x, &k);
         envoye |= e == E_ENVOYE;
         *fin = fin_ligne(x, k.debut);
         lire(x, *fin, &k);
