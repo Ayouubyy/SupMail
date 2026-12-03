@@ -19,6 +19,11 @@
  * une archive ou un membre que les limites de SupMail (ZIP_MEMBRE_MAX, budget) empêchent de lire
  * (zip_trop_gros : ces limites, l'attaquant les choisit) ; une entrée chiffrée ou une archive d'un
  * autre format imbriquée (RAR, 7z…) sont « moyenne » (non inspectable).
+ * Exécutables (règle R1) : un nom exécutable ou de script est « haute » à la racine d'une archive
+ * ou dans une archive de 3 entrées ou moins, « moyenne » dans un dossier d'une archive plus grande
+ * (projet de TP) ; un contenu MZ ou ELF est « haute », sauf sous un dossier de compilation ou de
+ * dépendances (bin, obj, build, venv, node_modules…) d'une archive de plus de 3 entrées. Double
+ * extension et caractère de direction restent « haute » partout.
  * Les détails ne contiennent jamais de nom de fichier, seulement des extensions et des nombres.
  */
 #ifndef SUPMAIL_ZIP_H

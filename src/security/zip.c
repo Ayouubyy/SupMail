@@ -55,7 +55,7 @@ typedef enum {
     R_MALFORME, R_ZIP64, R_MULTIVOLUME, R_METHODE,
     R_RATIO, R_TOTAL, R_NB, R_IMBRICATION, R_CHEVAUCHEMENT, R_CHEMIN, R_DEPASSEMENT,
     R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO, R_TROP_GROS, R_TYPE,
-    R_CHIFFRE, R_NON_INSPECTABLE, R_TYPE_MOYEN,
+    R_CHIFFRE, R_NON_INSPECTABLE, R_TYPE_MOYEN, R_EXT_EXEC_MOYEN, R_CONTENU_EXEC_MOYEN,
     R_NB_REGLES
 } Regle;
 
@@ -90,7 +90,14 @@ static const struct {
     /* Règle R3 des revues : un contenu qui n'est que du texte ou un format inconnu n'est pas
      * dangereux sous une extension qui en attend un autre. */
     [R_TYPE_MOYEN]     = { "type_incoherent", GRAV_MOYENNE, SM_OK },
+    /* Règle R1 : exécutable ou script rangé dans un dossier d'une archive de plus de 3 entrées
+     * (projet de TP), contenu MZ sous un dossier de compilation ou de dépendances. */
+    [R_EXT_EXEC_MOYEN] = { "extension_executable", GRAV_MOYENNE, SM_OK },
+    [R_CONTENU_EXEC_MOYEN] = { "contenu_executable", GRAV_MOYENNE, SM_OK },
 };
+
+/* Au-delà de ce nombre d'entrées, une archive est un projet plutôt qu'un leurre (règle R1). */
+#define ENTREES_LEURRE 3
 
 typedef struct {
     ListeAlertes *alertes;
@@ -99,6 +106,7 @@ typedef struct {
     int           niveau;       /* niveaux de ZIP, documents OOXML compris */
     unsigned      vues;         /* bit r : règle r déjà signalée pour cette archive */
     int           code;         /* le pire code rencontré */
+    size_t        nb_entrees;   /* entrées du répertoire central de cette archive */
 } Contexte;
 
 /* Ordre de gravité des codes : mémoire > format > limite > OK. */
@@ -240,6 +248,51 @@ static const char *chemin_dangereux(const unsigned char *s, size_t n)
     return NULL;
 }
 
+/* Dossiers de compilation ou de dépendances (règle R1), casse ignorée. */
+static const char *const DOSSIERS_BUILD[] = {
+    "bin", "obj", "build", "debug", "release", "target", "dist", "out", "venv", ".venv",
+    "node_modules", "__pycache__", ".git",
+};
+
+/* Compte les dossiers du chemin s[0..n) (composants avant le dernier, hors vides et « . ») et dit
+ * si l'un d'eux est un dossier de compilation ou de dépendances. */
+static size_t dossiers_du_chemin(const unsigned char *s, size_t n, int *build)
+{
+    size_t dossiers = 0, debut = 0;
+    *build = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!est_separateur(s[i]))
+            continue;
+        size_t lg = i - debut;
+        if (lg > 0 && !(lg == 1 && s[debut] == '.')) {
+            dossiers++;
+            for (size_t k = 0; k < sizeof DOSSIERS_BUILD / sizeof DOSSIERS_BUILD[0]; k++)
+                if (egal_mot(s + debut, lg, DOSSIERS_BUILD[k]))
+                    *build = 1;
+        }
+        debut = i + 1;
+    }
+    return dossiers;
+}
+
+/* Un exécutable nommé s[0..n) est-il un leurre à bloquer (règle R1) : à la racine de l'archive,
+ * ou dans une archive de ENTREES_LEURRE entrées ou moins ? */
+static int executable_leurre(const Contexte *c, const unsigned char *s, size_t n)
+{
+    int build;
+    return c->nb_entrees <= ENTREES_LEURRE || dossiers_du_chemin(s, n, &build) == 0;
+}
+
+/* Un contenu exécutable (MZ, ELF) au chemin s[0..n) est-il à bloquer (règle R1) : partout, sauf
+ * sous un dossier de compilation ou de dépendances d'une archive de plus de ENTREES_LEURRE
+ * entrées ? */
+static int contenu_executable_bloque(const Contexte *c, const unsigned char *s, size_t n)
+{
+    int build;
+    dossiers_du_chemin(s, n, &build);
+    return c->nb_entrees <= ENTREES_LEURRE || !build;
+}
+
 /* ---------- Répertoire central ---------- */
 
 typedef struct {
@@ -333,9 +386,13 @@ static void examiner_nom_membre(Contexte *c, const Entree *x, uint32_t systeme, 
         pieces_ext_sure(ex.ext_avant, a);
         pieces_ext_sure(ex.ext, b);
         signaler(c, R_DOUBLE_EXT, "double extension .%s.%s dans l'archive ZIP", a, b);
-    } else if (ex.executable) {
+    } else if (ex.executable && executable_leurre(c, x->nom, x->lg_nom)) {
         pieces_ext_sure(ex.ext, b);
         signaler(c, R_EXT_EXEC, "fichier ex\xC3\xA9" "cutable .%s dans l'archive ZIP", b);
+    } else if (ex.executable) {
+        pieces_ext_sure(ex.ext, b);
+        signaler(c, R_EXT_EXEC_MOYEN, "fichier ex\xC3\xA9" "cutable .%s dans un dossier de "
+                 "l'archive ZIP", b);
     }
 
     size_t debut = 0;
@@ -723,7 +780,12 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
     static const char *const ARCHIVES[] = { "zip", "rar", "7z", "gz", "cab", "iso" };
     const char *type = magic_type_reel(apercu, lg);
     if (strcmp(type, "exe") == 0 || strcmp(type, "elf") == 0) {
-        signaler(c, R_CONTENU_EXEC, "contenu ex\xC3\xA9" "cutable (%s) dans l'archive ZIP", type);
+        if (contenu_executable_bloque(c, x->nom, x->lg_nom))
+            signaler(c, R_CONTENU_EXEC, "contenu ex\xC3\xA9" "cutable (%s) dans l'archive ZIP",
+                     type);
+        else
+            signaler(c, R_CONTENU_EXEC_MOYEN, "contenu ex\xC3\xA9" "cutable (%s) dans un dossier "
+                     "de compilation de l'archive ZIP", type);
         return;
     }
     if (egal_mot(x->nom, x->lg_nom, "[content_types].xml")) {
@@ -872,7 +934,7 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
                      BudgetZip *budget, InfoZip *info, ListeAlertes *alertes)
 {
     memset(info, 0, sizeof *info);
-    Contexte c = { alertes, budget, profondeur, niveau, 0, SM_OK };
+    Contexte c = { alertes, budget, profondeur, niveau, 0, SM_OK, 0 };
     char t1[32], t2[32];
 
     if (niveau > ZIP_NIVEAUX_MAX) {
@@ -918,6 +980,7 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
     }
     budget->entrees -= nb;
     info->nb_entrees = nb;
+    c.nb_entrees = nb;
 
     Entree *e = calloc(nb > 0 ? nb : 1, sizeof *e);
     if (e == NULL)

@@ -631,6 +631,59 @@ static void test_pieces_zip_noms_membres(void)
     VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
 }
 
+static void test_pieces_zip_executables_projet(void)
+{
+    /* Règle R1 : dans une archive de plus de 3 entrées, un exécutable ou un script rangé dans un
+     * dossier est courant (projet de TP) : moyenne. À la racine, ou dans une petite archive (le
+     * leurre « double-cliquez »), il reste haute. */
+    MtEntreeZip e[5] = {
+        mt_zip_entree("tp/README.md", TEXTE, LG_TEXTE),
+        mt_zip_entree("tp/index.html", "<html></html>", 13),
+        mt_zip_entree("tp/style.css", "body{}", 6),
+        mt_zip_entree("tp/js/script.js", "alert(1);", 9),
+        mt_zip_entree("tp/gradlew.bat", "@echo off\r\n", 11),
+    };
+    VERIFIER_ZIP(e, 5, NULL, SM_OK, "extension_executable", GRAV_MOYENNE);
+    e[3].nom = "script.js";
+    VERIFIER_ZIP(e, 5, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+    e[3].nom = "./script.js";
+    VERIFIER_ZIP(e, 5, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+    e[3].nom = "tp/js/script.js";
+    /* Trois entrées ou moins : haute même dans un dossier. */
+    VERIFIER_ZIP(e + 2, 3, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+    /* Double extension et caractère de direction : haute partout. */
+    e[4].nom = "tp/devoir.pdf.exe";
+    VERIFIER_ZIP(e, 5, NULL, SM_ERR_LIMITE, "double_extension", GRAV_HAUTE);
+    e[4].nom = "tp/rapport\xE2\x80\xAE" "fdp.txt";
+    VERIFIER_ZIP(e, 5, NULL, SM_ERR_LIMITE, "nom_bidi", GRAV_HAUTE);
+
+    /* Contenu MZ : haute, sauf sous un dossier de compilation ou de dépendances d'une archive de
+     * plus de 3 entrées. */
+    e[4] = mt_zip_entree("tp/outils/app.exe", MZ_COURT, sizeof MZ_COURT - 1);
+    VERIFIER_ZIP(e, 5, NULL, SM_ERR_LIMITE, "contenu_executable", GRAV_HAUTE);
+    static const char *const build[] = {
+        "tp/venv/Scripts/python.exe", "Projet/Bin/Debug/app.exe", "tp/obj/x.dll",
+        "tp/.venv/Lib/site-packages/x/_core.pyd", "tp/node_modules/.bin/esbuild",
+        "tp/target/release/outil.exe", "tp/dist/app.exe", "tp/out/a.exe", "tp/build/a.exe",
+        "tp/Release/a.exe", "tp/__pycache__/a.exe", "tp/.git/hooks/a.exe",
+    };
+    for (size_t i = 0; i < sizeof build / sizeof build[0]; i++) {
+        e[4].nom = build[i];
+        VERIFIER_ZIP(e, 5, NULL, SM_OK, "contenu_executable", GRAV_MOYENNE);
+    }
+    e[4].nom = "tp/venv/Scripts/python.exe";
+    VERIFIER_ZIP(e, 5, NULL, SM_OK, "extension_executable", GRAV_MOYENNE);
+    /* Même chemin dans une petite archive, ou à la racine, ou sous un nom de fichier « bin » qui
+     * n'est pas un dossier : haute. */
+    MtEntreeZip petite[3] = { e[0], e[1], e[4] };
+    petite[2].nom = "tp/venv/Lib/x/_core.pyd";
+    VERIFIER_ZIP(petite, 3, NULL, SM_ERR_LIMITE, "contenu_executable", GRAV_HAUTE);
+    e[4].nom = "photo.jpg";
+    VERIFIER_ZIP(e, 5, NULL, SM_ERR_LIMITE, "contenu_executable", GRAV_HAUTE);
+    e[4].nom = "tp/bin";
+    VERIFIER_ZIP(e, 5, NULL, SM_ERR_LIMITE, "contenu_executable", GRAV_HAUTE);
+}
+
 static void test_pieces_zip_contenu_executable(void)
 {
     static const unsigned char mz[] = "MZ\x90\0\x03\0\0\0\x04\0\0\0\xFF\xFF\0\0";
@@ -1977,6 +2030,7 @@ void suite_pieces(void)
     LANCER(test_pieces_zip_chemins);
     LANCER(test_pieces_zip_noms_membres);
     LANCER(test_pieces_zip_contenu_executable);
+    LANCER(test_pieces_zip_executables_projet);
     LANCER(test_pieces_zip_imbrication);
     LANCER(test_pieces_zip_depassement);
     LANCER(test_pieces_zip_chiffre_et_methode);
