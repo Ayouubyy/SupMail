@@ -26,7 +26,23 @@ Les couches de sécurité, le classement, l'IA locale, le calendrier et le table
    make test     # lance les tests unitaires
    ```
 
-SQLite est fourni dans `third_party/sqlite/` (version dans `VERSION`) : rien d'autre à installer.
+Les bibliothèques utilisées sont fournies dans `third_party/` (voir [Bibliothèques](#bibliothèques)) :
+rien d'autre à installer.
+
+### Bibliothèques
+
+Le code tiers est compilé avec le programme : `supmail.exe` reste un seul fichier, sans DLL. Chaque dossier
+de `third_party/` contient la licence d'origine et un fichier `VERSION` (version, adresse d'origine, empreinte).
+
+| Bibliothèque | Version | Rôle | Licence |
+|---|---|---|---|
+| SQLite | 3.54.1 | base de données locale | domaine public |
+| mongoose | 7.24 | serveur web local du tableau de bord (sur 127.0.0.1 uniquement) | GPLv2 (ou licence commerciale) |
+| cJSON | 1.7.19 | lecture et écriture du JSON | MIT |
+
+**mongoose est sous licence GPLv2.** Un programme qui l'intègre ne peut être distribué que sous des
+conditions compatibles avec la GPLv2 : c'est le choix retenu pour SupMail, projet étudiant publié avec
+son code source. Une diffusion sous une autre licence demanderait la licence commerciale de Cesanta.
 
 ### Vérifications mémoire (Linux)
 
