@@ -730,6 +730,37 @@ static void test_dates_texte_lignes_tres_longues(void)
         free(t);
     }
 
+    /* Un mot lu par morceaux de 1 Ko : un morceau qui suit n'est pas un mot-clé (« aaa…ademain »,
+       « é́é́…demain »), un nombre qui suit n'est pas un jour. */
+    static const char *const AVANTS[] = { "a", "\xC3\xA9\xCC\x81", "1" };
+    static const char *const APRES[] = { "demain", "demain", "5/12/2026 à 9h" };
+    for (size_t i = 0; i < sizeof AVANTS / sizeof AVANTS[0]; i++)
+        for (size_t lg = 1016; lg <= 1032; lg += strlen(AVANTS[i])) {   /* motifs entiers */
+            t = repeter(AVANTS[i], lg);
+            VERIFIER(t != NULL);
+            if (t == NULL)
+                continue;
+            char *u = malloc(lg + 32);
+            VERIFIER(u != NULL);
+            if (u != NULL) {
+                snprintf(u, lg + 32, "%s%s", t, APRES[i]);
+                AUCUNE_DATE(u, JEU3);
+                free(u);
+            }
+            free(t);
+        }
+
+    /* Une ligne citée reste reconnue derrière plus de 1 Ko de blancs. */
+    t = malloc(4096);
+    VERIFIER(t != NULL);
+    if (t != NULL) {
+        strcpy(t, "Merci\n");
+        memset(t + 6, ' ', 3000);
+        strcpy(t + 3006, "> le 4 décembre");
+        AUCUNE_DATE(t, JEU3);
+        free(t);
+    }
+
     /* Des blancs à perte de vue au milieu de la date : elle reste lisible. */
     t = malloc(TAILLE + 32);
     VERIFIER(t != NULL);
