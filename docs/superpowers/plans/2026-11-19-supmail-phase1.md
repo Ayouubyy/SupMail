@@ -1145,7 +1145,7 @@ tests/docker/Dockerfile
   - file name from `intake_nom_neuf`'s format, in UTC;
   - when Outlook can't read the body (encrypted email): headers only, plus `X-SupMail-Corps: indisponible` (design §10).
 - [ ] **Step 2: Static checks.** These commands must print nothing:
-  - `grep -n -i -E 'MsgBox|\.Save\b|\.Delete|\.Move|UnRead *=' capture/SupMailCapture.bas`
+  - `grep -n -i -E 'MsgBox|CallByName|\.Save\b|\.(Delete|Move)\b|UnRead *=' capture/SupMailCapture.bas`. *(After the Phase 1b review)* This replaces `\.Delete|\.Move`: `FileSystemObject.DeleteFile` now passes, and `CallByName` is refused so those methods can't be called by name. See `capture/GUIDE_ACTIVATION.md`.
   - `grep -L $'\r' capture/SupMailCapture.bas` (CRLF required)
 - [ ] **Step 3: Format check without Outlook.** Write `tests/fixtures/README.md` saying which macro procedure produces each header of fixtures 07–09. Check that every header the macro writes appears in at least one of those fixtures, and the reverse.
 - [ ] **Step 4: Write `GUIDE_ACTIVATION.md`** (French, numbered steps with the exact Outlook menu names):
