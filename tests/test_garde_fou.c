@@ -825,9 +825,11 @@ static int classification_saine(const Classification *c)
             return 0;
     if (!(c->confiance >= 0.0f && c->confiance <= 1.0f))
         return 0;
-    size_t n = strnlen(c->justification, sizeof c->justification);
-    if (n == sizeof c->justification)
+    /* memchr plutôt que strnlen, qui n'est pas du C11 (absent sous Linux en -std=c11). */
+    const char *nul = memchr(c->justification, '\0', sizeof c->justification);
+    if (nul == NULL)
         return 0;
+    size_t n = (size_t)(nul - c->justification);
     for (size_t i = 0; i < n;) {
         size_t l = utf8_sequence_valide((const unsigned char *)c->justification + i, n - i);
         if (l == 0 || (unsigned char)c->justification[i] < 0x20)

@@ -153,6 +153,14 @@ int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant, Even
  */
 int garde_fou_lien(const char *texte);
 
+/* Classes de caractères (points de code), partagées avec prompt.c :
+ *   interdit : contrôles (C0, DEL, C1), invisibles et mise en forme (largeur nulle, bidi, tiret
+ *              conditionnel, sélecteurs de variante, « tag »), zones privées, non-caractères ;
+ *   blanc    : espace, tabulation, \n, \r, espaces spéciales (insécable, fines, cadratin…),
+ *              séparateurs de ligne et de paragraphe U+2028 et U+2029. */
+int garde_fou_caractere_interdit(uint32_t cp);
+int garde_fou_caractere_blanc(uint32_t cp);
+
 /*
  * Lit une date ISO 8601 des formes acceptées pour debut et fin (voir plus haut). *utc reçoit
  * l'instant en secondes UTC, *journee 1 pour une date seule (minuit à Tunis) et 0 sinon.

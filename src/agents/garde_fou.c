@@ -82,7 +82,7 @@ static uint32_t decoder(const unsigned char *s, size_t l)
 
 /* Blancs ramenés à une espace dans les textes : tabulation, sauts de ligne, espaces
  * spéciales, séparateurs de ligne et de paragraphe. */
-static int est_blanc(uint32_t cp)
+int garde_fou_caractere_blanc(uint32_t cp)
 {
     return cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == 0xA0 || cp == 0x1680 ||
            (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
@@ -91,7 +91,7 @@ static int est_blanc(uint32_t cp)
 
 /* Caractères refusés dans un texte de l'IA : contrôles, invisibles et mise en forme, zones
  * privées, non-caractères. */
-static int est_interdit(uint32_t cp)
+int garde_fou_caractere_interdit(uint32_t cp)
 {
     if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
         return 1;
@@ -123,7 +123,7 @@ static unsigned char plier(uint32_t cp)
         return '/';
     if (cp == 0x2236 || cp == 0xA789 || cp == 0xFE55 || cp == 0xFE13 || cp == 0x589)
         return ':';
-    if (est_blanc(cp))
+    if (garde_fou_caractere_blanc(cp))
         return ' ';
     return 0x80;
 }
@@ -197,12 +197,12 @@ static GardeMotif texte_propre(const char *s, size_t points_max, char *dest, siz
         if (l == 0)
             return GARDE_CARACTERE;
         uint32_t cp = decoder(u + i, l);
-        if (est_blanc(cp)) {
+        if (garde_fou_caractere_blanc(cp)) {
             espace = o > 0;
             i += l;
             continue;
         }
-        if (est_interdit(cp))
+        if (garde_fou_caractere_interdit(cp))
             return GARDE_CARACTERE;
         size_t besoin = l + (espace ? 1 : 0);
         points += espace ? 2 : 1;
