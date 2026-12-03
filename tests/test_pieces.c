@@ -809,6 +809,35 @@ static void test_pieces_zip_chiffre_et_methode(void)
     VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_methode", GRAV_HAUTE);
 }
 
+static void test_pieces_zip_drapeaux_chiffrement(void)
+{
+    /* Bit 6 (chiffrement fort) ou bit 13 sans le bit 0 : 7-Zip, l'Explorateur et Python ne lisent
+     * que le bit 0 et extraient l'entrée en clair. Ce n'est pas une entrée chiffrée (qu'on ne
+     * pourrait pas inspecter) : archive mal formée, bloquée. */
+    static const unsigned char mz[] = "MZ\x90\0\x03\0\0\0\x04\0\0\0\xFF\xFF\0\0";
+    MtEntreeZip e = mt_zip_entree("rapport.txt", mz, sizeof mz - 1);
+    e.drapeaux = 0x0040;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    e.drapeaux = 0x2000;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Chiffrement fort avec le bit 0 : entrée chiffrée, non inspectable. */
+    unsigned char alea[64];
+    remplir_alea(alea, sizeof alea, 13);
+    e = mt_zip_entree("sujet.pdf", alea, sizeof alea);
+    e.brut = 1;
+    e.usize = 500;
+    e.drapeaux = 0x0041;
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, "zip_chiffre", GRAV_MOYENNE);
+
+    /* Bits 6 ou 13 différents entre l'en-tête local et le répertoire central. */
+    e.drapeaux_local = 0x0001;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    e.drapeaux = 0x0001;
+    e.drapeaux_local = 0x2001;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+}
+
 static void test_pieces_zip_fin_repertoire(void)
 {
     MtEntreeZip e = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
@@ -1628,6 +1657,7 @@ void suite_pieces(void)
     LANCER(test_pieces_zip_imbrication);
     LANCER(test_pieces_zip_depassement);
     LANCER(test_pieces_zip_chiffre_et_methode);
+    LANCER(test_pieces_zip_drapeaux_chiffrement);
     LANCER(test_pieces_zip_fin_repertoire);
     LANCER(test_pieces_zip_zip64);
     LANCER(test_pieces_zip_entetes_incoherents);

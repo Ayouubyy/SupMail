@@ -29,6 +29,7 @@ MtEntreeZip mt_zip_entree(const char *nom, const void *donnees, size_t taille)
     e.usize = -1;
     e.csize = -1;
     e.decalage = -1;
+    e.drapeaux_local = -1;
     return e;
 }
 
@@ -103,10 +104,11 @@ int mt_zip_fabriquer(const MtEntreeZip *e, size_t nb, const MtOptionsZip *o, Cha
         ecrits[i].decalage = x->decalage >= 0 ? (uint32_t)x->decalage : (uint32_t)sortie->taille;
 
         const char *nom_local = x->nom_local ? x->nom_local : x->nom;
-        int descripteur = (x->drapeaux & 8) != 0;
+        uint32_t drapeaux_local = x->drapeaux_local >= 0 ? (uint32_t)x->drapeaux_local : x->drapeaux;
+        int descripteur = (drapeaux_local & 8) != 0;
         ecrire32(sortie, 0x04034b50);
         ecrire16(sortie, 20);
-        ecrire16(sortie, x->drapeaux);
+        ecrire16(sortie, drapeaux_local);
         ecrire16(sortie, x->methode);
         ecrire16(sortie, 0);
         ecrire16(sortie, 0x21);

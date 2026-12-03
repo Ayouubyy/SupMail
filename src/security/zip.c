@@ -25,9 +25,13 @@
 #define COMMENTAIRE_MAX  65535u
 
 /* Drapeaux : bit 0 chiffré, bit 3 descripteur de données, bit 6 chiffrement fort, bit 13
- * répertoire central chiffré. */
-#define DRAPEAUX_CHIFFRE (0x0001u | 0x0040u | 0x2000u)
+ * répertoire central chiffré. 7-Zip, l'Explorateur et Python ne regardent que le bit 0 : les bits
+ * 6 et 13 sans lui ne chiffrent rien (l'entrée s'extrait en clair), c'est une archive mal formée. */
+#define DRAPEAU_CHIFFRE     0x0001u
+#define DRAPEAUX_CHIFFRE_FORT (0x0040u | 0x2000u)
 #define DRAPEAU_DESCRIPTEUR 0x0008u
+/* Drapeaux qui doivent être identiques dans l'en-tête local et le répertoire central. */
+#define DRAPEAUX_COMPARES   (DRAPEAU_CHIFFRE | DRAPEAUX_CHIFFRE_FORT | DRAPEAU_DESCRIPTEUR)
 
 static uint32_t lire16(const unsigned char *p)
 {
@@ -372,7 +376,9 @@ static int lire_repertoire(Contexte *c, const unsigned char *d, uint32_t debut, 
             return 0;
         }
 
-        x->chiffre = (x->drapeaux & DRAPEAUX_CHIFFRE) != 0;
+        x->chiffre = (x->drapeaux & DRAPEAU_CHIFFRE) != 0;
+        if (!x->chiffre && (x->drapeaux & DRAPEAUX_CHIFFRE_FORT) != 0)
+            signaler(c, R_MALFORME, MAL_FORME "drapeau de chiffrement fort sans chiffrement");
         if (x->chiffre)
             nb_chiffres++;
         else if (x->methode != 0 && x->methode != 8)
@@ -469,7 +475,7 @@ static void verifier_plages(Contexte *c, const unsigned char *d, uint32_t debut_
         uint32_t drapeaux = lire16(h + 6);
         int ok = lire16(h + 26) == x->lg_nom && memcmp(h + TAILLE_LOCAL, x->nom, x->lg_nom) == 0
               && lire16(h + 8) == x->methode
-              && (drapeaux & (1u | DRAPEAU_DESCRIPTEUR)) == (x->drapeaux & (1u | DRAPEAU_DESCRIPTEUR));
+              && (drapeaux & DRAPEAUX_COMPARES) == (x->drapeaux & DRAPEAUX_COMPARES);
         if (ok && !(drapeaux & DRAPEAU_DESCRIPTEUR))
             ok = lire32(h + 18) == x->csize && lire32(h + 22) == x->usize;
         if (!ok) {

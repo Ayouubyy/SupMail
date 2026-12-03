@@ -18,6 +18,7 @@ typedef struct {
     uint16_t             methode;       /* 0 stocké, 8 deflate, autre : données brutes */
     int                  brut;          /* 1 : donnees copiées telles quelles (pas de deflate) */
     uint16_t             drapeaux;      /* bit 0 chiffré, bit 3 descripteur de données */
+    int32_t              drapeaux_local; /* < 0 : comme drapeaux ; sinon ceux de l'en-tête local */
     int64_t              usize;         /* < 0 : réelle ; sinon taille non compressée annoncée */
     int64_t              csize;         /* < 0 : réelle ; sinon taille compressée annoncée */
     int64_t              decalage;      /* < 0 : réel ; sinon décalage de l'en-tête local annoncé */
