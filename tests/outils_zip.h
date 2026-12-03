@@ -60,4 +60,16 @@ int mt_zip_fabriquer(const MtEntreeZip *e, size_t nb, const MtOptionsZip *o, Cha
  * noms[i] (types[i] : 1 stockage, 2 flux), complété par des zéros à un multiple de 512 octets. */
 int mt_ole_fabriquer(const char *const *noms, const int *types, size_t nb, Chaine *sortie);
 
+typedef struct {
+    const char          *nom;
+    int                  type;      /* 1 stockage, 2 flux */
+    const unsigned char *donnees;   /* contenu d'un flux */
+    size_t               taille;
+} MtEntreeOle;
+
+/* Conteneur OLE2 version 3 (secteurs de 512 octets) complet : FAT, répertoire, mini-FAT et
+ * contenu des flux. Un flux de moins de 4 096 octets va dans le mini-flux, les autres dans des
+ * secteurs ordinaires, chaînés de la fin vers le début si inverse (il faut suivre la FAT). */
+int mt_ole_fabriquer_flux(const MtEntreeOle *e, size_t nb, int inverse, Chaine *sortie);
+
 #endif

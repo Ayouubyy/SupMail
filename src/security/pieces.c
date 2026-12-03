@@ -6,6 +6,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ---------- Listes d'extensions ---------- */
@@ -152,18 +153,298 @@ void pieces_ext_sure(const char *ext, char *dst)
 
 /* ---------- Conteneurs OLE2 ---------- */
 
-#define OLE_ENTREE 128
+#define OLE_ENTREE   128
+#define OLE_COUPURE  4096u   /* un flux plus petit est rangé dans le mini-flux (MS-CFB) */
+#define OLE_MINI     64u     /* taille d'un mini-secteur */
+
+static uint32_t lu16(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+}
+
+static uint32_t lu32(const unsigned char *p)
+{
+    return lu16(p) | (lu16(p + 2) << 16);
+}
+
+/* Lecteur des flux d'un conteneur OLE2 (MS-CFB). Toute position et toute taille viennent du
+ * fichier : chacune est bornée par n avant usage. */
+typedef struct {
+    const unsigned char *d;
+    size_t         n;
+    unsigned       decalage;     /* log2 de la taille d'un secteur : 9 ou 12 */
+    size_t         secteur;
+    int            version;
+    uint32_t      *fat;          /* numéros des secteurs de la FAT, dans l'ordre (DIFAT) */
+    size_t         nb_fat;
+    uint32_t       rep, minifat, nb_minifat;
+    unsigned char *mini;         /* mini-flux (flux de l'entrée racine), lu à la première demande */
+    uint64_t       taille_mini;
+    unsigned char *mfat;         /* mini-FAT */
+    uint64_t       taille_mfat;
+    int            mini_lu;      /* 0 : pas encore ; 1 : lu ; -1 : illisible */
+    uint64_t       lus;          /* octets de flux déjà lus (bornés : voir OLE_LECTURES) */
+} Cfb;
+
+/* Les flux d'un fichier sain tiennent dans le fichier : au-delà de 2 n + 1 Mio lus, des entrées
+ * désignent les mêmes secteurs pour faire travailler l'analyse. */
+#define OLE_LECTURES(n) (2 * (uint64_t)(n) + (1u << 20))
+
+/* Adresse du secteur s et nombre de ses octets présents dans le fichier ; NULL s'il est dehors. */
+static const unsigned char *secteur(const Cfb *f, uint32_t s, size_t *dispo)
+{
+    uint64_t off = ((uint64_t)s + 1) << f->decalage;
+    if (off >= f->n)
+        return NULL;
+    size_t reste = f->n - (size_t)off;
+    *dispo = reste < f->secteur ? reste : f->secteur;
+    return f->d + off;
+}
+
+/* Secteur qui suit s dans sa chaîne (FAT). */
+static int suivant(const Cfb *f, uint32_t s, uint32_t *suiv)
+{
+    size_t par = f->secteur / 4;
+    size_t idx = s / par, off = (s % par) * 4;
+    size_t dispo;
+    if (idx >= f->nb_fat)
+        return 0;
+    const unsigned char *p = secteur(f, f->fat[idx], &dispo);
+    if (p == NULL || off + 4 > dispo)
+        return 0;
+    *suiv = lu32(p + off);
+    return 1;
+}
+
+static void cfb_fermer(Cfb *f)
+{
+    free(f->fat);
+    free(f->mini);
+    free(f->mfat);
+    f->fat = NULL;
+    f->mini = f->mfat = NULL;
+}
+
+/* Lit l'en-tête et la DIFAT. Renvoie 1, ou 0 si la structure est invalide ou la mémoire manque. */
+static int cfb_ouvrir(Cfb *f, const unsigned char *d, size_t n)
+{
+    memset(f, 0, sizeof *f);
+    f->d = d;
+    f->n = n;
+    if (n < 512 || memcmp(d, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8) != 0)
+        return 0;
+    unsigned decalage = (unsigned)lu16(d + 0x1E);
+    if ((decalage != 9 && decalage != 12) || lu16(d + 0x20) != 6 || lu32(d + 0x38) != OLE_COUPURE)
+        return 0;
+    f->decalage = decalage;
+    f->secteur = (size_t)1 << decalage;
+    f->version = (int)lu16(d + 0x1A);
+    size_t nb_secteurs = n / f->secteur;
+    uint32_t nb_fat = lu32(d + 0x2C);
+    if (nb_fat > nb_secteurs)
+        return 0;
+    f->fat = malloc((nb_fat > 0 ? nb_fat : 1) * sizeof *f->fat);
+    if (f->fat == NULL)
+        return 0;
+    size_t k = 0;
+    for (; k < nb_fat && k < 109; k++)
+        f->fat[k] = lu32(d + 0x4C + 4 * k);
+    uint32_t s = lu32(d + 0x44);
+    size_t par = f->secteur / 4;
+    for (size_t tours = 0; k < nb_fat; tours++) {
+        size_t dispo;
+        const unsigned char *p = secteur(f, s, &dispo);
+        if (p == NULL || dispo < f->secteur || tours > nb_secteurs) {
+            cfb_fermer(f);
+            return 0;
+        }
+        for (size_t i = 0; i + 1 < par && k < nb_fat; i++)
+            f->fat[k++] = lu32(p + 4 * i);
+        s = lu32(p + 4 * (par - 1));
+    }
+    f->nb_fat = nb_fat;
+    f->rep = lu32(d + 0x30);
+    f->minifat = lu32(d + 0x3C);
+    f->nb_minifat = lu32(d + 0x40);
+    return 1;
+}
+
+/* Taille annoncée par l'entrée de répertoire e (32 bits en version 3, 64 en version 4). */
+static uint64_t taille_entree(const Cfb *f, const unsigned char *e)
+{
+    uint64_t t = lu32(e + 0x78);
+    if (f->version == 4)
+        t |= (uint64_t)lu32(e + 0x7C) << 32;
+    return t;
+}
+
+static int compter_lecture(Cfb *f, uint64_t taille)
+{
+    if (taille > f->n || f->lus + taille > OLE_LECTURES(f->n))
+        return 0;
+    f->lus += taille;
+    return 1;
+}
+
+/* Lit les taille octets de la chaîne de secteurs qui commence en s ; *sortie à libérer. */
+static int lire_chaine(Cfb *f, uint32_t s, uint64_t taille, unsigned char **sortie)
+{
+    *sortie = NULL;
+    if (!compter_lecture(f, taille))
+        return 0;
+    unsigned char *t = malloc(taille > 0 ? (size_t)taille : 1);
+    if (t == NULL)
+        return 0;
+    size_t lu = 0;
+    while (lu < taille) {
+        size_t dispo, m = taille - lu < f->secteur ? (size_t)(taille - lu) : f->secteur;
+        const unsigned char *p = secteur(f, s, &dispo);
+        if (p == NULL || dispo < m) {
+            free(t);
+            return 0;
+        }
+        memcpy(t + lu, p, m);
+        lu += m;   /* taille <= n : au plus n / secteur + 1 tours, même sur une chaîne en boucle */
+        if (lu < taille && !suivant(f, s, &s)) {
+            free(t);
+            return 0;
+        }
+    }
+    *sortie = t;
+    return 1;
+}
+
+/* Charge le mini-flux (flux de l'entrée racine, première entrée du répertoire) et la mini-FAT. */
+static int charger_mini(Cfb *f)
+{
+    if (f->mini_lu != 0)
+        return f->mini_lu > 0;
+    f->mini_lu = -1;
+    size_t dispo;
+    const unsigned char *r = secteur(f, f->rep, &dispo);
+    if (r == NULL || dispo < OLE_ENTREE || r[66] != 5)
+        return 0;
+    uint64_t taille = taille_entree(f, r);
+    if (!lire_chaine(f, lu32(r + 0x74), taille, &f->mini))
+        return 0;
+    f->taille_mini = taille;
+    uint64_t taille_mfat = (uint64_t)f->nb_minifat * f->secteur;
+    if (!lire_chaine(f, f->minifat, taille_mfat, &f->mfat))
+        return 0;
+    f->taille_mfat = taille_mfat;
+    f->mini_lu = 1;
+    return 1;
+}
+
+/* Lit les taille octets de la chaîne de mini-secteurs qui commence en s. */
+static int lire_mini(Cfb *f, uint32_t s, uint64_t taille, unsigned char **sortie)
+{
+    *sortie = NULL;
+    if (!charger_mini(f) || taille > f->taille_mini || !compter_lecture(f, taille))
+        return 0;
+    unsigned char *t = malloc(taille > 0 ? (size_t)taille : 1);
+    if (t == NULL)
+        return 0;
+    size_t lu = 0;
+    while (lu < taille) {
+        uint64_t off = (uint64_t)s * OLE_MINI;
+        size_t m = taille - lu < OLE_MINI ? (size_t)(taille - lu) : OLE_MINI;
+        if (off + m > f->taille_mini) {
+            free(t);
+            return 0;
+        }
+        memcpy(t + lu, f->mini + off, m);
+        lu += m;
+        if (lu < taille) {
+            if ((uint64_t)s * 4 + 4 > f->taille_mfat) {
+                free(t);
+                return 0;
+            }
+            s = lu32(f->mfat + (size_t)s * 4);
+        }
+    }
+    *sortie = t;
+    return 1;
+}
+
+/* Lit le flux de l'entrée de répertoire e : *sortie (à libérer, NULL si vide) et *taille. */
+static int lire_flux(Cfb *f, const unsigned char *e, unsigned char **sortie, size_t *taille)
+{
+    *sortie = NULL;
+    *taille = 0;
+    uint64_t t = taille_entree(f, e);
+    if (t == 0)
+        return 1;
+    if (t > f->n)
+        return 0;
+    *taille = (size_t)t;
+    uint32_t debut = lu32(e + 0x74);
+    return t < OLE_COUPURE ? lire_mini(f, debut, t, sortie) : lire_chaine(f, debut, t, sortie);
+}
+
+/* Enregistrements BIFF (flux Workbook ou Book), lus dans l'ordre comme Excel : BoundSheet
+ * (0x0085) de type 1 (feuille de macros Excel 4.0) ou 6 (module VBA d'Excel 5) ; nom intégré
+ * Auto_Open ou Auto_Close (Lbl 0x0018) ; FilePass (0x002F, classeur chiffré). Excel refuse un
+ * flux qui ne commence pas par BOF (0x0809, ou 0x0409 / 0x0209 des versions anciennes) : ces
+ * octets viennent d'ailleurs (classeur incorporé lu avec la FAT du conteneur), flux illisible. */
+static void examiner_biff(const unsigned char *s, size_t n, InfoOle *io)
+{
+    if (n < 4 || (lu16(s) != 0x0809 && lu16(s) != 0x0409 && lu16(s) != 0x0209)) {
+        io->illisible = 1;
+        return;
+    }
+    size_t p = 0;
+    while (n - p >= 4) {
+        uint32_t type = lu16(s + p), lg = lu16(s + p + 2);
+        if (n - p - 4 < lg)
+            break;
+        const unsigned char *r = s + p + 4;
+        if (type == 0x0085 && lg >= 6 && (r[5] == 0x01 || r[5] == 0x06))
+            io->macro = 1;
+        if (type == 0x0018 && lg >= 16 && (lu16(r) & 0x0020) != 0) {
+            uint32_t car = r[15];
+            if ((r[14] & 1) != 0)
+                car = lg >= 17 ? lu16(r + 15) : 0;
+            if (car == 0x01 || car == 0x02)
+                io->macro = 1;
+        }
+        if (type == 0x002F)
+            io->chiffre = 1;
+        p += 4 + lg;
+    }
+}
+
+/* Flux « PowerPoint Document » : en-tête d'enregistrement conteneur (recVer 0xF) VBAInfoContainer
+ * (0x03FF, projet VBA) ou CryptSession10Container (0x2F14, présentation chiffrée), cherché à
+ * chaque octet : PowerPoint y arrive par des décalages, pas par un parcours depuis le début. */
+static void examiner_ppt(const unsigned char *s, size_t n, InfoOle *io)
+{
+    for (size_t p = 0; n >= 8 && p <= n - 8; p++) {
+        if ((s[p] & 0x0F) != 0x0F)
+            continue;
+        uint32_t type = lu16(s + p + 2);
+        if ((type != 0x03FF && type != 0x2F14) || lu32(s + p + 4) > n - p - 8)
+            continue;
+        if (type == 0x03FF)
+            io->macro = 1;
+        else
+            io->chiffre = 1;
+    }
+}
 
 void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io)
 {
     io->macro = 0;
     io->chiffre = 0;
     io->pieces_msg = 0;
+    io->illisible = 0;
     if (d == NULL)
         return;
     static const char *const MACROS[] = { "_vba_project", "_vba_project_cur", "vba", "macros" };
-    static const char *const CHIFFRE[] = { "encryptedpackage", "encryptioninfo" };
+    static const char *const CHIFFRE[] = { "encryptedpackage", "encryptioninfo", "encryptedsummary" };
     static const char PIECE_MSG[] = "__attach_version1.0_";
+    Cfb f;
+    int ouvert = 0;   /* 0 : pas encore ; 1 : ouvert ; -1 : structure illisible */
 
     for (size_t pos = 512; pos <= n && n - pos >= OLE_ENTREE; pos += OLE_ENTREE) {
         const unsigned char *e = d + pos;
@@ -193,7 +474,25 @@ void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io)
             io->chiffre = 1;
         if (type == 1 && strncmp(nom, PIECE_MSG, sizeof PIECE_MSG - 1) == 0)
             io->pieces_msg = 1;
+
+        int biff = type == 2 && (strcmp(nom, "workbook") == 0 || strcmp(nom, "book") == 0);
+        int ppt = type == 2 && strcmp(nom, "powerpoint document") == 0;
+        if (!biff && !ppt)
+            continue;
+        if (ouvert == 0)
+            ouvert = cfb_ouvrir(&f, d, n) ? 1 : -1;
+        unsigned char *flux = NULL;
+        size_t taille = 0;
+        if (ouvert < 0 || !lire_flux(&f, e, &flux, &taille))
+            io->illisible = 1;
+        else if (biff)
+            examiner_biff(flux, taille, io);
+        else
+            examiner_ppt(flux, taille, io);
+        free(flux);
     }
+    if (ouvert > 0)
+        cfb_fermer(&f);
 }
 
 /* ---------- Autres conteneurs ---------- */
@@ -409,6 +708,11 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
         if (io.pieces_msg) {
             ajouter(&an, "non_inspectable", GRAV_MOYENNE, "\xC3\xA9l\xC3\xA9ment Outlook dont les "
                     "pi\xC3\xA8" "ces jointes ne sont pas inspect\xC3\xA9" "es");
+            non_inspectable = 1;
+        }
+        if (io.illisible && !io.macro && !io.chiffre) {
+            ajouter(&an, "non_inspectable", GRAV_MOYENNE, "document Office dont un flux est "
+                    "illisible, non inspectable");
             non_inspectable = 1;
         }
     } else if (strcmp(type, "rar") == 0 || strcmp(type, "7z") == 0 || strcmp(type, "gz") == 0

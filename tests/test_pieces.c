@@ -282,6 +282,203 @@ static void test_pieces_ole_message_outlook(void)
     chaine_liberer(&c);
 }
 
+/* ---------- flux OLE2 : classeurs Excel et présentations PowerPoint ---------- */
+
+static void ajouter_biff(Chaine *c, unsigned type, const void *donnees, size_t lg)
+{
+    unsigned char h[4] = { (unsigned char)type, (unsigned char)(type >> 8), (unsigned char)lg,
+                           (unsigned char)(lg >> 8) };
+    chaine_ajouter(c, h, 4);
+    if (lg > 0)
+        chaine_ajouter(c, donnees, lg);
+}
+
+/* Flux Workbook BIFF8 : BOF, [FILEPASS], remplissage octets d'enregistrements quelconques, une
+ * feuille de type dt (0 : feuille de calcul, 1 : feuille de macros Excel 4.0), [nom intégré
+ * Auto_Open], EOF. */
+static void classeur(Chaine *c, size_t remplissage, int dt, int auto_open, int filepass)
+{
+    chaine_vider(c);
+    static const unsigned char bof[16] = { 0x00, 0x06, 0x05, 0x00 };
+    ajouter_biff(c, 0x0809, bof, sizeof bof);
+    if (filepass) {
+        static const unsigned char fp[6] = { 1, 0, 1, 0, 1, 0 };
+        ajouter_biff(c, 0x002F, fp, sizeof fp);
+    }
+    unsigned char bloc[1000];
+    memset(bloc, 'r', sizeof bloc);
+    while (remplissage > 0) {
+        size_t m = remplissage < sizeof bloc ? remplissage : sizeof bloc;
+        ajouter_biff(c, 0x00FC, bloc, m);
+        remplissage -= m;
+    }
+    unsigned char feuille[14] = { 0, 0, 0, 0, 0x02, (unsigned char)dt, 6, 0,
+                                  'M', 'a', 'c', 'r', 'o', '1' };
+    ajouter_biff(c, 0x0085, feuille, sizeof feuille);
+    if (auto_open) {
+        /* Lbl : fBuiltin (0x0020), cch 1, nom intégré 0x01 (Auto_Open) en caractères 8 bits. */
+        static const unsigned char lbl[16] = { 0x20, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01 };
+        ajouter_biff(c, 0x0018, lbl, sizeof lbl);
+    }
+    ajouter_biff(c, 0x000A, NULL, 0);
+}
+
+static void ajouter_ppt(Chaine *c, unsigned ver, unsigned type, uint32_t lg)
+{
+    unsigned char h[8] = { (unsigned char)ver, 0, (unsigned char)type, (unsigned char)(type >> 8),
+                           (unsigned char)lg, (unsigned char)(lg >> 8), (unsigned char)(lg >> 16),
+                           (unsigned char)(lg >> 24) };
+    chaine_ajouter(c, h, 8);
+}
+
+/* Flux « PowerPoint Document » : objet incorporé de remplissage octets, puis DocumentContainer
+ * { DocumentAtom, [DocInfoListContainer { VBAInfoContainer { VBAInfoAtom } }] }. */
+static void presentation(Chaine *c, size_t remplissage, int vba)
+{
+    chaine_vider(c);
+    if (remplissage > 0) {
+        ajouter_ppt(c, 0x00, 0x1011, (uint32_t)remplissage);
+        for (size_t i = 0; i < remplissage; i++)
+            chaine_ajouter_octet(c, 'p');
+    }
+    static const unsigned char zeros[40] = { 0 };
+    ajouter_ppt(c, 0x0F, 0x03E8, 48 + (vba ? 36 : 0));
+    ajouter_ppt(c, 0x01, 0x03E9, 40);
+    chaine_ajouter(c, zeros, 40);
+    if (vba) {
+        static const unsigned char atome[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0 };
+        ajouter_ppt(c, 0x0F, 0x07D0, 28);
+        ajouter_ppt(c, 0x0F, 0x03FF, 20);
+        ajouter_ppt(c, 0x02, 0x0400, 12);
+        chaine_ajouter(c, atome, sizeof atome);
+    }
+}
+
+/* Fichier OLE2 avec le seul flux nom = s. */
+static int ole_un_flux(const char *nom, const Chaine *s, int inverse, Chaine *c)
+{
+    MtEntreeOle e[2] = { { nom, 2, (const unsigned char *)s->donnees, s->taille },
+                         { "\x05" "SummaryInformation", 2, (const unsigned char *)"\xFE\xFF", 2 } };
+    return mt_ole_fabriquer_flux(e, 2, inverse, c);
+}
+
+static InfoOle examiner_ole(const Chaine *c)
+{
+    InfoOle io;
+    unsigned char *copie = malloc(c->taille ? c->taille : 1);
+    memset(&io, 0x55, sizeof io);
+    if (copie == NULL)
+        return io;
+    memcpy(copie, c->donnees, c->taille);
+    pieces_ole_examiner(copie, c->taille, &io);
+    free(copie);
+    return io;
+}
+
+static void test_pieces_ole_flux(void)
+{
+    /* Macros Excel 4.0 (XLM) : feuille de macros (BoundSheet de type 1) dans le flux Workbook,
+     * sans stockage VBA. Flux dans le mini-flux, puis dans des secteurs chaînés à l'envers. */
+    Chaine s, c;
+    chaine_init(&s);
+    chaine_init(&c);
+    for (int grand = 0; grand <= 1; grand++) {
+        size_t remplissage = grand ? 9000 : 100;
+        classeur(&s, remplissage, 1, 0, 0);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, grand, &c), 0);
+        InfoOle io = examiner_ole(&c);
+        VERIFIER(io.macro);
+        VERIFIER(!io.chiffre && !io.illisible);
+        /* Feuille de calcul ordinaire : rien. */
+        classeur(&s, remplissage, 0, 0, 0);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, grand, &c), 0);
+        io = examiner_ole(&c);
+        VERIFIER(!io.macro && !io.chiffre && !io.illisible);
+        /* Nom intégré Auto_Open. */
+        classeur(&s, remplissage, 0, 1, 0);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, grand, &c), 0);
+        VERIFIER(examiner_ole(&c).macro);
+        /* Classeur chiffré (FILEPASS) : le type des feuilles est chiffré, non inspectable. */
+        classeur(&s, remplissage, 0, 0, 1);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, grand, &c), 0);
+        VERIFIER(examiner_ole(&c).chiffre);
+        /* Classeur Excel 95 : flux Book. */
+        classeur(&s, remplissage, 1, 0, 0);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("Book", &s, grand, &c), 0);
+        VERIFIER(examiner_ole(&c).macro);
+
+        /* PowerPoint 97-2003 : le projet VBA est compressé dans le flux « PowerPoint Document »,
+         * annoncé par un VBAInfoContainer. */
+        presentation(&s, grand ? 9000 : 100, 1);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("PowerPoint Document", &s, grand, &c), 0);
+        io = examiner_ole(&c);
+        VERIFIER(io.macro);
+        presentation(&s, grand ? 9000 : 100, 0);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("PowerPoint Document", &s, grand, &c), 0);
+        io = examiner_ole(&c);
+        VERIFIER(!io.macro && !io.illisible);
+    }
+
+    /* Flux illisible (taille plus grande que le fichier, premier secteur hors du fichier) : on ne
+     * peut pas dire s'il contient des macros. Entrée 1 du répertoire (secteur 1). */
+    classeur(&s, 9000, 1, 0, 0);
+    VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, 0, &c), 0);
+    unsigned char *entree = (unsigned char *)c.donnees + 512 + 512 + 128;
+    VERIFIER_EGAL_ENTIER(entree[0], 'W');
+    unsigned char sauve[8];
+    memcpy(sauve, entree + 116, 8);
+    memcpy(entree + 120, "\xFF\xFF\xFF\x7F", 4);
+    InfoOle io = examiner_ole(&c);
+    VERIFIER(io.illisible);
+    memcpy(entree + 116, "\xF0\xFF\xFF\x0F", 4);
+    memcpy(entree + 120, sauve + 4, 4);
+    io = examiner_ole(&c);
+    VERIFIER(io.illisible);
+    memcpy(entree + 116, sauve, 8);
+    VERIFIER(examiner_ole(&c).macro);
+
+    /* Flux Workbook qui ne commence pas par BOF (Excel le refuse) : octets d'un autre fichier, par
+     * exemple un classeur incorporé lu avec la FAT du conteneur. Illisible, pas analysé en BIFF :
+     * son « BoundSheet » de type 1 ne compte pas. */
+    classeur(&s, 100, 1, 0, 0);
+    ((unsigned char *)s.donnees)[0] = 0x10;
+    VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, 0, &c), 0);
+    io = examiner_ole(&c);
+    VERIFIER(io.illisible && !io.macro);
+
+    /* Chaque préfixe et des mutations d'octets : aucune lecture hors du tampon, aucune boucle. */
+    for (int k = 0; k < 2; k++) {
+        if (k == 0)
+            classeur(&s, 9000, 1, 1, 0);
+        else
+            presentation(&s, 9000, 1);
+        VERIFIER_EGAL_ENTIER(ole_un_flux(k == 0 ? "Workbook" : "PowerPoint Document", &s, 1, &c),
+                             0);
+        Chaine p;
+        chaine_init(&p);
+        for (size_t n = 0; n <= c.taille; n += 7) {
+            chaine_vider(&p);
+            chaine_ajouter(&p, c.donnees, n);
+            examiner_ole(&p);
+        }
+        uint32_t graine = 99;
+        for (int m = 0; m < 3000; m++) {
+            chaine_vider(&p);
+            chaine_ajouter(&p, c.donnees, c.taille);
+            for (int o = 0; o < 3; o++) {
+                graine = graine * 1103515245u + 12345u;
+                size_t pos = (graine >> 8) % (k == 0 ? 2048 : c.taille);   /* en-tête, FAT, répertoire */
+                graine = graine * 1103515245u + 12345u;
+                p.donnees[pos] = (char)(graine >> 16);
+            }
+            examiner_ole(&p);
+        }
+        chaine_liberer(&p);
+    }
+    chaine_liberer(&s);
+    chaine_liberer(&c);
+}
+
 /* ---------- autres conteneurs ---------- */
 
 static void test_pieces_archives_autres(void)
@@ -1680,6 +1877,45 @@ static void test_pieces_analyse_macros(void)
     if (a != NULL)
         VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
     alertes_liberer(&l);
+
+    /* Classeur avec feuille de macros Excel 4.0, présentation 97-2003 avec projet VBA : pièces
+     * jointes et membres d'archive. */
+    Chaine s, zip;
+    chaine_init(&s);
+    chaine_init(&zip);
+    classeur(&s, 9000, 1, 0, 0);
+    VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, 1, &ole), 0);
+    v = ANALYSER("facture.xls", ole.donnees, ole.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+    MtEntreeZip m = mt_zip_entree("td/facture.xls", ole.donnees, ole.taille);
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_LIMITE, "macro_office", GRAV_HAUTE);
+    presentation(&s, 100, 1);
+    VERIFIER_EGAL_ENTIER(ole_un_flux("PowerPoint Document", &s, 0, &ole), 0);
+    v = ANALYSER("cours.pps", ole.donnees, ole.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+
+    /* Classeur chiffré ou illisible : non inspectable. */
+    classeur(&s, 9000, 0, 0, 1);
+    VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, 0, &ole), 0);
+    v = ANALYSER("notes.xls", ole.donnees, ole.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    alertes_liberer(&l);
+    classeur(&s, 9000, 1, 0, 0);
+    VERIFIER_EGAL_ENTIER(ole_un_flux("Workbook", &s, 0, &ole), 0);
+    memcpy(ole.donnees + 512 + 512 + 128 + 120, "\xFF\xFF\xFF\x7F", 4);
+    v = ANALYSER("notes.xls", ole.donnees, ole.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    VERIFIER(alerte(&l, "non_inspectable") != NULL);
+    alertes_liberer(&l);
+    m = mt_zip_entree("td/notes.xls", ole.donnees, ole.taille);
+    VERIFIER_ZIP(&m, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
+    chaine_liberer(&s);
+    chaine_liberer(&zip);
+
     chaine_liberer(&ole);
     chaine_liberer(&docx);
 }
@@ -2021,6 +2257,7 @@ void suite_pieces(void)
     LANCER(test_pieces_ole_macros);
     LANCER(test_pieces_ole_texte_vba_ignore);
     LANCER(test_pieces_ole_message_outlook);
+    LANCER(test_pieces_ole_flux);
     LANCER(test_pieces_archives_autres);
     LANCER(test_pieces_zip_propre);
     LANCER(test_pieces_zip_ratio);

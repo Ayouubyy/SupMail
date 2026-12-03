@@ -890,6 +890,9 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
         } else if (io.pieces_msg) {
             signaler(c, R_NON_INSPECTABLE, "\xC3\xA9l\xC3\xA9ment Outlook avec pi\xC3\xA8" "ces "
                      "jointes dans l'archive ZIP");
+        } else if (io.illisible) {
+            signaler(c, R_NON_INSPECTABLE, "document Office dont un flux est illisible dans "
+                     "l'archive ZIP");
         }
     }
     free(tampon);

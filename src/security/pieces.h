@@ -85,15 +85,21 @@ int pieces_ext_non_inspectable(const char *ext);
 int pieces_ext_image_disque(const char *ext);
 
 typedef struct {
-    int macro;        /* entrée _VBA_PROJECT, _VBA_PROJECT_CUR, VBA ou Macros */
-    int chiffre;      /* entrée EncryptedPackage ou EncryptionInfo (Office protégé par mot de passe) */
+    int macro;        /* entrée _VBA_PROJECT, _VBA_PROJECT_CUR, VBA ou Macros ; feuille de macros
+                         Excel 4.0 ou nom Auto_Open/Auto_Close d'un classeur ; projet VBA d'une
+                         présentation PowerPoint 97-2003 */
+    int chiffre;      /* Office protégé par mot de passe : entrée EncryptedPackage, EncryptionInfo ou
+                         EncryptedSummary, classeur FILEPASS, présentation chiffrée */
     int pieces_msg;   /* élément Outlook (.msg) avec pièces jointes (stockage __attach_version1.0_#…) */
+    int illisible;    /* flux à examiner (Workbook, Book, PowerPoint Document) impossible à lire */
 } InfoOle;
 
 /* Parcourt le répertoire d'un conteneur OLE2 (CFB). Les secteurs font 512 ou 4096 octets : toute
  * entrée de répertoire (128 octets) est alignée sur 128 octets dans le fichier. On examine donc
  * chaque emplacement aligné après l'en-tête, sans suivre la FAT : une entrée lisible par Office
- * ne peut pas échapper au parcours. */
+ * ne peut pas échapper au parcours. Les flux Workbook / Book (enregistrements BIFF : feuille de
+ * macros, Auto_Open, FILEPASS) et PowerPoint Document (VBAInfoContainer) sont lus en suivant la
+ * FAT ou la mini-FAT, chaque lecture bornée par la taille du fichier. */
 void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io);
 
 /* Conteneurs que magic_type_reel() ne nomme pas et qu'on ne sait pas ouvrir : "tar" (ustar à

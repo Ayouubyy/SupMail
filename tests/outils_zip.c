@@ -285,3 +285,136 @@ int mt_ole_fabriquer(const char *const *noms, const int *types, size_t nb, Chain
         chaine_ajouter_octet(sortie, 0);
     return sortie->echec ? -1 : 0;
 }
+
+/* Entrée de répertoire OLE2 complète dans e[0..128). */
+static void ecrire_entree_ole(unsigned char *e, const char *nom, int type, uint32_t debut,
+                              uint32_t taille, uint32_t droit, uint32_t enfant)
+{
+    memset(e, 0, 128);
+    size_t lg = strlen(nom);
+    if (lg > 31)
+        lg = 31;
+    for (size_t i = 0; i < lg; i++)
+        e[2 * i] = (unsigned char)nom[i];
+    e[64] = (unsigned char)((lg + 1) * 2);
+    e[66] = (unsigned char)type;
+    e[67] = 1;
+    pose32(e + 68, 0xFFFFFFFFu);                        /* frère gauche */
+    pose32(e + 72, droit);
+    pose32(e + 76, enfant);
+    pose32(e + 116, debut);
+    pose32(e + 120, taille);
+}
+
+int mt_ole_fabriquer_flux(const MtEntreeOle *e, size_t nb, int inverse, Chaine *sortie)
+{
+    enum { S = 512, M = 64, COUPURE = 4096, PAR = S / 4 };
+    const uint32_t LIBRE = 0xFFFFFFFFu, FIN = 0xFFFFFFFEu, SECT_FAT = 0xFFFFFFFDu;
+    chaine_vider(sortie);
+    uint32_t *debut = calloc(nb ? nb : 1, sizeof *debut);
+    if (debut == NULL)
+        return -1;
+    size_t total_mini = 0, regulier = 0;
+    for (size_t i = 0; i < nb; i++) {
+        if (e[i].type != 2 || e[i].taille == 0)
+            continue;
+        if (e[i].taille < COUPURE) {
+            debut[i] = (uint32_t)total_mini;
+            total_mini += (e[i].taille + M - 1) / M;
+        } else {
+            regulier += (e[i].taille + S - 1) / S;
+        }
+    }
+    size_t conteneur = (total_mini * M + S - 1) / S;
+    size_t minifat = (total_mini * 4 + S - 1) / S;
+    size_t repertoire = ((nb + 1) * 128 + S - 1) / S;
+    size_t donnees = repertoire + minifat + conteneur + regulier;
+    size_t nb_fat = 1;
+    while (nb_fat * PAR < donnees + nb_fat)
+        nb_fat++;
+    size_t total = nb_fat + donnees;
+    unsigned char *f = calloc(S * (1 + total), 1);
+    uint32_t *fat = malloc(nb_fat * PAR * sizeof *fat);
+    uint32_t *mfat = malloc((minifat ? minifat : 1) * PAR * sizeof *mfat);
+    if (nb_fat > 109 || f == NULL || fat == NULL || mfat == NULL) {
+        free(debut);
+        free(f);
+        free(fat);
+        free(mfat);
+        return -1;
+    }
+#define SECTEUR(i) (f + S * ((i) + 1))
+    for (size_t k = 0; k < nb_fat * PAR; k++)
+        fat[k] = LIBRE;
+    for (size_t k = 0; k < (minifat ? minifat : 1) * PAR; k++)
+        mfat[k] = LIBRE;
+    for (size_t k = 0; k < nb_fat; k++)
+        fat[k] = SECT_FAT;
+    size_t s_rep = nb_fat, s_minifat = s_rep + repertoire, s_cont = s_minifat + minifat;
+    size_t s_reg = s_cont + conteneur;
+    const size_t chaines[3][2] = { { s_rep, repertoire }, { s_minifat, minifat },
+                                   { s_cont, conteneur } };
+    for (size_t c = 0; c < 3; c++)
+        for (size_t k = 0; k < chaines[c][1]; k++)
+            fat[chaines[c][0] + k] = k + 1 < chaines[c][1] ? (uint32_t)(chaines[c][0] + k + 1) : FIN;
+
+    size_t prochain = s_reg;
+    for (size_t i = 0; i < nb; i++) {
+        if (e[i].type != 2 || e[i].taille == 0)
+            continue;
+        if (e[i].taille < COUPURE) {
+            size_t cnt = (e[i].taille + M - 1) / M;
+            for (size_t k = 0; k < cnt; k++)
+                mfat[debut[i] + k] = k + 1 < cnt ? (uint32_t)(debut[i] + k + 1) : FIN;
+            memcpy(SECTEUR(s_cont) + (size_t)debut[i] * M, e[i].donnees, e[i].taille);
+            continue;
+        }
+        size_t cnt = (e[i].taille + S - 1) / S;
+        for (size_t k = 0; k < cnt; k++) {
+            size_t phys = inverse ? prochain + cnt - 1 - k : prochain + k;
+            size_t suivant = inverse ? phys - 1 : phys + 1;
+            fat[phys] = k + 1 < cnt ? (uint32_t)suivant : FIN;
+            size_t m = e[i].taille - k * S < (size_t)S ? e[i].taille - k * S : (size_t)S;
+            memcpy(SECTEUR(phys), e[i].donnees + k * S, m);
+        }
+        debut[i] = (uint32_t)(inverse ? prochain + cnt - 1 : prochain);
+        prochain += cnt;
+    }
+    for (size_t k = 0; k < nb_fat * PAR; k++)
+        pose32(SECTEUR(0) + 4 * k, fat[k]);
+    for (size_t k = 0; k < minifat * PAR; k++)
+        pose32(SECTEUR(s_minifat) + 4 * k, mfat[k]);
+
+    unsigned char *h = f;
+    memcpy(h, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8);
+    h[0x18] = 0x3E;
+    h[0x1A] = 3;
+    h[0x1C] = 0xFE;
+    h[0x1D] = 0xFF;
+    h[0x1E] = 9;
+    h[0x20] = 6;
+    pose32(h + 0x2C, (uint32_t)nb_fat);
+    pose32(h + 0x30, (uint32_t)s_rep);
+    pose32(h + 0x38, COUPURE);
+    pose32(h + 0x3C, minifat ? (uint32_t)s_minifat : FIN);
+    pose32(h + 0x40, (uint32_t)minifat);
+    pose32(h + 0x44, FIN);
+    pose32(h + 0x48, 0);
+    for (size_t k = 0; k < 109; k++)
+        pose32(h + 0x4C + 4 * k, k < nb_fat ? (uint32_t)k : LIBRE);
+
+    unsigned char *rep = SECTEUR(s_rep);
+    ecrire_entree_ole(rep, "Root Entry", 5, conteneur ? (uint32_t)s_cont : FIN,
+                      (uint32_t)(total_mini * M), LIBRE, nb ? 1u : LIBRE);
+    for (size_t i = 0; i < nb; i++)
+        ecrire_entree_ole(rep + 128 * (i + 1), e[i].nom, e[i].type, e[i].type == 2 ? debut[i] : 0,
+                          e[i].type == 2 ? (uint32_t)e[i].taille : 0,
+                          i + 1 < nb ? (uint32_t)(i + 2) : LIBRE, LIBRE);
+#undef SECTEUR
+    chaine_ajouter(sortie, f, S * (1 + total));
+    free(debut);
+    free(f);
+    free(fat);
+    free(mfat);
+    return sortie->echec ? -1 : 0;
+}
