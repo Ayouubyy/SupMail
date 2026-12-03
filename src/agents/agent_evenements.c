@@ -162,15 +162,25 @@ static int meme_moment(const DateTexte *d, const EvenementIA *x)
 
 /* ---- « Même phrase » : titres proches, même lieu ---- */
 
+/* Mots d'un titre retenus pour la comparaison : distincts, hors mots vides, MOTS_MAX au plus
+ * (les suivants sont ignorés : le coût d'une comparaison reste borné). */
+#define MOTS_MAX 48
+
+typedef struct {
+    const char *mot[MOTS_MAX];   /* dans la forme de comparaison (non terminés par NUL) */
+    size_t      longueur[MOTS_MAX];
+    size_t      nb;
+} MotsTitre;
+
 /* Formes de comparaison (extraction_normaliser : sans accents ni casse, sosies ramenés au latin,
  * ponctuation → espace) des titres et des lieux, calculées avant de toucher au résultat : la
  * fusion elle-même ne peut plus échouer. */
 typedef struct {
-    const char *titre_regle[AGENT_EVENEMENTS_REGLES_MAX];  /* titre de l'événement des règles */
-    int         titre_phrase[AGENT_EVENEMENTS_REGLES_MAX]; /* 1 : écrit par les règles, pas l'objet */
-    const char *lieu_regle[AGENT_EVENEMENTS_REGLES_MAX];
-    const char *titre_ia[GARDE_EVENEMENTS_MAX];
-    const char *lieu_ia[GARDE_EVENEMENTS_MAX];
+    const MotsTitre *titre_regle[AGENT_EVENEMENTS_REGLES_MAX];  /* titre de l'événement des règles */
+    int              titre_phrase[AGENT_EVENEMENTS_REGLES_MAX]; /* 1 : écrit par les règles, pas l'objet */
+    const char      *lieu_regle[AGENT_EVENEMENTS_REGLES_MAX];
+    const MotsTitre *titre_ia[GARDE_EVENEMENTS_MAX];
+    const char      *lieu_ia[GARDE_EVENEMENTS_MAX];
 } Formes;
 
 /* Forme de comparaison d'un texte UTF-8 terminé par NUL (au plus max octets lus) ; NULL si la
@@ -180,29 +190,6 @@ static const char *forme(Arene *a, const char *src, size_t max)
     char tampon[GARDE_TITRE_POINTS * 4 + 1];
     copier(tampon, sizeof tampon, src, max);
     return extraction_normaliser(a, tampon);
-}
-
-static int preparer_formes(Arene *a, const ResultatEvenements *r, const char *titre_objet,
-                           const EvenementsIA *ia, Formes *f)
-{
-    memset(f, 0, sizeof *f);
-    for (size_t j = 0; j < r->nb_regles && j < AGENT_EVENEMENTS_REGLES_MAX; j++) {
-        const DateTexte *d = &r->regles[j];
-        f->titre_phrase[j] = d->titre[0] != '\0';
-        f->titre_regle[j] = f->titre_phrase[j] ? forme(a, d->titre, sizeof d->titre)
-                                               : forme(a, titre_objet, GARDE_TITRE_POINTS * 4 + 1);
-        f->lieu_regle[j] = forme(a, d->lieu, sizeof d->lieu);
-        if (f->titre_regle[j] == NULL || f->lieu_regle[j] == NULL)
-            return SM_ERR_MEMOIRE;
-    }
-    for (size_t i = 0; i < ia->nb && i < GARDE_EVENEMENTS_MAX; i++) {
-        const EvenementIA *x = &ia->evenements[i];
-        f->titre_ia[i] = forme(a, x->titre, sizeof x->titre);
-        f->lieu_ia[i] = forme(a, x->lieu, sizeof x->lieu);
-        if (f->titre_ia[i] == NULL || f->lieu_ia[i] == NULL)
-            return SM_ERR_MEMOIRE;
-    }
-    return SM_OK;
 }
 
 /* Mots qui ne disent rien de l'événement : articles, prépositions, mois et jours (une date
@@ -248,45 +235,70 @@ static int mot_suivant(const char **s, const char **mot, size_t *l)
     }
 }
 
-/* 1 si la forme f contient le mot (m, l), parmi ses mots qui commencent avant fin. */
-static int contient_mot(const char *f, const char *fin, const char *m, size_t l)
+/* 1 si la liste contient le mot (m, l). */
+static int contient_mot(const MotsTitre *t, const char *m, size_t l)
 {
-    const char *s = f, *x;
-    size_t n;
-    while (mot_suivant(&s, &x, &n) && x < fin)
-        if (n == l && memcmp(x, m, l) == 0)
+    for (size_t k = 0; k < t->nb; k++)
+        if (t->longueur[k] == l && memcmp(t->mot[k], m, l) == 0)
             return 1;
     return 0;
 }
 
-/* Mots distincts de x (hors mots vides) : *nb ; parmi eux, *communs sont aussi dans y. */
-static void compter_mots(const char *x, const char *y, size_t *nb, size_t *communs)
+/* Mots d'un titre (texte UTF-8 terminé par NUL, au plus max octets lus), dans l'arène ; NULL si
+ * la mémoire manque. */
+static const MotsTitre *mots_titre(Arene *a, const char *src, size_t max)
 {
-    const char *s = x, *m;
+    const char *f = forme(a, src, max);
+    MotsTitre *t = f != NULL ? arene_alloc(a, sizeof *t) : NULL;
+    if (t == NULL)
+        return NULL;
+    t->nb = 0;
+    const char *s = f, *m;
     size_t l;
-    *nb = 0;
-    *communs = 0;
-    while (mot_suivant(&s, &m, &l)) {
-        if (contient_mot(x, m, m, l))
-            continue;   /* déjà compté */
-        (*nb)++;
-        if (contient_mot(y, y + strlen(y), m, l))
-            (*communs)++;
-    }
+    while (t->nb < MOTS_MAX && mot_suivant(&s, &m, &l))
+        if (!contient_mot(t, m, l)) {
+            t->mot[t->nb] = m;
+            t->longueur[t->nb] = l;
+            t->nb++;
+        }
+    return t;
 }
 
 /* Titres de la même phrase : plus de la moitié des mots du plus court sont dans l'autre
  * (« DS Traitement du signal » et « DS de traitement du signal », « Épreuve » et « épreuve » ;
  * pas « Réunion du club » et « Réunion des délégués »). */
-static int titres_proches(const char *x, const char *y)
+static int titres_proches(const MotsTitre *x, const MotsTitre *y)
 {
-    size_t nx, ny, communs, inutile;
-    compter_mots(x, y, &nx, &communs);
-    compter_mots(y, x, &ny, &inutile);
-    if (nx == 0 || ny == 0)
+    if (x->nb == 0 || y->nb == 0)
         return 0;
-    size_t court = nx < ny ? nx : ny;
+    size_t communs = 0;
+    for (size_t k = 0; k < x->nb; k++)
+        communs += (size_t)contient_mot(y, x->mot[k], x->longueur[k]);
+    size_t court = x->nb < y->nb ? x->nb : y->nb;
     return 2 * communs > court;
+}
+
+static int preparer_formes(Arene *a, const ResultatEvenements *r, const char *titre_objet,
+                           const EvenementsIA *ia, Formes *f)
+{
+    memset(f, 0, sizeof *f);
+    for (size_t j = 0; j < r->nb_regles && j < AGENT_EVENEMENTS_REGLES_MAX; j++) {
+        const DateTexte *d = &r->regles[j];
+        f->titre_phrase[j] = d->titre[0] != '\0';
+        f->titre_regle[j] = f->titre_phrase[j] ? mots_titre(a, d->titre, sizeof d->titre)
+                                               : mots_titre(a, titre_objet, GARDE_TITRE_POINTS * 4 + 1);
+        f->lieu_regle[j] = forme(a, d->lieu, sizeof d->lieu);
+        if (f->titre_regle[j] == NULL || f->lieu_regle[j] == NULL)
+            return SM_ERR_MEMOIRE;
+    }
+    for (size_t i = 0; i < ia->nb && i < GARDE_EVENEMENTS_MAX; i++) {
+        const EvenementIA *x = &ia->evenements[i];
+        f->titre_ia[i] = mots_titre(a, x->titre, sizeof x->titre);
+        f->lieu_ia[i] = forme(a, x->lieu, sizeof x->lieu);
+        if (f->titre_ia[i] == NULL || f->lieu_ia[i] == NULL)
+            return SM_ERR_MEMOIRE;
+    }
+    return SM_OK;
 }
 
 /* L'IA complète un événement des règles : ce qui manque seulement. */
