@@ -80,6 +80,18 @@ static size_t lignes(Banc *b)
     return nb;
 }
 
+/* Fiche du dernier e-mail enregistré (dans l'arène a), NULL s'il n'y en a pas. */
+static FicheEmail *dernier(Banc *b, Arene *a)
+{
+    ResumeEmail *r = NULL;
+    size_t nb = 0;
+    stockage_lister(b->stockage, 1, a, &r, &nb);
+    FicheEmail *f = NULL;
+    if (nb == 1)
+        stockage_obtenir(b->stockage, r[0].id, a, &f);
+    return f;
+}
+
 static void test_passe_traite_tout(void)
 {
     Banc b;
@@ -189,8 +201,39 @@ static void test_import_dossier_accentue(void)
     VERIFIER_EGAL_ENTIER(pf_creer_dossiers(ete), SM_OK);
     deposer_frais(ete, "01-texte-simple.eml", "\xC3\x89preuve.eml");
     size_t nb = 0;
-    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, ete, &nb, NULL, NULL), SM_OK);
+    ListeFichiers crees;
+    VERIFIER_EGAL_ENTIER(intake_importer(b.dossier, ete, &nb, NULL, &crees), SM_OK);
     VERIFIER_EGAL_ENTIER(nb, 1);
+
+    /* Revue : la copie contient bien les octets du fichier accentué (après la marque d'import),
+     * pas seulement « un fichier », et elle est enregistrée. */
+    VERIFIER_EGAL_ENTIER(crees.nb, 1);
+    if (crees.nb == 1) {
+        char *f01 = mt_chemin_fixture("01-texte-simple.eml");
+        char *copie = pf_joindre(b.depot, crees.noms[0]);
+        unsigned char *attendu = NULL, *obtenu = NULL;
+        size_t na = 0, no = 0;
+        VERIFIER_EGAL_ENTIER(pf_lire_fichier(f01, 1 << 20, &attendu, &na), SM_OK);
+        VERIFIER_EGAL_ENTIER(pf_lire_fichier(copie, 1 << 20, &obtenu, &no), SM_OK);
+        size_t lm = sizeof MIME_MARQUE_IMPORT - 1;
+        VERIFIER_EGAL_ENTIER(no, lm + na);
+        if (obtenu != NULL && attendu != NULL && no == lm + na) {
+            VERIFIER_EGAL_OCTETS(obtenu, lm, MIME_MARQUE_IMPORT, lm);
+            VERIFIER_EGAL_OCTETS(obtenu + lm, na, attendu, na);
+        }
+        free(obtenu);
+        free(attendu);
+        free(copie);
+        free(f01);
+    }
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 1);
+    Arene *a = arene_creer(0);
+    FicheEmail *f = dernier(&b, a);
+    VERIFIER(f != NULL && strcmp(f->objet, "Changement de salle") == 0 && strcmp(f->message_id, "f01@supcom.tn") == 0);
+    arene_liberer(a);
+    pf_liste_liberer(&crees);
     free(ete);
     free(t);
     free(base);
@@ -217,18 +260,6 @@ static void test_passe_arret_entre_fichiers(void)
     VERIFIER_EGAL_ENTIER(s.enregistres, 3);
     VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 0);
     banc_fermer(&b);
-}
-
-/* Fiche du dernier e-mail enregistré (dans l'arène a), NULL s'il n'y en a pas. */
-static FicheEmail *dernier(Banc *b, Arene *a)
-{
-    ResumeEmail *r = NULL;
-    size_t nb = 0;
-    stockage_lister(b->stockage, 1, a, &r, &nb);
-    FicheEmail *f = NULL;
-    if (nb == 1)
-        stockage_obtenir(b->stockage, r[0].id, a, &f);
-    return f;
 }
 
 /* Revue : « importer » ne doit pas laisser un fichier venu d'ailleurs se faire passer pour une

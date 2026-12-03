@@ -308,6 +308,31 @@ static void test_cli_importer_copie_ratee(void)
 #endif
 }
 
+/* Revue : « importer » avec un dossier source accentué passé en argument (argv en UTF-8, comme le
+ * reconstruit pf_arguments_utf8 sous Windows). */
+static void test_cli_importer_dossier_accentue(void)
+{
+    char *base = mt_dossier_temp("cli_accents");
+    char *source = pf_joindre(base, "T\xC3\xA9l\xC3\xA9" "chargements \xC3\xA9t\xC3\xA9");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(source), SM_OK);
+    char *f04 = mt_chemin_fixture("04-pieces-jointes.eml");
+    char *dst = pf_joindre(source, "\xC3\x89" "preuve n\xC2\xB0" "1.eml");
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(f04, dst), SM_OK);
+    char *d = mt_dossier_temp("cli_accents_donnees");
+    const char *argv[] = { "supmail", "--donnees", d, "importer", source };
+    Resultat r = lancer(5, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "1 fichier(s) copi\xC3\xA9(s)") != NULL);
+    VERIFIER(strstr(r.sortie, "1 enregistr\xC3\xA9(s)") != NULL);
+    VERIFIER(pf_existe(dst));   /* source intacte */
+    liberer(&r);
+    free(d);
+    free(dst);
+    free(f04);
+    free(source);
+    free(base);
+}
+
 /* Revue : SUPMAIL_DONNEES avec un chemin accentué (lu en UTF-8, pas dans la page de code ANSI). */
 static void test_cli_variable_donnees_accentuee(void)
 {
@@ -330,6 +355,7 @@ static void test_cli_variable_donnees_accentuee(void)
 void suite_cli(void)
 {
     LANCER(test_cli_variable_donnees_accentuee);
+    LANCER(test_cli_importer_dossier_accentue);
     LANCER(test_cli_importer_verrou);
     LANCER(test_cli_importer_copie_ratee);
     LANCER(test_cli_importer_laisse_fichiers_a_la_main);

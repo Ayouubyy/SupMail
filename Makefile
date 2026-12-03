@@ -80,10 +80,14 @@ valgrind: $(BIN_TESTS)
 	SUPMAIL_TMP=$(BUILD)/tmp SUPMAIL_STRESS=200 \
 	valgrind --leak-check=full --error-exitcode=1 ./$(BIN_TESTS) $(F)
 
+# Dossier du projet vu par Docker : sous MSYS2, cygpath -m donne « C:/… » ; sans cygpath, CURDIR
+# est déjà utilisable tel quel (« C:/… » avec un make Windows, chemin POSIX sous Linux).
+DOSSIER_DOCKER = $(shell command -v cygpath >/dev/null 2>&1 && cygpath -m '$(CURDIR)' || echo '$(CURDIR)')
+
 # Lancé depuis MSYS2 : MSYS2_ARG_CONV_EXCL empêche MSYS de réécrire /src en chemin Windows.
 test-linux:
 	docker build -t supmail-test tests/docker
-	MSYS2_ARG_CONV_EXCL='*' docker run --rm -v "$(shell cygpath -m '$(CURDIR)'):/src" -w /src \
+	MSYS2_ARG_CONV_EXCL='*' docker run --rm -v "$(DOSSIER_DOCKER):/src" -w /src \
 	        supmail-test make BUILD=build-linux asan valgrind
 
 clean:
