@@ -34,6 +34,10 @@ Private Const TAILLE_MAX_EML As Double = 25165824
 ' synchronise en retard n'est pas perdu, et supmail.exe retire les doublons.
 Private Const MARGE_RATTRAPAGE As Long = 10
 Private Const DOSSIER_RECEPTION As Long = 6     ' olFolderInbox
+' Annees plausibles pour une date lue dans Outlook : il met l'an 4501 pour "aucune date"
+' (brouillon, element jamais remis).
+Private Const ANNEE_MIN As Long = 1980
+Private Const ANNEE_MAX As Long = 4000
 
 Private Const PR_TRANSPORT_MESSAGE_HEADERS As String = "http://schemas.microsoft.com/mapi/proptag/0x007D001F"
 Private Const PR_INTERNET_MESSAGE_ID As String = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
@@ -95,7 +99,7 @@ Public Function SupMail_Capturer(ByVal item As Object) As Long
     Dim corps As String, html As String, corpsDisponible As Boolean
     Dim frontiere As String, entetes As String, typeOrigine As String
     Dim entetesPropres As String, aFrom As Boolean, budget As Double
-    Dim recu As Date, i As Long
+    Dim recu As Date, recuConnu As Boolean, i As Long
 
     SupMail_Capturer = CAPTURE_ECHEC
     On Error GoTo Echec
@@ -112,8 +116,10 @@ Public Function SupMail_Capturer(ByVal item As Object) As Long
     nom = NomFichier(item.PropertyAccessor)
     chemin = depot & "\" & nom
     cheminTemp = chemin & ".tmp"
+    ' Sans heure de remise plausible (brouillon...), X-SupMail-Recu n'est pas ecrit : supmail.exe
+    ' prend alors Received:, puis Date, puis l'heure de traitement.
     etape = "heure de reception"
-    recu = HeureReception(item)
+    recuConnu = HeureReception(item, recu)
 
     ' 1. Corps (illisible pour un e-mail chiffre).
     etape = "corps"
@@ -155,7 +161,7 @@ Public Function SupMail_Capturer(ByVal item As Object) As Long
     Else
         EcrireTexte flux, "X-SupMail-Type: mail" & vbCrLf
     End If
-    EcrireTexte flux, "X-SupMail-Recu: " & DateRfc5322(recu) & vbCrLf
+    If recuConnu Then EcrireTexte flux, "X-SupMail-Recu: " & DateRfc5322(recu) & vbCrLf
     frontiere = "=_SupMail_" & Hexa(16)
     EcrireTexte flux, "MIME-Version: 1.0" & vbCrLf
     EcrireTexte flux, "Content-Type: multipart/mixed; boundary=""" & frontiere & """" & vbCrLf & vbCrLf
@@ -191,7 +197,7 @@ Public Function SupMail_Capturer(ByVal item As Object) As Long
     RenommerFichier cheminTemp, nom
     reussi = True
     SupMail_Capturer = CAPTURE_OK
-    NoterCapture recu                                 ' point de depart du prochain rattrapage
+    If recuConnu Then NoterCapture recu               ' point de depart du prochain rattrapage
 
 Nettoyage:
     On Error Resume Next
@@ -230,22 +236,33 @@ End Sub
 ' Rattrapage, au demarrage d'Outlook (Application_Startup) ou par Alt+F8 : exporte les elements
 ' de la boite de reception recus depuis la derniere capture reussie, moins MARGE_RATTRAPAGE
 ' minutes, du plus ancien au plus recent. supmail.exe retire ceux qui etaient deja captures
-' (doublons). A la premiere execution il n'y a pas de point de depart : l'heure actuelle est
-' notee et rien n'est exporte. Ne laisse jamais remonter d'erreur.
+' (doublons). Sans point de depart valide (premiere execution, ou fichier illisible ou portant une
+' date impossible), l'heure actuelle est notee et rien n'est exporte. Ne laisse jamais remonter
+' d'erreur.
 Public Sub SupMail_Rattraper()
     Dim boite As Object, elements As Object, el As Object, ids As Collection
     Dim depuis As Date, u As Date, i As Long, etape As String
     Dim nbCaptures As Long, nbIgnores As Long, nbEchecs As Long
 
     On Error GoTo Echec
-    etape = "boite de reception"
-    Set boite = Application.Session.GetDefaultFolder(DOSSIER_RECEPTION)
+    etape = "point de depart"
     If Not LireDerniereCapture(depuis) Then
-        NoterCapture LocalVersUtc(boite.PropertyAccessor, Now)
-        Journaliser "rattrapage : premiere execution, point de depart note"
+        If Fso().FileExists(FichierEtat()) Then
+            etape = "point de depart invalide"
+        Else
+            etape = "premiere execution"
+        End If
+        ' Journalise seulement ce qui a vraiment ete ecrit.
+        If NoterCapture(MaintenantUtc()) Then
+            Journaliser "rattrapage : " & etape & ", point de depart note"
+        Else
+            Journaliser "rattrapage : " & etape & ", point de depart non enregistre"
+        End If
         Exit Sub
     End If
     depuis = DateAdd("n", -MARGE_RATTRAPAGE, depuis)
+    etape = "boite de reception"
+    Set boite = Application.Session.GetDefaultFolder(DOSSIER_RECEPTION)
 
     ' Du plus recent au plus ancien, jusqu'au premier element recu avant le point de depart.
     ' Seuls les EntryID sont gardes (Outlook limite le nombre d'elements ouverts a la fois).
@@ -315,34 +332,53 @@ Private Function FichierEtat() As String
     FichierEtat = DossierBase() & "\journal\derniere-capture.txt"
 End Function
 
-' False si le fichier manque ou n'a pas le format attendu.
+' False si le fichier manque, n'a pas le format attendu ou porte une date impossible : annee hors
+' de ANNEE_MIN..ANNEE_MAX, ou plus d'un jour d'avance sur l'horloge. Une ancienne version de la
+' macro a pu y ecrire l'an 4500 ("aucune date" pour Outlook), ce qui bloquait le rattrapage.
 Private Function LireDerniereCapture(ByRef u As Date) As Boolean
-    Dim t As String
+    Dim t As String, d As Date
     LireDerniereCapture = False
     On Error GoTo Illisible
     If Not Fso().FileExists(FichierEtat()) Then Exit Function
     t = Replace(LireFichierUtf8(FichierEtat()), ChrW(65279), "")      ' BOM eventuel
     t = Trim$(Replace(Replace(t, vbCr, ""), vbLf, ""))
     If Len(t) <> 20 Or Mid$(t, 5, 1) <> "-" Or Mid$(t, 11, 1) <> "T" Or Right$(t, 1) <> "Z" Then Exit Function
-    u = DateSerial(CInt(Left$(t, 4)), CInt(Mid$(t, 6, 2)), CInt(Mid$(t, 9, 2))) _
+    d = DateSerial(CInt(Left$(t, 4)), CInt(Mid$(t, 6, 2)), CInt(Mid$(t, 9, 2))) _
         + TimeSerial(CInt(Mid$(t, 12, 2)), CInt(Mid$(t, 15, 2)), CInt(Mid$(t, 18, 2)))
+    If DateIso(d) <> t Then Exit Function                ' mois 13, 25 h... : refuse
+    If Not DatePlausible(d) Then Exit Function
+    If d > DateAdd("d", 1, MaintenantUtc()) Then Exit Function
+    u = d
     LireDerniereCapture = True
     Exit Function
 Illisible:
     LireDerniereCapture = False
 End Function
 
-' Note u (heure de reception UTC d'une capture reussie) s'il est plus recent que la derniere
-' capture notee. Ne leve jamais d'erreur.
-Private Sub NoterCapture(ByVal u As Date)
-    Dim avant As Date
+' Note u (heure de reception UTC) comme point de depart du prochain rattrapage, s'il est plus recent
+' que celui deja note et plausible : annee de ANNEE_MIN a ANNEE_MAX, au plus un jour d'avance sur
+' l'horloge. Cree journal\ si besoin. True si le fichier, relu, contient bien u. Ne leve jamais
+' d'erreur.
+Private Function NoterCapture(ByVal u As Date) As Boolean
+    Dim avant As Date, relu As Date
+    NoterCapture = False
     On Error GoTo Fin
+    If Not DatePlausible(u) Then Exit Function
+    If u > DateAdd("d", 1, MaintenantUtc()) Then Exit Function
     If LireDerniereCapture(avant) Then
-        If u <= avant Then Exit Sub
+        If u <= avant Then Exit Function
     End If
+    CreerDossier DossierBase()
+    CreerDossier DossierBase() & "\journal"
     EcrireFichierUtf8 FichierEtat(), DateIso(u) & vbCrLf
+    If LireDerniereCapture(relu) Then NoterCapture = (DateIso(relu) = DateIso(u))
 Fin:
-End Sub
+End Function
+
+' Heure UTC actuelle, a la seconde.
+Private Function MaintenantUtc() As Date
+    MaintenantUtc = LocalVersUtc(Application.Session.GetDefaultFolder(DOSSIER_RECEPTION).PropertyAccessor, Now)
+End Function
 
 ' AAAA-MM-JJTHH:MM:SSZ d'une heure UTC.
 Private Function DateIso(ByVal u As Date) As String
@@ -429,8 +465,10 @@ End Function
 ' En-tetes reconstruits depuis les proprietes de l'element (quand les en-tetes d'origine manquent).
 ' To et Cc viennent des destinataires (adresses SMTP), pas de item.To qui ne donne que des noms.
 ' Sans adresse SMTP pour l'expediteur, From reste sans adresse et X-SupMail-Expediteur le signale.
+' Sans heure d'envoi plausible (brouillon), il n'y a pas de Date.
 Private Function EntetesSynthetiques(ByVal item As Object) As String
     Dim s As String, adresse As String, nom As String, idMessage As String, liste As String
+    Dim envoi As Date
     On Error Resume Next
     adresse = AdresseSmtpExpediteur(item)
     nom = item.SenderName
@@ -442,7 +480,7 @@ Private Function EntetesSynthetiques(ByVal item As Object) As String
     liste = ListeDestinataires(item, DESTINATAIRE_CC)
     If Len(liste) > 0 Then s = s & "Cc: " & liste & vbCrLf
     s = s & "Subject: " & MotEncodeEntete(item.Subject) & vbCrLf
-    s = s & "Date: " & DateRfc5322(HeureEnvoi(item)) & vbCrLf
+    If HeureEnvoi(item, envoi) Then s = s & "Date: " & DateRfc5322(envoi) & vbCrLf
     idMessage = UneLigne(ProprieteTexte(item.PropertyAccessor, PR_INTERNET_MESSAGE_ID))
     If Len(idMessage) > 0 Then s = s & "Message-ID: " & idMessage & vbCrLf
     s = s & "X-SupMail-Entetes: synthetiques" & vbCrLf
@@ -538,40 +576,69 @@ Private Function DateRfc5322(ByVal u As Date) As String
                   & Year(u) & " " & Deux(Hour(u)) & ":" & Deux(Minute(u)) & ":" & Deux(Second(u)) & " +0000"
 End Function
 
-' Heure de reception en UTC, a la seconde (X-SupMail-Recu).
-Private Function HeureReception(ByVal item As Object) As Date
-    Dim u As Date
-    If LireHeureUtc(item, PR_MESSAGE_DELIVERY_TIME, u) Then
-        HeureReception = u
-    Else
-        HeureReception = LocalVersUtc(item.PropertyAccessor, item.ReceivedTime)
+' Heure de reception en UTC, a la seconde (X-SupMail-Recu) : PR_MESSAGE_DELIVERY_TIME, sinon
+' ReceivedTime. False si aucune n'est plausible (brouillon, element jamais remis) ou si elle a plus
+' d'un jour d'avance sur l'horloge.
+Private Function HeureReception(ByVal item As Object, ByRef u As Date) As Boolean
+    Dim v As Variant
+    HeureReception = False
+    On Error GoTo Absente
+    If Not LireHeureUtc(item, PR_MESSAGE_DELIVERY_TIME, u) Then
+        v = item.ReceivedTime
+        If Not HeureLocaleUtc(item.PropertyAccessor, v, u) Then Exit Function
     End If
+    HeureReception = (u <= DateAdd("d", 1, LocalVersUtc(item.PropertyAccessor, Now)))
+    Exit Function
+Absente:
+    HeureReception = False
 End Function
 
-' Heure d'envoi en UTC, a la seconde (Date des en-tetes reconstruits : elle entre dans l'empreinte).
-Private Function HeureEnvoi(ByVal item As Object) As Date
-    Dim u As Date
+' Heure d'envoi en UTC, a la seconde (Date des en-tetes reconstruits : elle entre dans l'empreinte) :
+' PR_CLIENT_SUBMIT_TIME, sinon SentOn. False si aucune n'est plausible (brouillon).
+Private Function HeureEnvoi(ByVal item As Object, ByRef u As Date) As Boolean
+    Dim v As Variant
+    HeureEnvoi = False
+    On Error GoTo Absente
     If LireHeureUtc(item, PR_CLIENT_SUBMIT_TIME, u) Then
-        HeureEnvoi = u
+        HeureEnvoi = True
     Else
-        HeureEnvoi = LocalVersUtc(item.PropertyAccessor, item.SentOn)
+        v = item.SentOn
+        HeureEnvoi = HeureLocaleUtc(item.PropertyAccessor, v, u)
     End If
+    Exit Function
+Absente:
+    HeureEnvoi = False
 End Function
 
 ' Propriete de date MAPI lue par PropertyAccessor (deja en UTC, secondes comprises).
-' False si elle manque ou n'est pas plausible (Outlook met l'an 4501 pour "aucune date").
+' False si elle manque ou n'est pas plausible.
 Private Function LireHeureUtc(ByVal item As Object, ByVal propriete As String, ByRef u As Date) As Boolean
     Dim v As Variant
     LireHeureUtc = False
     On Error GoTo Absente
     v = item.PropertyAccessor.GetProperty(propriete)
     If VarType(v) <> vbDate Then Exit Function
-    If Year(v) < 1980 Or Year(v) > 4000 Then Exit Function
+    If Not DatePlausible(v) Then Exit Function
     u = v
     LireHeureUtc = True
     Exit Function
 Absente:
     LireHeureUtc = False
+End Function
+
+' Heure locale d'Outlook (ReceivedTime, SentOn) convertie en UTC ; False si ce n'est pas une date
+' plausible. Les erreurs remontent a l'appelant.
+Private Function HeureLocaleUtc(ByVal pa As Object, ByVal v As Variant, ByRef u As Date) As Boolean
+    HeureLocaleUtc = False
+    If VarType(v) <> vbDate Then Exit Function
+    If Not DatePlausible(v) Then Exit Function
+    u = LocalVersUtc(pa, v)
+    HeureLocaleUtc = DatePlausible(u)
+End Function
+
+' Annee comprise entre ANNEE_MIN et ANNEE_MAX.
+Private Function DatePlausible(ByVal d As Date) As Boolean
+    DatePlausible = (Year(d) >= ANNEE_MIN And Year(d) <= ANNEE_MAX)
 End Function
 
 ' Heure locale -> UTC en gardant les secondes. LocalTimeToUTC arrondit a la minute : il ne sert
