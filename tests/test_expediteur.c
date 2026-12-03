@@ -402,6 +402,249 @@ static void test_domaine_confiance(void)
     VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("x.tn", &c2), 0);
 }
 
+/* ---- Domaines sosies ---- */
+
+static int sosie(const char *d)
+{
+    ConfigExpediteur c;
+    expediteur_config_defaut(&c);
+    return expediteur_domaine_sosie(d, &c, NULL);
+}
+
+static void test_sosie_signales(void)
+{
+    /* Exemples du cahier des charges et de l'audit. */
+    VERIFIER_EGAL_ENTIER(sosie("supc0m.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supcom-tn.com"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("sup-com.tn"), 1);
+    /* Levenshtein 1 ou 2. */
+    VERIFIER_EGAL_ENTIER(sosie("supcon.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supcom.fr"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supcom.tm"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("sopcom.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("mail.supcom.tm"), 1);     /* sous-domaine d'un sosie */
+    VERIFIER_EGAL_ENTIER(sosie("mail.supcon.tn"), 1);     /* sous-domaine d'un domaine proche */
+    VERIFIER_EGAL_ENTIER(sosie("supcom\xE2\x80\xA4tn"), 1);   /* U+2024, faux point */
+    /* Sosies ASCII repliés : 0→o, 1/i/l, rn→m, 5→s, majuscules. */
+    VERIFIER_EGAL_ENTIER(sosie("supcorn.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("5upc0rn.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("SUPC0M.TN"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("etud.supc0m.tn"), 1);
+    /* Nom de confiance contenu dans un autre domaine. */
+    VERIFIER_EGAL_ENTIER(sosie("supcom.tn.evil.com"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("evilsupcom.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supcom.org"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("sup.com"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("s-u-p-c-o-m.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supc0m-tn.com"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("portail-supcom.net"), 1);
+    /* Domaines internationalisés, en Punycode ou en UTF-8 brut. */
+    VERIFIER_EGAL_ENTIER(sosie("xn--supom-3ye.tn"), 1);       /* supсom.tn, с cyrillique */
+    VERIFIER_EGAL_ENTIER(sosie("XN--SUPOM-3YE.TN"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("xn--supcm-9ta.tn"), 1);       /* supcôm.tn */
+    VERIFIER_EGAL_ENTIER(sosie("xn--l1adfei1i.tn"), 1);       /* ѕурсом.tn, tout en cyrillique */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xD1\x81om.tn"), 1);       /* с cyrillique en UTF-8 */
+    VERIFIER_EGAL_ENTIER(sosie("supc\xC3\xB4m.tn"), 1);       /* ô */
+    VERIFIER_EGAL_ENTIER(sosie("\xEF\xBD\x93\xEF\xBD\x95\xEF\xBD\x90\xEF\xBD\x83\xEF\xBD\x8F\xEF\xBD\x8D.tn"), 1); /* pleine chasse */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xE2\x80\x8B" "com.tn"), 1);  /* espace sans chasse */
+    VERIFIER_EGAL_ENTIER(sosie("sup\xCE\xBF" "com.tn"), 1);   /* ο grec en trop : distance 2 */
+    VERIFIER_EGAL_ENTIER(sosie("supc\xCE\xBFm.tn"), 1);       /* ο grec à la place du o */
+}
+
+static void test_sosie_non_signales(void)
+{
+    VERIFIER_EGAL_ENTIER(sosie("supcom.tn"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("SUPCOM.TN"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("etud.supcom.tn"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("supcom.tn."), 0);
+    /* Points IDNA (idéographique, pleine chasse) : de vrais séparateurs de labels. */
+    VERIFIER_EGAL_ENTIER(sosie("supcom.tn\xE3\x80\x82"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("etud\xEF\xBC\x8Esupcom.tn"), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("etud\xEF\xBC\x8Esupcom.tn", NULL), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("etud..supcom.tn", NULL), 0);
+    const char *legitimes[] = {
+        "gmail.com", "outlook.com", "hotmail.fr", "yahoo.fr", "meetup.com", "group.com",
+        "startup.com", "isetcom.tn", "tunisietelecom.tn", "utm.tn", "edu.tn", "linkedin.com",
+        "coursera.org", "github.com", "ieee.org", "ooredoo.tn", "orange.tn", "mesrs.tn",
+        "xn--bcher-kva.de", "xn--fiq228c.com", "localhost", "[10.0.0.1]", "a", ".", "..",
+    };
+    for (size_t i = 0; i < sizeof legitimes / sizeof legitimes[0]; i++) {
+        int s = sosie(legitimes[i]);
+        if (s != 0)
+            VERIFIER_EGAL_TEXTE(legitimes[i], "(signalé à tort)");
+    }
+    VERIFIER_EGAL_ENTIER(sosie(""), 0);
+    VERIFIER_EGAL_ENTIER(sosie(NULL), 0);
+    /* Punycode invalide : pas de plantage, pas de faux positif. */
+    VERIFIER_EGAL_ENTIER(sosie("xn--.tn"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("xn--99999999999999999999999999999999.tn"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("xn--a-\xC3\xA9.tn"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("xn--zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz.tn"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("xn--\xFF\xFE.tn"), 0);
+    VERIFIER_EGAL_ENTIER(sosie("\xFF\xFE\xC3"), 0);
+}
+
+static void test_sosie_liste_configuree(void)
+{
+    const char *const domaines[] = { "enit.utm.tn", "supcom.tn", "b\xC3\xBC" "cher.de", "x.tn" };
+    ConfigExpediteur c = { domaines, 4, NULL, 0 };
+    size_t rang = 99;
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("supc0m.tn", &c, &rang), 1);
+    VERIFIER_EGAL_ENTIER(rang, 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("en1t.utm.tn", &c, &rang), 1);
+    VERIFIER_EGAL_ENTIER(rang, 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("enit-utm.tn", &c, &rang), 1);
+    VERIFIER_EGAL_ENTIER(rang, 0);
+    /* Domaine de confiance internationalisé : ses deux formes sont de confiance, le sosie non. */
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("xn--bcher-kva.de", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("mail.xn--bcher-kva.de", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("b\xC3\xBC" "cher.de", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("xn--bcher-kva.de", &c, NULL), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("bucher.de", &c, &rang), 1);
+    VERIFIER_EGAL_ENTIER(rang, 2);
+    /* Domaine de confiance trop court pour une comparaison approchée. */
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("y.tn", &c, NULL), 0);
+    /* Aucune liste. */
+    ConfigExpediteur vide = { NULL, 3, NULL, 0 };
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("supc0m.tn", &vide, NULL), 0);
+}
+
+static void test_sosie_domaines_longs(void)
+{
+    char d[1200];
+    /* Marque au début d'un très long domaine. */
+    strcpy(d, "supcom.tn.");
+    memset(d + 10, 'a', 300);
+    strcpy(d + 310, ".com");
+    VERIFIER_EGAL_ENTIER(sosie(d), 1);
+    /* Sosie à la fin d'un très long domaine. */
+    memset(d, 'a', 300);
+    strcpy(d + 300, ".supc0m.tn");
+    VERIFIER_EGAL_ENTIER(sosie(d), 1);
+    /* Long domaine sans rapport. */
+    for (size_t i = 0; i < sizeof d - 1; i++)
+        d[i] = (i % 7 == 6) ? '.' : (char)('a' + i % 5);
+    d[sizeof d - 1] = '\0';
+    VERIFIER_EGAL_ENTIER(sosie(d), 0);
+    /* Labels « xn-- » longs. */
+    strcpy(d, "xn--");
+    memset(d + 4, 'b', 1000);
+    strcpy(d + 1004, ".tn");
+    VERIFIER_EGAL_ENTIER(sosie(d), 0);
+}
+
+static void test_sosie_dans_un_email(void)
+{
+    ResultatExpediteur r;
+    ListeAlertes l;
+    VERIFIER_EGAL_ENTIER(verifier_eml("From: Service <service@supc0m.tn>\r\n" SUITE_ENTETES, &r, &l),
+                         SM_OK);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    const AlerteSecu *a = alerte(&l, "domaine_sosie");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER_EGAL_TEXTE(a->couche, "expediteur");
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+        VERIFIER_EGAL_TEXTE(a->detail, "domaine sosie supc0m.tn");
+    }
+    VERIFIER_EGAL_ENTIER(l.nb, 1);
+    alertes_liberer(&l);
+
+    /* Détail nettoyé : aucun octet hors ASCII imprimable. */
+    verifier_eml("From: <x@sup\xD1\x81om.tn>\r\n" SUITE_ENTETES, &r, &l);
+    a = alerte(&l, "domaine_sosie");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER(strncmp(a->detail, "domaine sosie sup", 17) == 0);
+        for (const char *p = a->detail; *p != '\0'; p++)
+            VERIFIER(*p >= 0x20 && *p < 0x7F);
+    }
+    alertes_liberer(&l);
+
+    /* Détail d'un domaine très long : tronqué. */
+    char eml[2000];
+    strcpy(eml, "From: <x@supcom.tn.");
+    size_t n = strlen(eml);
+    memset(eml + n, 'a', 400);
+    strcpy(eml + n + 400, ".com>\r\n" SUITE_ENTETES);
+    verifier_eml(eml, &r, &l);
+    a = alerte(&l, "domaine_sosie");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER(strlen(a->detail) < 130);
+    alertes_liberer(&l);
+
+    /* Domaine de confiance : rien. */
+    verifier_eml("From: <x@etud.supcom.tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+}
+
+static void test_sosie_chaque_from(void)
+{
+    ResultatExpediteur r;
+    ListeAlertes l;
+    const AlerteSecu *a;
+
+    /* Deux champs From : le second est un sosie. */
+    verifier_eml("From: <a@gmail.com>\r\nFrom: <b@supc0m.tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER(alerte(&l, "domaine_sosie") != NULL);
+    a = alerte(&l, "from_multiple");
+    VERIFIER(a != NULL && a->gravite == GRAV_MOYENNE);
+    alertes_liberer(&l);
+
+    /* Deux adresses dans un champ, virgule entre guillemets ignorée. */
+    verifier_eml("From: \"Ami, Paul\" <a@gmail.com>, b@supc0m.tn\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER(alerte(&l, "from_multiple") != NULL);
+    alertes_liberer(&l);
+
+    /* Le même sosie deux fois : une seule alerte domaine_sosie. */
+    verifier_eml("From: <a@supc0m.tn>, <b@supc0m.tn>\r\n" SUITE_ENTETES, &r, &l);
+    size_t nb = 0;
+    for (size_t i = 0; i < l.nb; i++)
+        nb += strcmp(l.liste[i].regle, "domaine_sosie") == 0;
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    alertes_liberer(&l);
+
+    /* Groupe (RFC 6854) : chaque adresse du groupe est vérifiée. */
+    verifier_eml("From: Equipe: <a@gmail.com>, b@supc0m.tn;\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER(alerte(&l, "from_multiple") != NULL);
+    alertes_liberer(&l);
+
+    /* Une seule adresse, virgule dans le nom : pas de from_multiple. */
+    verifier_eml("From: \"Ami, Paul\" <a@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER(alerte(&l, "from_multiple") == NULL);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+}
+
+static void test_sosie_beaucoup_d_adresses(void)
+{
+    /* 3 000 adresses dans un champ From, le sosie en dernier : pas de plantage, temps borné,
+     * from_multiple levé. Seules les premières adresses sont examinées en détail. */
+    size_t cap = 3000 * 16 + 512;
+    char *eml = malloc(cap);
+    if (eml == NULL)
+        return;
+    strcpy(eml, "From: ");
+    size_t n = strlen(eml);
+    for (int i = 0; i < 3000; i++) {
+        memcpy(eml + n, "x@gmail.com, ", 13);
+        n += 13;
+    }
+    strcpy(eml + n, "z@supc0m.tn\r\n" SUITE_ENTETES);
+    ResultatExpediteur r;
+    ListeAlertes l;
+    VERIFIER_EGAL_ENTIER(verifier_eml(eml, &r, &l), SM_OK);
+    VERIFIER(alerte(&l, "from_multiple") != NULL);
+    alertes_liberer(&l);
+    free(eml);
+}
+
 void suite_expediteur(void)
 {
     LANCER(test_levenshtein_vecteurs);
@@ -417,4 +660,11 @@ void suite_expediteur(void)
     LANCER(test_auth_gravites);
     LANCER(test_auth_absent);
     LANCER(test_domaine_confiance);
+    LANCER(test_sosie_signales);
+    LANCER(test_sosie_non_signales);
+    LANCER(test_sosie_liste_configuree);
+    LANCER(test_sosie_domaines_longs);
+    LANCER(test_sosie_dans_un_email);
+    LANCER(test_sosie_chaque_from);
+    LANCER(test_sosie_beaucoup_d_adresses);
 }

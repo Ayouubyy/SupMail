@@ -7,20 +7,34 @@
  *      ont pu être écrits par l'expéditeur. Exchange Online n'écrit pas d'authserv-id : la forme
  *      « spf=pass …; dkim=… » sans identifiant est donc acceptée. Pas de champ (en-têtes
  *      synthétiques de la macro, courrier interne) = pas d'information, jamais un échec.
- *   2. Domaines sosies : un domaine qui n'est pas de confiance mais en imite un (distance de
- *      Levenshtein 1 ou 2, nom de confiance contenu dans le domaine comme supcom-tn.com, ou égalité
- *      après repli des sosies : 0→o, 1/i→l, rn→m, lettres cyrilliques et grecques, accents, labels
- *      « xn-- » décodés). Les sous-domaines d'un domaine de confiance sont de confiance.
+ *   2. Domaines sosies : un domaine qui n'est pas de confiance mais en imite un. Les deux domaines
+ *      sont d'abord ramenés à un « squelette » : labels « xn-- » décodés (Punycode), points IDNA
+ *      (。．｡) changés en points, pleine chasse et lettres mathématiques ramenées à l'ASCII,
+ *      accents retirés, lettres grecques et cyrilliques à l'apparence latine remplacées, caractères
+ *      invisibles supprimés, minuscules, puis 0→o, 1/i→l, 5→s, rn→m, vv→w, cl→d. Le domaine imite
+ *      le domaine de confiance t si :
+ *        - son squelette, ou celui de ses derniers labels, est celui de t (supc0m.tn, supсom.tn en
+ *          cyrillique, etud.supc0m.tn) ;
+ *        - il est à une distance de Levenshtein de 1 ou 2 de t, lui ou ses derniers labels
+ *          (supcon.tn, sup-com.tn, mail.supcom.tm) ;
+ *        - la « marque » de t (t sans son dernier label ni séparateurs : supcom) se trouve dans le
+ *          domaine sans ses points ni tirets (supcom-tn.com, supcom.tn.evil.com, sup.com).
+ *      Marque de moins de 4 caractères : seule l'égalité des squelettes compte ; de 4 ou 5 :
+ *      distance 1 au plus ; recherche de la marque à partir de 5 caractères.
+ *      Les sous-domaines d'un domaine de confiance sont de confiance, quelle que soit leur forme
+ *      (Punycode ou UTF-8) ; un domaine de plus de 253 octets ou à label vide ne l'est jamais.
  *   3. Faux noms affichés : un nom protégé (« Scolarité », un professeur…) affiché avec une adresse
  *      d'un domaine qui n'est pas de confiance, ou un nom affiché qui contient une adresse d'un autre
  *      domaine que la vraie. Comparaison sans casse, accents, ponctuation ni ordre des mots.
- * Chaque adresse de chaque champ From est vérifiée ; plusieurs adresses ou champs From sont un
- * signal à part (from_multiple).
+ * Chaque adresse de chaque champ From est vérifiée (groupes de la RFC 6854 compris), dans la limite
+ * de 50 adresses prises dans les 100 premiers morceaux, pour borner le temps passé sur un champ
+ * hostile. Plusieurs adresses ou champs From sont un signal à part (from_multiple).
  *
  * Règles et gravités (plan de la phase 2) :
  *   dmarc_echec    haute si le domaine du From est de confiance, moyenne sinon ;
  *   spf_echec, dkim_echec  moyenne, sauf si DMARC passe (l'alignement a réussi par l'autre voie) ;
- *   domaine_sosie  haute, détail « domaine sosie supc0m.tn » (domaine nettoyé, jamais l'adresse) ;
+ *   domaine_sosie  haute, une par domaine, détail « domaine sosie supc0m.tn » (domaine seul, jamais
+ *                  l'adresse ; tout caractère hors ASCII imprimable devient « ? », 100 au plus) ;
  *   faux_nom       haute, sans le nom ni l'adresse dans le détail ;
  *   from_multiple  moyenne.
  * Seuls « fail » (et l'ancien « hardfail » de SPF) sont des échecs : softfail, neutral, temperror,
