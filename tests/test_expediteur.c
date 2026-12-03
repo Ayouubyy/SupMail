@@ -93,6 +93,37 @@ static void test_levenshtein_plafond(void)
     VERIFIER_EGAL_ENTIER(levenshtein(a, b), 1);
 }
 
+static void test_levenshtein_utf8(void)
+{
+    /* Un caractère compte pour 1, quel que soit le nombre de ses octets. */
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("\xC3\xA9", "e"), 1);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("\xC3\xA9", "\xC3\xA8"), 1);    /* même octet de tête */
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("supcom.tn", "sup\xE2\x81\xA5" "com.tn"), 1);   /* U+2065 */
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("supcom.tn", "sup\xF0\x9D\x85\xB3" "com.tn"), 1);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("supcom.tn", "sup\xE2\x85\xBDom.tn"), 1);       /* ⅽ */
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("supcom.tn", "supc\xE1\xB4\x8Fm.tn"), 1);       /* ᴏ */
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("kitten", "sitting"), 3);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("", "\xE4\xB8\xAD\xE6\x96\x87"), 2);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8(NULL, "\xF0\x9D\x85\xB3"), 1);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8(NULL, NULL), 0);
+    /* Octets invalides : un caractère chacun, distincts entre eux et de U+FFFD. */
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("\xFF", "\xFE"), 1);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("\xFF", "\xEF\xBF\xBD"), 1);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("a\xC3", "a\xC3"), 0);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8("\xE2\x81", "x"), 2);                           /* tronqué */
+    /* Plafond en caractères : 300 « é » contre 300 « e ». */
+    char a[601], b[301];
+    for (size_t i = 0; i < 300; i++) {
+        a[2 * i] = (char)0xC3;
+        a[2 * i + 1] = (char)0xA9;
+        b[i] = 'e';
+    }
+    a[600] = '\0';
+    b[300] = '\0';
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8(a, b), LEVENSHTEIN_MAX);
+    VERIFIER_EGAL_ENTIER(levenshtein_utf8(a, ""), LEVENSHTEIN_MAX);
+}
+
 /* ---- Authentication-Results : lecture d'un champ ---- */
 
 static void test_auth_forme_exchange(void)
@@ -1027,6 +1058,7 @@ void suite_expediteur(void)
 {
     LANCER(test_levenshtein_vecteurs);
     LANCER(test_levenshtein_plafond);
+    LANCER(test_levenshtein_utf8);
     LANCER(test_auth_forme_exchange);
     LANCER(test_auth_forme_rfc8601);
     LANCER(test_auth_commentaires_et_guillemets);
