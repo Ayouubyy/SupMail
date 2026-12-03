@@ -256,6 +256,35 @@ static void test_pf_verrou_exclusif(void)
     free(d);
 }
 
+/* Revue : celui qui tient le verrou y écrit ce qu'il fait (« surveiller », « importer ») ; un autre
+ * processus le lit sans pouvoir prendre le verrou pour autant. */
+static void test_pf_verrou_titulaire(void)
+{
+    char *d = mt_dossier_temp("verrou_titulaire");
+    char *chemin = pf_joindre(d, "supmail.lock");
+    char texte[32];
+    Verrou *v1 = NULL, *v2 = NULL;
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_ERR_ES);   /* absent */
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v1), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_OK);
+    VERIFIER_EGAL_TEXTE(texte, "");
+    VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v1, "surveiller"), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_OK);
+    VERIFIER_EGAL_TEXTE(texte, "surveiller");
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v2), SM_ERR_VERROU);   /* toujours exclusif */
+    VERIFIER(v2 == NULL);
+    VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v1, "importer"), SM_OK);       /* remplacé, pas ajouté */
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_OK);
+    VERIFIER_EGAL_TEXTE(texte, "importer");
+    char court[4];
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, court, sizeof court), SM_OK);   /* tronqué, terminé */
+    VERIFIER_EGAL_TEXTE(court, "imp");
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, court, 0), SM_ERR_LIMITE);
+    pf_verrou_rendre(v1);
+    free(chemin);
+    free(d);
+}
+
 static void test_pf_divers(void)
 {
     VERIFIER(pf_maintenant() > 1700000000);
@@ -329,6 +358,7 @@ void suite_plateforme(void)
     LANCER(test_pf_noms_accentues);
     LANCER(test_pf_copier_prefixe);
     LANCER(test_pf_verrou_exclusif);
+    LANCER(test_pf_verrou_titulaire);
     LANCER(test_pf_divers);
     LANCER(test_pf_variable_env);
     LANCER(test_journal_format);

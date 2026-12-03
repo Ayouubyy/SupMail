@@ -299,6 +299,51 @@ void pf_verrou_rendre(Verrou *verrou)
     free(verrou);
 }
 
+int pf_verrou_ecrire(Verrou *verrou, const char *texte)
+{
+    size_t n = strlen(texte);
+    if (ftruncate(verrou->fd, 0) != 0)
+        return SM_ERR_ES;
+    for (size_t fait = 0; fait < n;) {
+        ssize_t r = pwrite(verrou->fd, texte + fait, n - fait, (off_t)fait);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return SM_ERR_ES;
+        fait += (size_t)r;
+    }
+    return SM_OK;
+}
+
+int pf_verrou_lire(const char *chemin, char *texte, size_t taille)
+{
+    if (taille == 0)
+        return SM_ERR_LIMITE;
+    texte[0] = '\0';
+    int fd = open(chemin, O_RDONLY);   /* flock est consultatif : la lecture reste possible */
+    if (fd < 0)
+        return SM_ERR_ES;
+    size_t max = taille - 1 > 4096 ? 4096 : taille - 1;   /* un verrou ne contient qu'un mot */
+    size_t total = 0;
+    int code = SM_OK;
+    while (total < max) {
+        ssize_t r = read(fd, texte + total, max - total);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r < 0) {
+            code = SM_ERR_ES;
+            total = 0;
+            break;
+        }
+        if (r == 0)
+            break;
+        total += (size_t)r;
+    }
+    close(fd);
+    texte[total] = '\0';
+    return code;
+}
+
 void pf_console_utf8(void)
 {
 }

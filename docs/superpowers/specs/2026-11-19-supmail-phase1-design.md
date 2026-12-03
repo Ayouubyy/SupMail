@@ -165,7 +165,7 @@ Global option: `--donnees <dir>`. Exit code 0 on success, non-zero on error.
 
 ### 7.2 Intake (`src/intake/`)
 
-- **Single processor.** Only the process holding `supmail.lock` reads `depot/`: an exclusive `CreateFileW` share mode on Windows, `flock` on Linux. `importer` with a running watcher only copies the files in.
+- **Single processor.** Only the process holding `supmail.lock` reads `depot/`: a `CreateFileW` share mode that allows reading only on Windows, `flock` on Linux. The holder writes what it is doing (`surveiller` or `importer`) into the file, so a process that can't take the lock can tell which one is running and say so. `importer` with a running watcher only copies the files in; with another `importer` running, its copies wait in `depot/` for the next watcher, and it exits with an error that says so.
 - **Listing.** `*.eml` only. `.tmp` files are skipped; a `.tmp` older than one hour gets a warning in the log and is left alone. Files are processed in name order, which is arrival order for macro files.
 - **Stability (added after the final review).** A file is processed only once its size and modification time have stayed the same for at least 2 seconds, as seen by successive passes. Its timestamp alone isn't trusted, because copies that keep the original date would look old while still being written. `importer` marks the files it has just copied as ready, so they are processed at once. Files dropped by hand into `depot/` still wait.
 - **Per file**, in this order (the table in §8 says what happens on each failure):

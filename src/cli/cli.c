@@ -99,21 +99,64 @@ static void ouvrir_journal(const char *donnees)
     free(j);
 }
 
+/* ---- Verrou du dossier de données ---- */
+
+/* Ce qu'écrit dans supmail.lock le processus qui le tient. */
+#define TITULAIRE_SURVEILLER "surveiller"
+#define TITULAIRE_IMPORTER   "importer"
+
+typedef enum { AUTRE_INCONNU, AUTRE_SURVEILLANCE, AUTRE_IMPORT } AutreTitulaire;
+
+/* Prend le verrou du dossier de données et y écrit titulaire. SM_ERR_VERROU s'il est déjà tenu :
+ * *autre dit alors par qui, d'après ce que le titulaire y a écrit (inconnu s'il n'a encore rien
+ * écrit, ou si le fichier est illisible). */
+static int prendre_verrou(const char *donnees, const char *titulaire, Verrou **v, AutreTitulaire *autre)
+{
+    *v = NULL;
+    *autre = AUTRE_INCONNU;
+    char *chemin = pf_joindre(donnees, "supmail.lock");
+    if (chemin == NULL)
+        return SM_ERR_MEMOIRE;
+    int code = pf_verrou_prendre(chemin, v);
+    if (code == SM_OK) {
+        pf_verrou_ecrire(*v, titulaire);   /* sans lui, un autre dira seulement « inconnu » */
+    } else if (code == SM_ERR_VERROU) {
+        char texte[32];
+        if (pf_verrou_lire(chemin, texte, sizeof texte) == SM_OK) {
+            if (strcmp(texte, TITULAIRE_SURVEILLER) == 0)
+                *autre = AUTRE_SURVEILLANCE;
+            else if (strcmp(texte, TITULAIRE_IMPORTER) == 0)
+                *autre = AUTRE_IMPORT;
+        }
+    }
+    free(chemin);
+    return code;
+}
+
+#define MESSAGE_AUTRE_SUPMAIL \
+    "Erreur : un autre supmail (surveillance ou import) utilise d\xC3\xA9j\xC3\xA0 ce dossier de donn\xC3\xA9" "es"
+#define MESSAGE_COPIES_EN_ATTENTE \
+    " ; les fichiers copi\xC3\xA9s restent dans le d\xC3\xA9p\xC3\xB4t, \xC2\xAB supmail surveiller \xC2\xBB les traitera.\n"
+
 /* ---- surveiller ---- */
 
 static int cmd_surveiller(const char *donnees, int conserver, FILE *sortie, FILE *erreurs)
 {
-    char *chemin_verrou = pf_joindre(donnees, "supmail.lock");
-    if (intake_preparer_dossiers(donnees) != SM_OK || chemin_verrou == NULL) {
-        free(chemin_verrou);
+    if (intake_preparer_dossiers(donnees) != SM_OK) {
         fprintf(erreurs, "Erreur : impossible de pr\xC3\xA9parer le dossier de donn\xC3\xA9" "es %s.\n", donnees);
         return 1;
     }
     Verrou *v = NULL;
-    int code = pf_verrou_prendre(chemin_verrou, &v);
-    free(chemin_verrou);
+    AutreTitulaire autre;
+    int code = prendre_verrou(donnees, TITULAIRE_SURVEILLER, &v, &autre);
     if (code == SM_ERR_VERROU) {
-        fputs("Erreur : une surveillance est d\xC3\xA9j\xC3\xA0 en cours.\n", erreurs);
+        if (autre == AUTRE_SURVEILLANCE)
+            fputs("Erreur : une surveillance est d\xC3\xA9j\xC3\xA0 en cours.\n", erreurs);
+        else if (autre == AUTRE_IMPORT)
+            fputs("Erreur : un import est en cours ; relancez la surveillance quand il sera termin\xC3\xA9.\n",
+                  erreurs);
+        else
+            fputs(MESSAGE_AUTRE_SUPMAIL ".\n", erreurs);
         return 1;
     }
     if (code != SM_OK) {
@@ -174,14 +217,21 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
         resultat = 1;
     }
 
-    char *chemin_verrou = pf_joindre(donnees, "supmail.lock");
     Verrou *v = NULL;
-    code = chemin_verrou ? pf_verrou_prendre(chemin_verrou, &v) : SM_ERR_MEMOIRE;
-    free(chemin_verrou);
+    AutreTitulaire autre;
+    code = prendre_verrou(donnees, TITULAIRE_IMPORTER, &v, &autre);
     if (code == SM_ERR_VERROU) {
         pf_liste_liberer(&crees);
-        fputs("La surveillance en cours les traitera.\n", sortie);
-        return resultat;
+        if (autre == AUTRE_SURVEILLANCE) {
+            fputs("La surveillance en cours les traitera.\n", sortie);
+            return resultat;
+        }
+        /* Un autre import ne traite que ses propres copies : les nôtres attendront une surveillance. */
+        if (autre == AUTRE_IMPORT)
+            fputs("Erreur : un autre import est en cours" MESSAGE_COPIES_EN_ATTENTE, erreurs);
+        else
+            fputs(MESSAGE_AUTRE_SUPMAIL MESSAGE_COPIES_EN_ATTENTE, erreurs);
+        return 1;
     }
     if (code != SM_OK) {
         pf_liste_liberer(&crees);
