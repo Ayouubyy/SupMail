@@ -153,7 +153,10 @@ int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant,
  * lettres, points, barres, deux-points, « ? » et « # » pleine chasse ou sosies (« ｗｗｗ », « 。 »,
  * « ‧ », « ノ », « ꞉ ») ramenés à l'ASCII ; « [.] », « (.) », « [:] » ramenés au caractère ; tout
  * autre caractère non ASCII compte comme une lettre (« һttps », « еvil.tк »). Y cherche :
- *   - « http », « www. », « :// », « :\\ », « mailto: », « javascript: » ;
+ *   - un schéma web : « http », « https », « hxxp » ou « hxxps » suivi de « : » puis d'autre
+ *     chose qu'une espace, ou de « // » (« http:x », « hxxp://x ») ; le mot seul n'en est pas un
+ *     (« protocole HTTP », « TP HTTP/REST », « HTTP/2 », « HTTP: requêtes ») ;
+ *   - « www. », « :// », « :\\ », « mailto: », « javascript: » ;
  *   - une adresse : des labels [a-z0-9_-] (ou non ASCII) séparés par un point, au moins deux,
  *       . suivis de « / », « ? », « # », « \ » ou d'un port « :8080 », le dernier label ayant
  *         au moins deux caractères dont une lettre (« bit.ly/x », « evil.tk?a », pas
@@ -169,9 +172,8 @@ int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant,
  * domaines_permis : nb_domaines entrées (casse ignorée, points aux bouts ignorés, entrées NULL
  * ou vides ignorées) ; NULL : aucun. Y mettre les domaines de l'école, jamais le domaine d'un
  * expéditeur non vérifié : l'attaquant choisit le sien et ferait écrire « confirmez sur evil.tk ».
- * Le plan de la phase 4 demande « http » seul : « protocole HTTP » est donc refusé (l'e-mail
- * garde le résultat des règles). Le point médian (« étudiant·es ») n'est pas un point. texte
- * NULL → 0 ; mémoire insuffisante → 1 (refus).
+ * Le point médian (« étudiant·es ») n'est pas un point. texte NULL → 0 ; mémoire insuffisante
+ * → 1 (refus).
  */
 int garde_fou_lien(const char *texte, const char *const *domaines_permis, size_t nb_domaines);
 

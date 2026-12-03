@@ -337,11 +337,12 @@ static void test_garde_justification(void)
 static void test_garde_liens(void)
 {
     static const char *const LIENS[] = {
-        "Voir http://evil.tk", "HTTPS://supcom.tn", "lien hTtP", "www.evil.com",
+        "Voir http://evil.tk", "HTTPS://supcom.tn", "http:evil", "hTtPs:x", "hxxp:x", "http//x",
+        "www.evil.com",
         "WWW.EVIL.COM", "ftp://x.y", "evil.tk/login", "bit.ly/abc", "aller sur sup-com.xyz/a",
         "mailto:x@y.tn", "MAILTO:direction", "javascript:alert(1)",
         "\xEF\xBD\x97\xEF\xBD\x97\xEF\xBD\x97\xEF\xBC\x8E" "evil",     /* ｗｗｗ． */
-        "\xEF\xBD\x88\xEF\xBD\x94\xEF\xBD\x94\xEF\xBD\x90",             /* ｈｔｔｐ */
+        "\xEF\xBD\x88\xEF\xBD\x94\xEF\xBD\x94\xEF\xBD\x90\xEF\xBC\x9A" "x",  /* ｈｔｔｐ：x */
         "evil\xE3\x80\x82tk/x",                                          /* 。 */
         "evil\xEF\xBD\xA1tk\xE2\x81\x84x",                               /* ｡ et ⁄ */
         "x\xEF\xBC\x9A//y",                                              /* ：// */
@@ -377,8 +378,8 @@ static void test_garde_liens(void)
     VERIFIER_EGAL_ENTIER(motif_categorie(justification_echappee("supcom.tn\\a")), GARDE_LIEN);
     VERIFIER_EGAL_ENTIER(motif_categorie_ecole(justification_echappee("supcom.tn\\a")), GARDE_LIEN);
     /* Liens cachés par les échappements JSON : vus après lecture. */
-    static const char *const ECHAPPES[] = { "h\\u0074tp", "w\\u0077w.x", ":\\/\\/x", "evil.tk\\/x",
-                                            "\\uff48\\uff54\\uff54\\uff50", "a\\u3002tk\\u2215b",
+    static const char *const ECHAPPES[] = { "h\\u0074tp:x", "w\\u0077w.x", ":\\/\\/x", "evil.tk\\/x",
+                                            "\\uff48\\uff54\\uff54\\uff50\\uff1ax", "a\\u3002tk\\u2215b",
                                             "\\u004d\\u0041\\u0049\\u004c\\u0054\\u004f:",
                                             "evil\\u002etk", "evil.tk\\u003f" };
     for (size_t i = 0; i < sizeof ECHAPPES / sizeof ECHAPPES[0]; i++)
@@ -391,7 +392,10 @@ static void test_garde_liens(void)
         "Pi\xC3\xA8" "ce jointe rapport.pdf", "sujet_ds.docx et bareme.xlsx", "invitation.ics",
         "Fichier main.c/utils", "version 2.0.1", "2.5Go", "fin...lundi", "S.T.I.C",
         "R\xC3\xA9seau 192.168.1.0/24", "masque 10.0.0.0/8.", "adresse 10.0.0.1", "10.0.0.1: passerelle",
-        "\xC3\xA9tudiant\xC2\xB7" "es inscrit\xC2\xB7" "es"             /* écriture inclusive (·) */
+        "\xC3\xA9tudiant\xC2\xB7" "es inscrit\xC2\xB7" "es",            /* écriture inclusive (·) */
+        /* Le mot HTTP n'est pas un lien (revue) : seul un schéma suivi de « : » ou de « // » l'est. */
+        "TP sur le protocole HTTP", "Cours HTTPS et TLS", "TP HTTP/REST", "HTTP/1.1 et HTTP/2", "lien hTtP",
+        "HTTP: requ\xC3\xAAtes GET", "\xEF\xBD\x88\xEF\xBD\x94\xEF\xBD\x94\xEF\xBD\x90"   /* ｈｔｔｐ */
     };
     for (size_t i = 0; i < sizeof PROPRES / sizeof PROPRES[0]; i++) {
         VERIFIER(!garde_fou_lien(PROPRES[i], NULL, 0));

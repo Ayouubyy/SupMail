@@ -306,6 +306,26 @@ static int adresse(const unsigned char *f, size_t m, const Permis *permis)
     return 0;
 }
 
+/* « http », « https », « hxxp » ou « hxxps » suivi de « : » puis d'autre chose qu'un blanc, ou de
+ * « // » : un schéma (« http:x », « hxxp://x », « http//x »). Le mot seul (« protocole HTTP »,
+ * « HTTP/2 », « HTTP: requêtes ») n'en est pas un. */
+static int schema_web(const unsigned char *f, size_t m)
+{
+    for (size_t i = 0; i + 4 <= m; i++) {
+        if (f[i] != 'h' || f[i + 3] != 'p' || !((f[i + 1] == 't' && f[i + 2] == 't') ||
+                                                 (f[i + 1] == 'x' && f[i + 2] == 'x')))
+            continue;
+        size_t j = i + 4;
+        if (j < m && f[j] == 's')
+            j++;
+        if (j + 1 < m && f[j] == ':' && f[j + 1] != ' ')
+            return 1;
+        if (j + 1 < m && f[j] == '/' && f[j + 1] == '/')
+            return 1;
+    }
+    return 0;
+}
+
 /* Points et deux-points écrits entre crochets ou parenthèses (« evil[.]tk », « hxxp[:]// ») :
  * ramenés au caractère seul, en place. Renvoie la nouvelle longueur. */
 static size_t deplier_crochets(unsigned char *f, size_t m)
@@ -344,8 +364,8 @@ int garde_fou_lien(const char *texte, const char *const *domaines_permis, size_t
     }
     m = deplier_crochets(f, m);
     f[m] = '\0';
-    static const char *const MOTIFS_LIEN[] = { "http", "www.", "://", ":\\\\", "mailto:", "javascript:" };
-    int lien = 0;
+    static const char *const MOTIFS_LIEN[] = { "www.", "://", ":\\\\", "mailto:", "javascript:" };
+    int lien = schema_web(f, m);
     for (size_t k = 0; k < sizeof MOTIFS_LIEN / sizeof MOTIFS_LIEN[0] && !lien; k++)
         lien = strstr((const char *)f, MOTIFS_LIEN[k]) != NULL;
     if (!lien)
