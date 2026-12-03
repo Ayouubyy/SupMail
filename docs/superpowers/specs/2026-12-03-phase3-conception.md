@@ -63,7 +63,12 @@ La clé d'un e-mail est (Message-ID, empreinte des en-têtes : `empreinte.h`). L
 un second fichier de même clé sans le lire : un message dont le corps avait changé (ou un faux qui
 reprend le Message-ID d'un vrai) passait sans analyse.
 
-- `empreinte_contenu` : SHA-256 du texte et du HTML décodés, gardé dans `emails.empreinte_contenu`.
+- `empreinte_contenu` : SHA-256 du texte et du HTML décodés (blancs réduits), des octets des pièces
+  jointes et, pour l'`invitation.ics` que la macro régénère, des champs de chaque réunion lus par
+  `ics_analyser` (UID, exception et occurrence, SEQUENCE, annulation, début, fin, journée, titre,
+  lieu) au lieu de ses octets, qui changent d'une capture à l'autre (PARTSTAT, DTSTAMP). Gardé
+  dans `emails.empreinte_contenu`. Une copie forgée qui ne change que l'heure d'une convocation
+  n'est donc plus un doublon (revue p3-core).
 - Même clé et même contenu : doublon, comme avant.
 - Même clé, contenu différent : l'e-mail est gardé sous une clé de variante
   `empreinte_variante(empreinte, contenu)` = SHA-256(`"supmail-variante-v1\n"` + empreinte + `"\n"`

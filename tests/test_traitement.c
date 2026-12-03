@@ -782,6 +782,52 @@ static void test_traitement_doublon_contenu_different(void)
     banc_fermer(&b);
 }
 
+#define ENTETES_CONVOCATION                                                                        \
+    "From: Pr Mansour <mansour@supcom.tn>\r\nTo: etudiants@supcom.tn\r\nSubject: Convocation DS\r\n" \
+    "Date: Thu, 03 Dec 2026 09:00:00 +0100\r\nMessage-ID: <convoc@supcom.tn>\r\n"
+#define ICS_CONVOCATION(debut, partstat)                                                           \
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ds-uid\r\nSUMMARY:DS signal\r\n"       \
+    "DTSTART:" debut "\r\nATTENDEE;PARTSTAT=" partstat ":mailto:e@supcom.tn\r\n"                 \
+    "END:VEVENT\r\nEND:VCALENDAR\r\n"
+
+/* Revue p3-core : une copie forgée d'une convocation (mêmes Message-ID, date, expéditeur, objet
+ * et corps) qui ne change que l'heure du DS dans invitation.ics n'est plus écartée comme doublon
+ * avant la sécurité : elle est analysée et signalée doublon_different. Une recapture où seule la
+ * réponse de l'étudiant (PARTSTAT) a changé reste un doublon. */
+static void test_traitement_doublon_reunion_differente(void)
+{
+    static const char vraie[] = ICS_CONVOCATION("20261210T080000Z", "NEEDS-ACTION");
+    static const char acceptee[] = ICS_CONVOCATION("20261210T080000Z", "ACCEPTED");
+    static const char forgee[] = ICS_CONVOCATION("20261205T080000Z", "NEEDS-ACTION");
+    const char *type = "text/calendar; method=REQUEST; charset=utf-8";
+    Banc b;
+    banc_ouvrir(&b, "tr_doublon_reunion");
+    MtPiece p = { "invitation.ics", type, vraie, sizeof vraie - 1 };
+    deposer_entetes(&b, "a.eml", ENTETES_CONVOCATION, "Vous \xC3\xAAtes convoqu\xC3\xA9s au DS.", &p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_ENREGISTRE);
+    MtPiece q = { "invitation.ics", type, acceptee, sizeof acceptee - 1 };
+    deposer_entetes(&b, "b.eml", ENTETES_CONVOCATION, "Vous \xC3\xAAtes convoqu\xC3\xA9s au DS.", &q, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_DOUBLON);
+    MtPiece f = { "invitation.ics", type, forgee, sizeof forgee - 1 };
+    deposer_entetes(&b, "c.eml", ENTETES_CONVOCATION, "Vous \xC3\xAAtes convoqu\xC3\xA9s au DS.", &f, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "c.eml"), RES_ENREGISTRE);
+
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    ResumeEmail *r = lignes(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        FicheEmail *copie = NULL;
+        VERIFIER_EGAL_ENTIER(stockage_obtenir(b.stockage, r[0].id, a, &copie), SM_OK);
+        if (copie != NULL) {
+            VERIFIER(trouver_alerte(copie, "porte", "doublon_different") != NULL);
+            VERIFIER_EGAL_TEXTE(copie->statut, "a_verifier");
+        }
+    }
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
 /* Une ligne enregistrée avant le schéma v3 n'a pas d'empreinte du contenu : on ne peut pas
  * comparer, l'e-mail est un doublon (comme avant la phase 3). */
 static void test_traitement_doublon_sans_empreinte_contenu(void)
@@ -839,6 +885,7 @@ static void test_traitement_regles_de_la_base(void)
 void suite_traitement(void)
 {
     LANCER(test_traitement_doublon_contenu_different);
+    LANCER(test_traitement_doublon_reunion_differente);
     LANCER(test_traitement_doublon_sans_empreinte_contenu);
     LANCER(test_traitement_regles_de_la_base);
     LANCER(test_traitement_journal_ascii);

@@ -161,9 +161,12 @@ un vrai examen. La priorité est recalculée à chaque affichage :
 | atelier, autre | — | dans 2 jours au plus | plus tard, ou terminé |
 
 **Doublons.** Un e-mail qui a le même Message-ID et la même empreinte (date, expéditeur, objet,
-noms et tailles des pièces) qu'un e-mail enregistré est un doublon si son contenu (texte et HTML)
-est aussi le même. Si le contenu diffère, il est gardé à part, analysé entièrement, et reçoit
-l'alerte `porte/doublon_different` (moyenne) : il arrive dans « À vérifier ».
+noms et tailles des pièces) qu'un e-mail enregistré est un doublon si son contenu est aussi le
+même : texte, HTML, octets des pièces jointes et, pour l'`invitation.ics` que la macro régénère à
+chaque capture, les champs de chaque réunion (UID, occurrence, SEQUENCE, annulation, début, fin,
+titre, lieu ; pas les octets du fichier, qui changent quand l'étudiant répond). Si le contenu
+diffère, il est gardé à part, analysé entièrement, et reçoit l'alerte `porte/doublon_different`
+(moyenne) : il arrive dans « À vérifier ».
 
 **Sécurité du tableau de bord** (`src/web/serveur.h`) : écoute sur 127.0.0.1 seulement ; en-tête
 Host vérifié (contre le « DNS rebinding ») ; jeton aléatoire par démarrage, écrit dans la page et

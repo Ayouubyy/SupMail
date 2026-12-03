@@ -70,12 +70,13 @@ static void test_empreinte_pliage_et_blancs(void)
     VERIFIER(strcmp(h6, h8) != 0);
 }
 
-#define REUNION(ics)                                                                            \
+#define REUNION_M(methode, ics)                                                                 \
     "Message-ID: <reunion@x>\r\nDate: Thu, 19 Nov 2026 13:05:00 +0000\r\nFrom: a@b.tn\r\n"     \
     "Subject: Atelier\r\nContent-Type: multipart/mixed; boundary=f\r\n\r\n"                     \
     "--f\r\nContent-Type: text/plain\r\n\r\nVenez.\r\n"                                         \
-    "--f\r\nContent-Type: text/calendar; method=REQUEST; charset=utf-8\r\n"                     \
+    "--f\r\nContent-Type: text/calendar; method=" methode "; charset=utf-8\r\n"                 \
     "Content-Disposition: attachment; filename=\"invitation.ics\"\r\n\r\n" ics "\r\n--f--\r\n"
+#define REUNION(ics) REUNION_M("REQUEST", ics)
 
 /* Revue : la macro régénère invitation.ics à chaque capture (sa taille change si la réunion a été
  * acceptée entre-temps) ; elle ne compte pas dans la liste des pièces jointes de l'empreinte. */
@@ -245,13 +246,61 @@ static void test_empreinte_contenu_macro_et_owa(void)
     VERIFIER_EGAL_TEXTE(a, b);
 }
 
-/* L'invitation.ics que la macro régénère à chaque capture ne compte pas non plus dans le contenu. */
+/* Les octets de l'invitation.ics que la macro régénère à chaque capture ne comptent pas dans le
+ * contenu : seuls les champs utiles de ses réunions comptent (test suivant). */
 static void test_empreinte_contenu_invitation_regeneree(void)
 {
     char h1[65], h2[65];
     contenu_de(REUNION("BEGIN:VCALENDAR\r\nEND:VCALENDAR"), h1);
     contenu_de(REUNION("BEGIN:VCALENDAR\r\nX-ACCEPTEE:1\r\nEND:VCALENDAR"), h2);
     VERIFIER_EGAL_TEXTE(h1, h2);
+}
+
+#define VCAL_DS(uid, titre, lieu, sequence, lignes)                                             \
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:" uid "\r\nSUMMARY:" titre "\r\n"     \
+    "LOCATION:" lieu "\r\nSEQUENCE:" sequence "\r\n" lignes "END:VEVENT\r\nEND:VCALENDAR"
+#define DS(lignes) VCAL_DS("ds-uid", "DS signal", "Amphi A", "0", lignes)
+#define HEURES_DS  "DTSTART:20261210T080000Z\r\nDTEND:20261210T100000Z\r\n"
+
+/* Revue p3-core : une copie forgée d'une convocation qui ne change que la réunion (heure, lieu…)
+ * dans invitation.ics garde la même empreinte, mais pas la même empreinte du contenu : elle n'est
+ * pas écartée comme doublon. Une recapture où seule la réponse de l'étudiant (PARTSTAT) ou une
+ * propriété non lue a changé reste un doublon. */
+static void test_empreinte_contenu_invitation_reunion(void)
+{
+    const char *ref = REUNION(DS(HEURES_DS "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:e@supcom.tn\r\n"));
+    char k_ref[65], c_ref[65], k[65], c[65];
+    empreinte_de(ref, k_ref);
+    contenu_de(ref, c_ref);
+    contenu_de(REUNION(DS(HEURES_DS "ATTENDEE;PARTSTAT=ACCEPTED:mailto:e@supcom.tn\r\n"
+                          "X-MICROSOFT-CDO-BUSYSTATUS:BUSY\r\nDTSTAMP:20261120T090000Z\r\n")), c);
+    VERIFIER_EGAL_TEXTE(c, c_ref);
+
+    static const char *const forges[] = {
+        REUNION(DS("DTSTART:20261205T080000Z\r\nDTEND:20261210T100000Z\r\n")),     /* début */
+        REUNION(DS("DTSTART:20261210T080000Z\r\nDTEND:20261210T120000Z\r\n")),     /* fin */
+        REUNION(VCAL_DS("ds-uid", "DS signal", "Salle B12", "0", HEURES_DS)),      /* lieu */
+        REUNION(VCAL_DS("ds-uid", "DS signal (report\xC3\xA9)", "Amphi A", "0", HEURES_DS)),
+        REUNION(VCAL_DS("ds-uid", "DS signal", "Amphi A", "1", HEURES_DS)),        /* SEQUENCE */
+        REUNION(VCAL_DS("autre-uid", "DS signal", "Amphi A", "0", HEURES_DS)),     /* UID */
+        REUNION(DS(HEURES_DS "STATUS:CANCELLED\r\n")),
+        REUNION(DS(HEURES_DS "RECURRENCE-ID:20261210T080000Z\r\n")),
+        REUNION(DS("DTSTART;VALUE=DATE:20261210\r\n")),                            /* journée */
+        REUNION_M("CANCEL", DS(HEURES_DS)),                                        /* méthode annoncée */
+        REUNION("BEGIN:VCALENDAR\r\nEND:VCALENDAR"),                               /* réunion retirée */
+    };
+    for (size_t i = 0; i < sizeof forges / sizeof forges[0]; i++) {
+        empreinte_de(forges[i], k);
+        contenu_de(forges[i], c);
+        VERIFIER_EGAL_TEXTE(k, k_ref);
+        /* En cas d'échec, « obtenu » donne le numéro de la copie forgée. */
+        VERIFIER_EGAL_ENTIER(strcmp(c, c_ref) != 0 ? -1 : (long long)i, -1);
+    }
+    /* Invitation illisible : pas le même contenu qu'un calendrier vide. */
+    char vide[65];
+    contenu_de(REUNION("BEGIN:VCALENDAR\r\nEND:VCALENDAR"), vide);
+    contenu_de(REUNION("ceci n'est pas un calendrier"), c);
+    VERIFIER(strcmp(c, vide) != 0);
 }
 
 /* Clé d'une copie au contenu différent : SHA-256 de "supmail-variante-v1\n" empreinte "\n"
@@ -283,6 +332,7 @@ void suite_empreinte(void)
     LANCER(test_empreinte_contenu_differe);
     LANCER(test_empreinte_contenu_macro_et_owa);
     LANCER(test_empreinte_contenu_invitation_regeneree);
+    LANCER(test_empreinte_contenu_invitation_reunion);
     LANCER(test_empreinte_sans_message_id_contenu);
     LANCER(test_empreinte_format_exact);
     LANCER(test_empreinte_pliage_et_blancs);
