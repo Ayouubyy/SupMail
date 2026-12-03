@@ -38,6 +38,11 @@
  *   POST /api/email/<id>/ignorer    → {"ok":true,"email":EmailResume}
  *   POST /api/evenement/<id>/supprimer → {"ok":true}
  *   POST /api/visite                → {"ok":true,"derniere_visite":"…"}
+ * categorie, confirmer et ignorer passent le statut à "traite", SAUF pour un e-mail en
+ * quarantaine : il reste "quarantaine" (le tableau de bord ne sort rien de quarantaine) ; la
+ * catégorie change quand même, ignorer pose quand même "ignore". L'interface ne doit donc pas
+ * supposer qu'un e-mail confirmé quitte la liste « Quarantaine » : elle relit "statut" dans la
+ * réponse.
  * Le corps des POST sans paramètre n'est pas lu (mais compte pour la limite de taille).
  */
 #ifndef SUPMAIL_API_H

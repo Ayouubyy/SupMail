@@ -685,6 +685,23 @@ static void test_api_confirmer_ignorer(void)
     VERIFIER_EGAL_ENTIER(stockage_corrections_recentes(b.s, 10, a, &cr, &nb), SM_OK);
     VERIFIER_EGAL_ENTIER(nb, 0);
     arene_liberer(a);
+
+    /* Revue p3-core (contrat de api.h) : confirmer ou ignorer un e-mail en quarantaine le laisse
+     * en quarantaine ; ignorer pose quand même le drapeau. */
+    Courriel cq = { "q@x", "quarantaine", CAT_SUSPECT, 1.0f, b.t0, 1, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, 0 };
+    int64_t id_q = ajouter(&b, &cq);
+    snprintf(chemin, sizeof chemin, "/api/email/%lld/confirmer", (long long)id_q);
+    r = appeler(&b, "POST", chemin, NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_TEXTE(texte(champ(r.json, "email"), "statut"), "quarantaine");
+    liberer(&r);
+    snprintf(chemin, sizeof chemin, "/api/email/%lld/ignorer", (long long)id_q);
+    r = appeler(&b, "POST", chemin, NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    e = champ(r.json, "email");
+    VERIFIER_EGAL_TEXTE(texte(e, "statut"), "quarantaine");
+    VERIFIER(vrai(e, "ignore"));
+    liberer(&r);
     banc_fermer(&b);
 }
 
