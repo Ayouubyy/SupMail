@@ -324,6 +324,38 @@ static void test_agent_evenements_limite(void)
     banc_ia_fermer(&b);
 }
 
+/* Cache : la même demande ne refait pas d'appel ; la réponse rangée repasse le garde-fou, avec
+ * la date de réception du moment (trop loin : comme absente, l'IA est redemandée). */
+static void test_agent_evenements_cache(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    BancCache k;
+    CacheIa cache;
+    banc_cache_init(&k, &cache);
+    b.ctx.cache = &cache;
+    PromptEntree e = entree("Rappel", PHRASE_S13 ".");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"DS de traitement du signal\","
+                         "\"debut\":\"2026-12-03T09:00\",\"fin\":\"2026-12-03T11:00\"}]}");
+    ResultatEvenements r;
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(k.ecritures, 1);
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.demande.depuis_cache, 1);
+    VERIFIER_EGAL_ENTIER(r.ia_utilisee, 1);
+    VERIFIER_EGAL_ENTIER(r.evenements[0].fin, jour(2026, 12, 3) + 10 * 3600);
+    VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 1);
+    /* Reçu deux ans plus tard (même date d'envoi : même clé) : la date rangée est à plus d'un
+     * an ; le cache ne compte pas, l'IA est redemandée. */
+    banc_ia_repondre(&b, "{\"evenements\":[]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi() + 2 * 366 * 86400LL, 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.demande.depuis_cache, 0);
+    VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 2);
+    banc_cache_liberer(&k);
+    banc_ia_fermer(&b);
+}
+
 static void test_agent_evenements_arguments(void)
 {
     BancIa b;
@@ -357,5 +389,6 @@ void suite_agent_evenements(void)
     LANCER(test_agent_evenements_suspect);
     LANCER(test_agent_evenements_dates_lointaines);
     LANCER(test_agent_evenements_limite);
+    LANCER(test_agent_evenements_cache);
     LANCER(test_agent_evenements_arguments);
 }
