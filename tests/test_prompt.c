@@ -421,6 +421,28 @@ static void test_prompt_contenu(void)
     arene_liberer(a);
 }
 
+/* §8 : noms des pièces jointes seulement, jamais leur contenu (.ics compris). L'entrée n'a pas de
+ * champ pour un contenu : l'invitation n'est connue que par son nom, et son texte (lu à part par
+ * ics.c) ne peut pas arriver dans le prompt. */
+static void test_prompt_pieces_noms_seulement(void)
+{
+    Arene *a = arene_creer(0);
+    PromptEntree e = entree_simple();
+    const char *noms[] = { "invitation.ics", "Sujet DS signal.pdf" };
+    e.noms_pieces = noms;
+    e.nb_pieces = 2;
+    for (int agent = AGENT_IA_CATEGORIE; agent <= AGENT_IA_EVENEMENTS; agent++) {
+        Prompt p = construire(a, (AgentIA)agent, &e, "m");
+        char *bloc = entre(a, p.utilisateur, "<email_7f3a9c>\nObjet : DS", "</email_7f3a9c>");
+        VERIFIER(bloc != NULL);
+        VERIFIER(strstr(bloc, "Pi\xC3\xA8" "ces jointes (noms seulement) :\n- invitation.ics\n- Sujet DS signal.pdf\n")
+                 != NULL);
+        VERIFIER(strstr(p.utilisateur, "BEGIN:VCALENDAR") == NULL);
+        VERIFIER_EGAL_ENTIER(compter(p.utilisateur, "invitation.ics"), 1);
+    }
+    arene_liberer(a);
+}
+
 /* ---- Masquage (§7.5) ---- */
 
 static void test_prompt_masquage(void)
@@ -888,6 +910,7 @@ void suite_prompt(void)
     LANCER(test_prompt_neutraliser);
     LANCER(test_prompt_contenu_neutralise);
     LANCER(test_prompt_contenu);
+    LANCER(test_prompt_pieces_noms_seulement);
     LANCER(test_prompt_masquage);
     LANCER(test_prompt_avis);
     LANCER(test_prompt_exemples);
