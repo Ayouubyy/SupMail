@@ -4,8 +4,9 @@
  * mongoose découpe les requêtes (gestionnaire de protocole http_cb) ; ce fichier reçoit les
  * événements après lui :
  *   - MG_EV_HTTP_HDRS, dès que les en-têtes sont arrivés : toutes les vérifications
- *     (limites, Host, Origin, méthode, jeton). Un refus répond tout de suite, vide le tampon
- *     de réception et détache http_cb : le corps et la suite de la connexion ne sont pas lus ;
+ *     (réponses en attente, limites, Host, Origin, méthode, jeton). Un refus répond tout de
+ *     suite (ou ferme sans répondre si le client ne lit pas ses réponses), vide le tampon de
+ *     réception et détache http_cb : le corps et la suite de la connexion ne sont pas lus ;
  *   - MG_EV_HTTP_MSG, la requête complète : fichier intégré ou gestionnaire d'API ;
  *   - MG_EV_READ : en-têtes qui n'en finissent pas (431) et début de la requête en attente ;
  *   - MG_EV_POLL : délais d'inactivité ;
@@ -208,6 +209,27 @@ static void refuser(struct mg_connection *c, int statut, const char *autorise)
     etat_ecrire(c, &e);
 }
 
+/* Plus de SERVEUR_MAX_ENVOI octets de réponses attendent encore d'être envoyés quand une nouvelle
+ * requête arrive : le client enchaîne les requêtes sans lire les réponses (un navigateur attend
+ * la fin d'une réponse avant d'envoyer la requête suivante sur la même connexion). */
+static int envoi_sature(const struct mg_connection *c)
+{
+    return c->send.len > SERVEUR_MAX_ENVOI;
+}
+
+/* Ferme tout de suite, sans répondre (le client ne lirait pas la réponse) : ce qui reste à
+ * envoyer est abandonné et plus rien n'est lu ni analysé sur cette connexion. */
+static void abandonner(struct mg_connection *c)
+{
+    c->recv.len = 0;     /* http_cb voit le tampon modifié et se détache */
+    c->pfn = NULL;
+    c->pfn_data = NULL;
+    c->is_closing = 1;
+    EtatConnexion e = etat_lire(c);
+    e.refusee = 1;
+    etat_ecrire(c, &e);
+}
+
 /* ---- Vérifications ---- */
 
 static int hote_valide(const ServeurWeb *s, const struct mg_http_message *hm)
@@ -397,6 +419,10 @@ static void message(ServeurWeb *s, struct mg_connection *c, const struct mg_http
         c->pfn_data = NULL;
         return;
     }
+    if (envoi_sature(c)) {                       /* déjà vu sur les en-têtes ; par prudence */
+        abandonner(c);
+        return;
+    }
     EtatConnexion e = etat_lire(c);
     e.debut_requete = 0;
     etat_ecrire(c, &e);
@@ -432,7 +458,9 @@ static void evenement(struct mg_connection *c, int ev, void *donnees)
         surveiller(s, c, *(const uint64_t *)donnees);
         break;
     case MG_EV_HTTP_HDRS:
-        if (!c->is_closing && !c->is_draining) {
+        if (!c->is_closing && !c->is_draining && envoi_sature(c)) {
+            abandonner(c);
+        } else if (!c->is_closing && !c->is_draining) {
             const char *autorise;
             int statut = examiner(s, donnees, &autorise);
             if (statut != 0)

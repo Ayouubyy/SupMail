@@ -848,6 +848,97 @@ static void test_serveur_refus_ferme_la_connexion(void)
     serveur_arreter(s);
 }
 
+/* Client qui envoie ses requêtes à la chaîne sans jamais lire les réponses. */
+typedef struct {
+    const char *envoi;
+    size_t      n;
+    int         ferme;
+} Sourd;
+
+static void sourd_evenement(struct mg_connection *c, int ev, void *donnees)
+{
+    Sourd *sd = c->fn_data;
+    (void)donnees;
+    if (ev == MG_EV_RESOLVE) {
+        /* Socket créée, pas encore connectée : petite fenêtre de réception, pour que le noyau
+         * garde peu de réponses à notre place, et mongoose ne lit plus rien (is_full). */
+        int taille = 4096;
+        (void)setsockopt((MG_SOCKET_TYPE)(size_t)c->fd, SOL_SOCKET, SO_RCVBUF, (const char *)&taille,
+                         sizeof taille);
+        c->is_full = 1;
+    } else if (ev == MG_EV_CONNECT) {
+        mg_send(c, sd->envoi, sd->n);
+    } else if (ev == MG_EV_CLOSE) {
+        sd->ferme = 1;
+    }
+}
+
+/* Octets en attente d'envoi sur les connexions acceptées par le serveur ; *ouvertes reçoit leur nombre. */
+static size_t envoi_en_attente(ServeurWeb *s, int *ouvertes)
+{
+    size_t total = 0;
+    *ouvertes = 0;
+    for (struct mg_connection *c = serveur_boucle(s)->conns; c != NULL; c = c->next) {
+        if (c->is_accepted) {
+            total += c->send.len;
+            (*ouvertes)++;
+        }
+    }
+    return total;
+}
+
+/* Un client qui enchaîne les requêtes sans lire les réponses ne fait pas grossir sans fin le
+ * tampon d'envoi du serveur : au-delà de SERVEUR_MAX_ENVOI octets en attente, la connexion est
+ * fermée (une réponse de plus au maximum). Le serveur répond normalement ensuite. */
+static void test_serveur_client_qui_ne_lit_pas(void)
+{
+    ServeurWeb *s = demarrer(NULL);
+    if (s == NULL)
+        return;
+    char une[128];
+    int n1 = snprintf(une, sizeof une, "GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n", serveur_port(s));
+    Chaine rafale;
+    chaine_init(&rafale);
+    for (int i = 0; i < 4000; i++)                  /* environ 3,5 Mio de réponses */
+        chaine_ajouter(&rafale, une, (size_t)n1);
+    VERIFIER(!rafale.echec);
+
+    Sourd sd = { rafale.donnees, rafale.taille, 0 };
+    char url[64];
+    snprintf(url, sizeof url, "tcp://127.0.0.1:%d", serveur_port(s));
+    struct mg_connection *c = mg_connect(serveur_boucle(s), url, sourd_evenement, &sd);
+    VERIFIER(c != NULL);
+    size_t max = 0;
+    int vue = 0;                                    /* la connexion côté serveur a existé */
+    uint64_t fin = mg_millis() + 4000;
+    while (c != NULL && mg_millis() < fin) {
+        serveur_poll(s, 1);
+        int ouvertes;
+        size_t attente = envoi_en_attente(s, &ouvertes);
+        if (attente > max)
+            max = attente;
+        if (ouvertes > 0)
+            vue = 1;
+        else if (vue)
+            break;                                  /* fermée par le serveur */
+    }
+    VERIFIER(vue);
+    if (max > SERVEUR_MAX_ENVOI + 16384)
+        printf("    tampon d'envoi du serveur : %zu octets\n", max);
+    VERIFIER(max <= SERVEUR_MAX_ENVOI + 16384);     /* 16 Kio : la dernière réponse, au plus */
+
+    if (c != NULL && !sd.ferme)
+        c->is_closing = 1;
+    patienter(s, NULL, 100);
+    chaine_liberer(&rafale);
+
+    Echange e;
+    echanger_texte(s, requete("GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n", s), &e);
+    VERIFIER_EGAL_ENTIER(e.statut, 200);
+    liberer(&e);
+    serveur_arreter(s);
+}
+
 /* Au-delà de SERVEUR_MAX_CONNEXIONS connexions ouvertes, les suivantes sont fermées ;
  * le serveur reste utilisable une fois les premières refermées. */
 typedef struct {
@@ -985,6 +1076,7 @@ void suite_serveur(void)
     LANCER(test_serveur_inactivite);
     LANCER(test_serveur_requetes_enchainees);
     LANCER(test_serveur_refus_ferme_la_connexion);
+    LANCER(test_serveur_client_qui_ne_lit_pas);
     LANCER(test_serveur_limite_de_connexions);
     LANCER(test_serveur_parametre);
     LANCER(test_serveur_cjson_fourni);

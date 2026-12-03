@@ -17,7 +17,10 @@
  *   - limites : cible (chemin + requête) 2 Kio et en ASCII imprimable (400 / 414),
  *     corps 64 Kio (413), en-têtes 16 Kio (431), pas de Transfer-Encoding (411),
  *     SERVEUR_MAX_CONNEXIONS connexions ; une connexion inactive, ou dont la requête n'est
- *     pas complète, est fermée au bout de SERVEUR_DELAI_INACTIVITE millisecondes.
+ *     pas complète, est fermée au bout de SERVEUR_DELAI_INACTIVITE millisecondes ;
+ *   - une requête qui arrive alors que plus de SERVEUR_MAX_ENVOI octets de réponses attendent
+ *     encore d'être envoyés sur sa connexion (client qui enchaîne les requêtes sans lire les
+ *     réponses) fait fermer cette connexion tout de suite, sans réponse.
  * Seuls GET et POST existent pour /api/, seul GET pour les fichiers (sinon 405).
  * Ces vérifications ont lieu dès la réception des en-têtes, avant la lecture du corps ; un
  * refus ferme la connexion, et ce qui suit sur cette connexion n'est pas lu.
@@ -39,6 +42,7 @@
 #define SERVEUR_MAX_CORPS         65536    /* octets */
 #define SERVEUR_MAX_ENTETES       16384    /* octets, ligne de requête comprise */
 #define SERVEUR_DELAI_INACTIVITE  30000    /* millisecondes */
+#define SERVEUR_MAX_ENVOI         262144   /* octets de réponses en attente, avant une requête */
 
 typedef struct ServeurWeb ServeurWeb;
 
