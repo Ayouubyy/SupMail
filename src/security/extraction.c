@@ -1690,7 +1690,8 @@ static int est_blanc_html(const char *s, size_t n)
 /* --- Règles des blocs <style> ------------------------------------------------------------ */
 
 /* Sélecteur simple (« p », « .a », « #b », « p.a.b », « td#c ») → règle ; 0 s'il est plus
- * complexe (combinateurs, attributs, pseudo-classes) ou universel. */
+ * complexe (combinateurs, attributs, pseudo-classes) ou universel. Le sélecteur est vérifié en
+ * entier avant toute allocation : un sélecteur écarté ne coûte aucune mémoire. */
 static int lire_selecteur(AnalyseHtml *h, const char *s, size_t n, Regle *r)
 {
     s = rogner(s, &n);
@@ -1708,6 +1709,8 @@ static int lire_selecteur(AnalyseHtml *h, const char *s, size_t n, Regle *r)
         r->balise[lg] = '\0';
         r->specificite += lg > 0;
     }
+    size_t debut_id = 0, lg_id = 0;
+    size_t debuts[CLASSES_REGLE_MAX], lgs[CLASSES_REGLE_MAX];
     while (i < n) {
         char genre = s[i++];
         size_t debut = i;
@@ -1715,21 +1718,27 @@ static int lire_selecteur(AnalyseHtml *h, const char *s, size_t n, Regle *r)
             i++;
         if ((genre != '.' && genre != '#') || i == debut)
             return 0;
-        const char *nom = arene_strndup(h->tmp, s + debut, i - debut);
-        if (nom == NULL)
-            return 0;
         if (genre == '#') {
-            if (r->id != NULL)
+            if (lg_id > 0)
                 return 0;
-            r->id = nom;
+            debut_id = debut;
+            lg_id = i - debut;
             r->specificite += 100;
         } else {
             if (r->nb_classes == CLASSES_REGLE_MAX)
                 return 0;
-            r->classes[r->nb_classes++] = nom;
+            debuts[r->nb_classes] = debut;
+            lgs[r->nb_classes++] = i - debut;
             r->specificite += 10;
         }
     }
+    if (lg_id == 0 && r->nb_classes == 0 && r->balise[0] == '\0')
+        return 0;
+    if (lg_id > 0 && (r->id = arene_strndup(h->tmp, s + debut_id, lg_id)) == NULL)
+        return 0;
+    for (size_t k = 0; k < r->nb_classes; k++)
+        if ((r->classes[k] = arene_strndup(h->tmp, s + debuts[k], lgs[k])) == NULL)
+            return 0;
     char prefixe;
     const char *cle;
     if (r->id != NULL) {
@@ -1764,11 +1773,7 @@ static void ajouter_regles(AnalyseHtml *h, const char *sel, size_t ls, const cha
     appliquer_declarations(decl, ld, &normal, &important);
     if (!style_utile(&normal) && !style_utile(&important))
         return;
-    Style *styles = arene_alloc_tableau(h->tmp, 2, sizeof *styles);
-    if (styles == NULL)
-        return;
-    styles[0] = normal;
-    styles[1] = important;
+    Style *styles = NULL;            /* alloués au premier sélecteur retenu */
     size_t i = 0;
     while (i <= ls && h->nb_regles < REGLES_MAX) {
         size_t debut = i;
@@ -1782,6 +1787,13 @@ static void ajouter_regles(AnalyseHtml *h, const char *sel, size_t ls, const cha
         }
         Regle r;
         if (lire_selecteur(h, sel + debut, i - debut, &r)) {
+            if (styles == NULL) {
+                styles = arene_alloc_tableau(h->tmp, 2, sizeof *styles);
+                if (styles == NULL)
+                    return;
+                styles[0] = normal;
+                styles[1] = important;
+            }
             r.normal = &styles[0];
             r.important = &styles[1];
             r.ordre = h->nb_regles;
