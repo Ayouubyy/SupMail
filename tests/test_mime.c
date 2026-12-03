@@ -267,6 +267,26 @@ static void test_mime_message_rfc822_contenu(void)
     email_liberer(e);
 }
 
+/* Revue : une partie sans en-têtes dont la première ligne ressemble à « Mot : texte » garde tout
+ * son texte (la forme obsolète « Nom : valeur » ne vaut, dans une partie, que pour Content-*). */
+static void test_mime_partie_sans_entetes_deux_points(void)
+{
+    const char *s = ENTETES_BASE
+        "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+        "--b\r\nRemarque : la salle change\r\nMerci\r\n\r\nFin\r\n"
+        "--b\r\nContent-Type : text/html\r\n\r\n<p>Salle B12</p>\r\n"
+        "--b--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e == NULL)
+        return;
+    VERIFIER_EGAL_TEXTE(e->texte, "Remarque : la salle change\r\nMerci\r\n\r\nFin");
+    VERIFIER_EGAL_TEXTE(e->html, "<p>Salle B12</p>");
+    VERIFIER_EGAL_ENTIER(e->nb_pieces, 0);
+    email_liberer(e);
+}
+
 /* La limite de profondeur compte aussi les multiparts du message transféré. */
 static void test_mime_message_rfc822_profondeur(void)
 {
@@ -452,6 +472,7 @@ void suite_mime(void)
     LANCER(test_mime_message_rfc822);
     LANCER(test_mime_message_rfc822_contenu);
     LANCER(test_mime_message_rfc822_profondeur);
+    LANCER(test_mime_partie_sans_entetes_deux_points);
     LANCER(test_mime_identite);
     LANCER(test_mime_identite_absente);
     LANCER(test_mime_corps_indisponible);

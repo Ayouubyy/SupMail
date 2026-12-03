@@ -152,6 +152,42 @@ static void test_entetes_forme_obsolete(void)
     arene_liberer(a);
 }
 
+/* Revue : dans une partie MIME (exiger_un_champ = 0), la forme obsolète ne vaut que pour les champs
+ * Content-* : une partie sans en-têtes qui commence par « Remarque : … » est du texte, à garder en
+ * entier. De même, une ligne « From … » n'y est pas une ligne mbox à sauter. */
+static void test_entetes_forme_obsolete_partie(void)
+{
+    Arene *a = arene_creer(0);
+    BlocEntetes b;
+    size_t debut = 99;
+    const char *s = "Remarque : la salle change\r\nMerci\r\n\r\nFin";
+    VERIFIER_EGAL_ENTIER(analyser(a, s, 0, &b, &debut), SM_OK);
+    VERIFIER_EGAL_ENTIER(b.nb, 0);
+    VERIFIER_EGAL_ENTIER(debut, 0);
+    /* Au niveau d'un e-mail entier, c'est bien un champ. */
+    VERIFIER_EGAL_ENTIER(analyser(a, s, 1, &b, &debut), SM_OK);
+    VERIFIER_EGAL_TEXTE(entetes_trouver(&b, "Remarque"), "la salle change");
+
+    s = "Content-Type : text/html\r\ncontent-transfer-encoding\t: 8bit\r\n\r\n<p>x</p>";
+    VERIFIER_EGAL_ENTIER(analyser(a, s, 0, &b, &debut), SM_OK);
+    VERIFIER_EGAL_ENTIER(b.nb, 2);
+    VERIFIER_EGAL_TEXTE(entetes_trouver(&b, "Content-Type"), "text/html");
+    VERIFIER_EGAL_TEXTE(entetes_trouver(&b, "Content-Transfer-Encoding"), "8bit");
+    VERIFIER_EGAL_TEXTE(s + debut, "<p>x</p>");
+
+    /* Après un vrai champ, « Remarque : x » n'est pas un champ de partie : ligne ignorée. */
+    s = "Content-Type: text/plain\r\nRemarque : x\r\n\r\nCorps";
+    VERIFIER_EGAL_ENTIER(analyser(a, s, 0, &b, &debut), SM_OK);
+    VERIFIER_EGAL_ENTIER(b.nb, 1);
+    VERIFIER_EGAL_TEXTE(s + debut, "Corps");
+
+    s = "From now on, salle B12\r\nMerci\r\n";
+    VERIFIER_EGAL_ENTIER(analyser(a, s, 0, &b, &debut), SM_OK);
+    VERIFIER_EGAL_ENTIER(b.nb, 0);
+    VERIFIER_EGAL_ENTIER(debut, 0);
+    arene_liberer(a);
+}
+
 static void test_entetes_limites(void)
 {
     Arene *a = arene_creer(0);
@@ -228,6 +264,7 @@ void suite_entetes(void)
     LANCER(test_entetes_sans_corps);
     LANCER(test_entetes_ligne_invalide_ignoree);
     LANCER(test_entetes_forme_obsolete);
+    LANCER(test_entetes_forme_obsolete_partie);
     LANCER(test_entetes_limites);
     LANCER(test_mots_encodes);
 }

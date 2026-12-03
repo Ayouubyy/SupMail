@@ -3,9 +3,10 @@
  *
  * Un bloc d'en-têtes est une suite de lignes « Nom: valeur », terminée par une
  * ligne vide. La forme obsolète « Nom : valeur » (blancs avant le deux-points,
- * RFC 5322 §4.5) est acceptée ; ces blancs ne font pas partie du nom. Une ligne qui commence par une espace ou une tabulation continue
- * le champ précédent (« pliage ») : on la recolle en retirant seulement le
- * retour à la ligne.
+ * RFC 5322 §4.5) est acceptée (voir entetes_analyser) ; ces blancs ne font pas
+ * partie du nom. Une ligne qui commence par une espace ou une tabulation
+ * continue le champ précédent (« pliage ») : on la recolle en retirant
+ * seulement le retour à la ligne.
  */
 #ifndef SUPMAIL_ENTETES_H
 #define SUPMAIL_ENTETES_H
@@ -30,10 +31,13 @@ typedef struct {
 /*
  * Lit le bloc d'en-têtes au début de src (n octets).
  * *debut_corps reçoit la position juste après la ligne vide, ou n s'il n'y en a pas.
- * Une ligne « From  » de format mbox en tout début est ignorée.
  *
- * exiger_un_champ = 1 (e-mail entier) : SM_ERR_FORMAT si la première ligne n'est pas un champ.
- * exiger_un_champ = 0 (partie MIME) : dans ce cas, bloc vide et corps dès le début.
+ * exiger_un_champ = 1 (e-mail entier, ou message transféré) : SM_ERR_FORMAT si la première ligne
+ * n'est pas un champ. Forme obsolète acceptée pour tout nom ; une ligne « From  » de format mbox
+ * en tout début est ignorée.
+ * exiger_un_champ = 0 (partie MIME) : dans ce cas, bloc vide et corps dès le début. Forme
+ * obsolète acceptée seulement pour les champs Content-* : « Remarque : la salle change » en tête
+ * d'une partie sans en-têtes est du texte, gardé en entier (de même pour « From … »).
  * Après le premier champ, une ligne invalide est ignorée.
  * SM_ERR_LIMITE au-delà de ENTETES_CHAMPS_MAX champs ou d'une valeur dépliée de plus de
  * ENTETES_LIGNE_MAX octets.
