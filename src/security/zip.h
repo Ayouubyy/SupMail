@@ -47,12 +47,24 @@
 #define ZIP_BUDGET_OCTETS   (50u * 1024u * 1024u)         /* par e-mail */
 #define ZIP_BUDGET_ENTREES  20000u                        /* par e-mail, archives imbriquées comprises */
 
+/* Seuils de rejet du §7.2, réglables (la phase 5 les lit dans les réglages). Les valeurs ne sont
+ * jamais lues dans une archive : ratio_max tient sur 32 bits, comme les tailles d'une archive sans
+ * ZIP64, et le produit ratio_max × taille compressée ne peut donc pas déborder. */
 typedef struct {
-    uint64_t octets;    /* octets qu'on peut encore décompresser */
-    size_t   entrees;   /* entrées de répertoire central qu'on peut encore examiner */
+    uint32_t ratio_max;        /* taux d'une entrée : rejet au-delà (ZIP_RATIO_MAX) */
+    uint64_t total_max;        /* taille décompressée annoncée : rejet au-delà (ZIP_TOTAL_MAX) */
+    size_t   nb_max;           /* entrées d'une archive : rejet au-delà (ZIP_NB_MAX) */
+    int      profondeur_max;   /* niveaux d'archives : rejet au-delà (ZIP_PROFONDEUR_MAX) */
+} SeuilsZip;
+
+typedef struct {
+    uint64_t  octets;    /* octets qu'on peut encore décompresser */
+    size_t    entrees;   /* entrées de répertoire central qu'on peut encore examiner */
+    SeuilsZip seuils;    /* seuils appliqués à toutes les archives de l'e-mail */
 } BudgetZip;
 
-/* Budget d'un e-mail : ZIP_BUDGET_OCTETS et ZIP_BUDGET_ENTREES. */
+/* Budget d'un e-mail : ZIP_BUDGET_OCTETS et ZIP_BUDGET_ENTREES, seuils du cahier des charges
+ * (ZIP_RATIO_MAX, ZIP_TOTAL_MAX, ZIP_NB_MAX, ZIP_PROFONDEUR_MAX). */
 void zip_budget_init(BudgetZip *b);
 
 typedef struct {

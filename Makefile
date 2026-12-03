@@ -2,6 +2,7 @@
 #
 #   make              construit build/supmail(.exe)
 #   make test         construit et lance les tests (make test F=prefixe pour en filtrer)
+#   make pieges       réécrit les e-mails piégés de tests/fixtures/pieges/ et les vérifie
 #   make test-linux   lance les tests sous ASan/UBSan puis Valgrind dans un conteneur Docker
 #   make asan         (Linux) tests compilés avec AddressSanitizer et UBSan
 #   make valgrind     (Linux) tests sous Valgrind
@@ -53,7 +54,7 @@ ASAN_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
 # Code tiers sous ASan seulement : UBSan y relèverait des écarts qui ne sont pas les nôtres.
 ASAN_TIERS = -fsanitize=address -fno-omit-frame-pointer
 
-.PHONY: all test tests-bin asan valgrind test-linux clean
+.PHONY: all test tests-bin pieges asan valgrind test-linux clean
 
 all: $(PROGRAMME)
 
@@ -81,6 +82,12 @@ $(BUILD)/obj/%.o: %.c
 test: $(BIN_TESTS) $(PROGRAMME)
 	rm -rf $(BUILD)/tmp
 	SUPMAIL_TMP=$(BUILD)/tmp ./$(BIN_TESTS) $(F)
+
+# Réécrit les e-mails piégés de tests/fixtures/pieges/ avec leurs fabriques (tests/test_pieges.c),
+# puis les vérifie.
+pieges: $(BIN_TESTS)
+	rm -rf $(BUILD)/tmp
+	SUPMAIL_TMP=$(BUILD)/tmp SUPMAIL_ECRIRE_PIEGES=1 ./$(BIN_TESTS) test_pieges
 
 asan:
 	$(MAKE) BUILD=$(BUILD)/asan CFLAGS="$(CFLAGS_BASE) -Werror $(ASAN_FLAGS)" \

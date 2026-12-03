@@ -257,6 +257,33 @@ static void test_pf_copier_prefixe(void)
     free(d);
 }
 
+/* Revue : la copie en quarantaine est forcée sur le disque avant que l'original soit retiré.
+ * (Une coupure de courant ne se simule pas : on vérifie les appels et leurs erreurs.) */
+static void test_pf_synchroniser(void)
+{
+    char *d = mt_dossier_temp("synchroniser");
+    char *chemin = pf_joindre(d, "copie \xC3\xA9.eml");
+    FILE *f = pf_fopen(chemin, "wbx");
+    VERIFIER(f != NULL);
+    if (f != NULL) {
+        VERIFIER_EGAL_ENTIER(fputs("Subject: x\r\n\r\ncorps", f) >= 0, 1);
+        VERIFIER_EGAL_ENTIER(pf_synchroniser(f), SM_OK);
+        VERIFIER_EGAL_ENTIER(fclose(f), 0);
+    }
+    uint64_t t = 0;
+    VERIFIER_EGAL_ENTIER(pf_taille_fichier(chemin, &t), SM_OK);
+    VERIFIER_EGAL_ENTIER(t, 19);
+    VERIFIER_EGAL_ENTIER(pf_synchroniser(NULL), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(pf_synchroniser_dossier(d), SM_OK);
+    char *absent = pf_joindre(d, "absent");
+    VERIFIER_EGAL_ENTIER(pf_synchroniser_dossier(absent), SM_ERR_ES);
+    VERIFIER_EGAL_ENTIER(pf_synchroniser_dossier(chemin), SM_ERR_ES);   /* un fichier */
+    VERIFIER_EGAL_ENTIER(pf_synchroniser_dossier(NULL), SM_ERR_ARGUMENT);
+    free(absent);
+    free(chemin);
+    free(d);
+}
+
 static void test_pf_verrou_exclusif(void)
 {
     char *d = mt_dossier_temp("verrou");
@@ -373,6 +400,7 @@ void suite_plateforme(void)
     LANCER(test_pf_supprimer_absent);
     LANCER(test_pf_noms_accentues);
     LANCER(test_pf_copier_prefixe);
+    LANCER(test_pf_synchroniser);
     LANCER(test_pf_verrou_exclusif);
     LANCER(test_pf_verrou_titulaire);
     LANCER(test_pf_divers);

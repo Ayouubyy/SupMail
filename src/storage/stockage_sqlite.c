@@ -56,9 +56,39 @@ static const char *const SCHEMA_V1 =
     "CREATE INDEX IF NOT EXISTS idx_pj_email ON pieces_jointes(email_id);"
     "CREATE INDEX IF NOT EXISTS idx_alertes_email ON alertes_securite(email_id);";
 
-/* Étapes du schéma, dans l'ordre (voir migrations.h). Phase 3 : ajouter { 2, SCHEMA_V2 }. */
+/* v2 (phase 2, pare-feu) : réglages modifiables (§7.3, règle R4 pour les valeurs par défaut),
+ * drapeau suspect des e-mails et colonnes des verdicts des pièces (ajoutées par completer_v2 si
+ * elles manquent). Les valeurs par défaut sont figées ici : une migration ne change pas quand le
+ * code évolue (test_stockage_reglages vérifie qu'elles égalent expediteur_config_defaut). */
+static const char *const SCHEMA_V2 =
+    "CREATE TABLE IF NOT EXISTS reglages ("
+    "  cle    TEXT PRIMARY KEY,"
+    "  valeur TEXT NOT NULL"
+    ");"
+    "INSERT OR IGNORE INTO reglages (cle, valeur) VALUES ('domaines_confiance', 'supcom.tn');"
+    "INSERT OR IGNORE INTO reglages (cle, valeur) VALUES ('noms_proteges',"
+    " 'SUP''COM\nScolarit\xC3\xA9\nScolarit\xC3\xA9 SUP''COM\nDirection SUP''COM\n"
+    "Administration SUP''COM');";
+
+typedef struct {
+    const char *table, *colonne, *alter;
+} ColonneAjoutee;
+
+static const ColonneAjoutee COLONNES_V2[] = {
+    { "emails", "suspect",
+      "ALTER TABLE emails ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0 CHECK (suspect IN (0, 1))" },
+    { "pieces_jointes", "type_reel", "ALTER TABLE pieces_jointes ADD COLUMN type_reel TEXT" },
+    { "pieces_jointes", "verdict",
+      "ALTER TABLE pieces_jointes ADD COLUMN verdict TEXT NOT NULL DEFAULT 'non_analyse'" },
+    { "pieces_jointes", "raison_rejet", "ALTER TABLE pieces_jointes ADD COLUMN raison_rejet TEXT" },
+};
+
+static int completer_v2(sqlite3 *bd);
+
+/* Étapes du schéma, dans l'ordre (voir migrations.h). */
 static const EtapeMigration ETAPES[] = {
-    { 1, SCHEMA_V1 },
+    { 1, SCHEMA_V1, NULL },
+    { 2, SCHEMA_V2, completer_v2 },
 };
 
 static int executer(sqlite3 *bd, const char *sql)
@@ -100,6 +130,8 @@ int migrations_appliquer(sqlite3 *bd, const EtapeMigration *etapes, size_t nb)
         if (etapes[i].version <= version)
             continue;
         code = executer(bd, etapes[i].sql);
+        if (code == SM_OK && etapes[i].completer != NULL)
+            code = etapes[i].completer(bd) == SM_OK ? SM_OK : SM_ERR_BD;
         if (code == SM_OK) {
             char pragma[48];   /* entier de notre propre table, jamais une donnée d'e-mail */
             snprintf(pragma, sizeof pragma, "PRAGMA user_version = %d", etapes[i].version);
@@ -111,6 +143,46 @@ int migrations_appliquer(sqlite3 *bd, const EtapeMigration *etapes, size_t nb)
     if (code != SM_OK)
         executer(bd, "ROLLBACK");
     return code;
+}
+
+int migrations_colonne_existe(sqlite3 *bd, const char *table, const char *colonne)
+{
+    sqlite3_stmt *st = NULL;
+    int existe = -1;
+    if (sqlite3_prepare_v2(bd, "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?", -1, &st,
+                           NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, table, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, colonne, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(st) == SQLITE_ROW)
+            existe = sqlite3_column_int64(st, 0) > 0;
+    }
+    sqlite3_finalize(st);
+    return existe;
+}
+
+/* Ajoute les colonnes de la v2 qui manquent (une base v1 de la phase 1 les a déjà presque toutes
+ * pour pieces_jointes ; une base recréée en même temps par un autre processus les a toutes).
+ * Revue : les extraits d'une base de la phase 1 n'étaient ni nettoyés (texte caché compris) ni
+ * masqués (§7.3, §9), et l'e-mail d'origine n'est plus là pour les refaire : ils sont vidés, dans
+ * la transaction de la migration (statut inchangé). Une base sans la colonne emails.suspect vient
+ * de la phase 1 ; une étape rejouée sur une base v2 ne touche donc à aucun extrait. */
+static int completer_v2(sqlite3 *bd)
+{
+    int phase1 = migrations_colonne_existe(bd, "emails", "suspect");
+    if (phase1 < 0)
+        return SM_ERR_BD;
+    phase1 = !phase1;
+    for (size_t i = 0; i < sizeof COLONNES_V2 / sizeof COLONNES_V2[0]; i++) {
+        int existe = migrations_colonne_existe(bd, COLONNES_V2[i].table, COLONNES_V2[i].colonne);
+        if (existe < 0)
+            return SM_ERR_BD;
+        if (!existe && executer(bd, COLONNES_V2[i].alter) != SM_OK)
+            return SM_ERR_BD;
+    }
+    if (phase1 && executer(bd, "UPDATE emails SET extrait = '' WHERE extrait IS NOT NULL AND extrait <> ''")
+                      != SM_OK)
+        return SM_ERR_BD;
+    return SM_OK;
 }
 
 int stockage_ouvrir(Stockage **s, const char *chemin_bd)
@@ -195,8 +267,8 @@ static int inserer_email(sqlite3 *bd, const EnregistrementEmail *e, int64_t main
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(bd,
             "INSERT INTO emails (message_id, empreinte, expediteur, expediteur_nom, domaine, objet,"
-            " date_envoi, date_reception, extrait, avertissements, statut, cree_le)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
+            " date_envoi, date_reception, extrait, avertissements, statut, cree_le, suspect)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_text(st, 1, e->message_id ? e->message_id : "", -1, SQLITE_TRANSIENT);
     lier_texte(st, 2, e->empreinte);
@@ -210,29 +282,55 @@ static int inserer_email(sqlite3 *bd, const EnregistrementEmail *e, int64_t main
     sqlite3_bind_int64(st, 10, e->avertissements);
     lier_texte(st, 11, e->statut);
     sqlite3_bind_int64(st, 12, maintenant);
+    sqlite3_bind_int(st, 13, e->suspect ? 1 : 0);
     return executer_insertion(bd, st);
 }
 
-static int inserer_piece(sqlite3 *bd, int64_t id_email, const PieceJointe *p)
+/* Longueur d'un texte rangé dans un tableau de n octets, sans lire au-delà même sans NUL. */
+static size_t longueur_bornee(const char *t, size_t n)
+{
+    const char *fin = memchr(t, '\0', n);
+    return fin != NULL ? (size_t)(fin - t) : n;
+}
+
+static int inserer_piece(sqlite3 *bd, int64_t id_email, const PieceJointe *p, const VerdictPiece *v)
 {
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(bd, "INSERT INTO pieces_jointes (email_id, nom, type_declare, taille) VALUES (?, ?, ?, ?)",
+    if (sqlite3_prepare_v2(bd, "INSERT INTO pieces_jointes (email_id, nom, type_declare, taille,"
+                               " type_reel, verdict, raison_rejet) VALUES (?, ?, ?, ?, ?, ?, ?)",
                            -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, id_email);
     lier_texte(st, 2, p->nom ? p->nom : "");
     lier_texte(st, 3, p->type_declare);
     sqlite3_bind_int64(st, 4, (sqlite3_int64)p->taille);
+    if (v == NULL) {
+        sqlite3_bind_null(st, 5);
+        sqlite3_bind_text(st, 6, verdict_texte(VERDICT_NON_ANALYSE), -1, SQLITE_STATIC);
+        sqlite3_bind_null(st, 7);
+    } else {
+        lier_texte(st, 5, v->type_reel);
+        sqlite3_bind_text(st, 6, verdict_texte(v->verdict), -1, SQLITE_STATIC);
+        size_t n = longueur_bornee(v->raison, sizeof v->raison);
+        if (n == 0)
+            sqlite3_bind_null(st, 7);
+        else
+            sqlite3_bind_text(st, 7, v->raison, (int)n, SQLITE_TRANSIENT);
+    }
     return executer_insertion(bd, st);
 }
 
+/* id_email <= 0 : alerte sans e-mail (email_id NULL). */
 static int inserer_alerte(sqlite3 *bd, int64_t id_email, const Alerte *al, int64_t maintenant)
 {
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(bd, "INSERT INTO alertes_securite (email_id, couche, regle, gravite, detail, date)"
                                " VALUES (?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
-    sqlite3_bind_int64(st, 1, id_email);
+    if (id_email > 0)
+        sqlite3_bind_int64(st, 1, id_email);
+    else
+        sqlite3_bind_null(st, 1);
     lier_texte(st, 2, al->couche);
     lier_texte(st, 3, al->regle);
     lier_texte(st, 4, al->gravite);
@@ -250,7 +348,7 @@ int stockage_enregistrer(Stockage *s, const EnregistrementEmail *e, const Alerte
     int code = inserer_email(s->bd, e, maintenant);
     int64_t id_email = code == SM_OK ? sqlite3_last_insert_rowid(s->bd) : 0;
     for (size_t i = 0; code == SM_OK && i < e->nb_pieces; i++)
-        code = inserer_piece(s->bd, id_email, &e->pieces[i]);
+        code = inserer_piece(s->bd, id_email, &e->pieces[i], e->verdicts ? &e->verdicts[i] : NULL);
     for (size_t i = 0; code == SM_OK && i < nb_alertes; i++)
         code = inserer_alerte(s->bd, id_email, &alertes[i], maintenant);
     if (code == SM_OK)
@@ -262,6 +360,14 @@ int stockage_enregistrer(Stockage *s, const EnregistrementEmail *e, const Alerte
     if (id != NULL)
         *id = id_email;
     return SM_OK;
+}
+
+int stockage_ajouter_alerte(Stockage *s, const Alerte *al)
+{
+    if (s == NULL || al == NULL)
+        return SM_ERR_ARGUMENT;
+    int code = inserer_alerte(s->bd, 0, al, pf_maintenant());
+    return code == SM_OK ? SM_OK : SM_ERR_BD;
 }
 
 /* Copie d'une colonne texte dans l'arène ("" si NULL). */
@@ -283,7 +389,7 @@ int stockage_lister(Stockage *s, int n, Arene *a, ResumeEmail **res, size_t *nb)
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(s->bd,
             "SELECT e.id, e.date_reception, e.expediteur, e.objet, e.statut,"
-            " (SELECT COUNT(*) FROM pieces_jointes p WHERE p.email_id = e.id)"
+            " (SELECT COUNT(*) FROM pieces_jointes p WHERE p.email_id = e.id), e.suspect"
             " FROM emails e ORDER BY e.id DESC LIMIT ?", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int(st, 1, n);
@@ -296,6 +402,7 @@ int stockage_lister(Stockage *s, int n, Arene *a, ResumeEmail **res, size_t *nb)
         tab[k].objet = colonne(a, st, 3);
         tab[k].statut = colonne(a, st, 4);
         tab[k].nb_pieces = sqlite3_column_int(st, 5);
+        tab[k].suspect = sqlite3_column_int(st, 6) != 0;
         k++;
     }
     sqlite3_finalize(st);
@@ -329,8 +436,8 @@ static int lire_pieces(sqlite3 *bd, int64_t id, Arene *a, FicheEmail *f)
     if (f->pieces == NULL)
         return SM_ERR_MEMOIRE;
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(bd, "SELECT nom, type_declare, verdict, taille FROM pieces_jointes"
-                               " WHERE email_id = ? ORDER BY id", -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(bd, "SELECT nom, type_declare, verdict, taille, type_reel, raison_rejet"
+                               " FROM pieces_jointes WHERE email_id = ? ORDER BY id", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, id);
     size_t k = 0;
@@ -339,6 +446,8 @@ static int lire_pieces(sqlite3 *bd, int64_t id, Arene *a, FicheEmail *f)
         f->pieces[k].type_declare = colonne(a, st, 1);
         f->pieces[k].verdict = colonne(a, st, 2);
         f->pieces[k].taille = sqlite3_column_int64(st, 3);
+        f->pieces[k].type_reel = colonne(a, st, 4);
+        f->pieces[k].raison = colonne(a, st, 5);
         k++;
     }
     sqlite3_finalize(st);
@@ -379,7 +488,7 @@ int stockage_obtenir(Stockage *s, int64_t id, Arene *a, FicheEmail **fiche)
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(s->bd,
             "SELECT id, message_id, empreinte, expediteur, expediteur_nom, domaine, objet, date_envoi,"
-            " date_reception, extrait, avertissements, statut, cree_le FROM emails WHERE id = ?",
+            " date_reception, extrait, avertissements, statut, cree_le, suspect FROM emails WHERE id = ?",
             -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, id);
@@ -406,6 +515,7 @@ int stockage_obtenir(Stockage *s, int64_t id, Arene *a, FicheEmail **fiche)
     f->avertissements = (unsigned)sqlite3_column_int64(st, 10);
     f->statut = colonne(a, st, 11);
     f->cree_le = sqlite3_column_int64(st, 12);
+    f->suspect = sqlite3_column_int(st, 13) != 0;
     sqlite3_finalize(st);
 
     int code = lire_pieces(s->bd, id, a, f);
@@ -415,4 +525,41 @@ int stockage_obtenir(Stockage *s, int64_t id, Arene *a, FicheEmail **fiche)
         return code;
     *fiche = f;
     return SM_OK;
+}
+
+int stockage_lire_reglage(Stockage *s, const char *cle, Arene *a, char **valeur)
+{
+    if (valeur != NULL)
+        *valeur = NULL;
+    if (s == NULL || cle == NULL || a == NULL || valeur == NULL)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT valeur FROM reglages WHERE cle = ?", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_text(st, 1, cle, -1, SQLITE_TRANSIENT);
+    int r = sqlite3_step(st);
+    int code = SM_OK;
+    if (r == SQLITE_ROW) {
+        *valeur = colonne(a, st, 0);
+        if (*valeur == NULL)
+            code = SM_ERR_MEMOIRE;
+    } else {
+        code = r == SQLITE_DONE ? SM_ERR_INTROUVABLE : SM_ERR_BD;
+    }
+    sqlite3_finalize(st);
+    return code;
+}
+
+int stockage_ecrire_reglage(Stockage *s, const char *cle, const char *valeur)
+{
+    if (s == NULL || cle == NULL || valeur == NULL)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "INSERT INTO reglages (cle, valeur) VALUES (?, ?)"
+                                  " ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur",
+                           -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_text(st, 1, cle, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, valeur, -1, SQLITE_TRANSIENT);
+    return executer_insertion(s->bd, st) == SM_OK ? SM_OK : SM_ERR_BD;
 }

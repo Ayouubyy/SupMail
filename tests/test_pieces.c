@@ -1634,6 +1634,83 @@ static void test_pieces_zip_non_inspectable(void)
     chaine_liberer(&interne);
 }
 
+/* Les seuils du §7.2 viennent du budget de l'e-mail (zip_budget_init : valeurs du cahier des
+ * charges) : la phase 5 les lira dans les réglages. Inspecte c avec les seuils donnés ; renvoie le
+ * code et laisse les alertes dans l. */
+static int inspecter_seuils(const Chaine *c, const SeuilsZip *s, ListeAlertes *l)
+{
+    BudgetZip b;
+    zip_budget_init(&b);
+    if (s != NULL)
+        b.seuils = *s;
+    InfoZip info;
+    return inspecter_budget(c, 1, &b, &info, l);
+}
+
+static void test_pieces_zip_seuils_reglables(void)
+{
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(b.seuils.ratio_max, ZIP_RATIO_MAX);
+    VERIFIER_EGAL_ENTIER(b.seuils.total_max, ZIP_TOTAL_MAX);
+    VERIFIER_EGAL_ENTIER(b.seuils.nb_max, ZIP_NB_MAX);
+    VERIFIER_EGAL_ENTIER(b.seuils.profondeur_max, ZIP_PROFONDEUR_MAX);
+
+    /* Taux d'environ 500 pour 1 : refusé par défaut, accepté avec un seuil de 1 000. */
+    static unsigned char zeros[20000];
+    MtEntreeZip z = mt_zip_entree("mesures.csv", zeros, sizeof zeros);
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&z, 1, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    VERIFIER_EGAL_ENTIER(inspecter_seuils(&c, NULL, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "zip_ratio") != NULL);
+    alertes_liberer(&l);
+    SeuilsZip s = b.seuils;
+    s.ratio_max = 1000;
+    VERIFIER_EGAL_ENTIER(inspecter_seuils(&c, &s, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+
+    /* Trois entrées de LG_TEXTE octets : nombre et taille totale. */
+    MtEntreeZip e[3] = { mt_zip_entree("a.txt", TEXTE, LG_TEXTE),
+                         mt_zip_entree("b.txt", TEXTE, LG_TEXTE),
+                         mt_zip_entree("c.txt", TEXTE, LG_TEXTE) };
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(e, 3, NULL, &c), 0);
+    VERIFIER_EGAL_ENTIER(inspecter_seuils(&c, NULL, &l), SM_OK);
+    alertes_liberer(&l);
+    s = b.seuils;
+    s.nb_max = 2;
+    VERIFIER_EGAL_ENTIER(inspecter_seuils(&c, &s, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "zip_nb_fichiers") != NULL);
+    alertes_liberer(&l);
+    s = b.seuils;
+    s.total_max = 2 * LG_TEXTE;
+    VERIFIER_EGAL_ENTIER(inspecter_seuils(&c, &s, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "zip_taille_totale") != NULL);
+    alertes_liberer(&l);
+
+    /* Une archive dans une archive : deux niveaux, acceptés par défaut, refusés avec 1. */
+    Chaine interne;
+    chaine_init(&interne);
+    MtEntreeZip a = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&a, 1, NULL, &interne), 0);
+    MtEntreeZip x = mt_zip_entree("annexes.zip", interne.donnees, interne.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&x, 1, NULL, &c), 0);
+    VERIFIER_EGAL_ENTIER(inspecter_seuils(&c, NULL, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+    s = b.seuils;
+    s.profondeur_max = 1;
+    VERIFIER_EGAL_ENTIER(inspecter_seuils(&c, &s, &l), SM_ERR_LIMITE);
+    const AlerteSecu *imb = alerte(&l, "zip_imbrication");
+    VERIFIER(imb != NULL && strstr(imb->detail, "plus de 1 niveau") != NULL);
+    alertes_liberer(&l);
+    chaine_liberer(&interne);
+    chaine_liberer(&c);
+}
+
 static void test_pieces_zip_budget(void)
 {
     MtEntreeZip e[2] = { mt_zip_entree("a.txt", TEXTE, LG_TEXTE),
@@ -1648,7 +1725,9 @@ static void test_pieces_zip_budget(void)
     /* Plus assez d'octets à décompresser : rien n'est décompressé, et l'archive est bloquée (règle
      * R2 : l'attaquant choisit les limites de SupMail, une archive qu'elles empêchent de lire
      * n'est pas « à vérifier » mais refusée). */
-    BudgetZip b = { 10, ZIP_BUDGET_ENTREES };
+    BudgetZip b;
+    zip_budget_init(&b);
+    b.octets = 10;
     VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
     const AlerteSecu *a = alerte(&l, "zip_trop_gros");
     VERIFIER(a != NULL);
@@ -1719,7 +1798,9 @@ static void test_pieces_zip_limites_propres(void)
     /* Le budget restant suffit pour l'aperçu, pas pour l'archive imbriquée entière. */
     m = mt_zip_entree("td.zip", interne.donnees, interne.taille);
     VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&m, 1, NULL, &c), 0);
-    BudgetZip b = { ZIP_APERCU + 100, ZIP_BUDGET_ENTREES };
+    BudgetZip b;
+    zip_budget_init(&b);
+    b.octets = ZIP_APERCU + 100;
     VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
     VERIFIER(alerte(&l, "zip_trop_gros") != NULL);
     alertes_liberer(&l);
@@ -2513,6 +2594,8 @@ static void test_pieces_analyse_budget_et_arguments(void)
     VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_SUSPECT), "suspect");
     VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_BLOQUE), "bloque");
     VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_NON_INSPECTABLE), "non_inspectable");
+    /* Pièce que la macro n'a pas exportée (X-SupMail-PJ-Ignoree) : SupMail ne l'a jamais vue. */
+    VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_NON_ANALYSE), "non_analyse");
 }
 
 static void test_pieces_analyse_robustesse(void)
@@ -2589,6 +2672,7 @@ void suite_pieces(void)
     LANCER(test_pieces_zip_alertes_par_piece);
     LANCER(test_pieces_zip_non_inspectable);
     LANCER(test_pieces_zip_budget);
+    LANCER(test_pieces_zip_seuils_reglables);
     LANCER(test_pieces_zip_limites_propres);
     LANCER(test_pieces_zip_robustesse);
     LANCER(test_pieces_analyse_saines);

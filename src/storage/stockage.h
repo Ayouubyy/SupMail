@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "mime/email.h"
+#include "security/pieces.h"
 #include "util/arene.h"
 
 typedef struct Stockage Stockage;
@@ -36,8 +37,11 @@ typedef struct {
     int64_t            date_envoi;
     int64_t            date_reception;
     unsigned           avertissements;
+    int                suspect;          /* drapeau SUSPECT du pare-feu (règle R9), 0 ou 1 */
     const PieceJointe *pieces;
     size_t             nb_pieces;
+    const VerdictPiece *verdicts;        /* nb_pieces verdicts, dans l'ordre de pieces ; NULL :
+                                            toutes les pièces restent « non_analyse » */
 } EnregistrementEmail;
 
 /* Une ligne de « supmail lister ». */
@@ -48,12 +52,15 @@ typedef struct {
     char   *objet;
     char   *statut;
     int     nb_pieces;
+    int     suspect;
 } ResumeEmail;
 
 typedef struct {
     char   *nom;
     char   *type_declare;
-    char   *verdict;
+    char   *type_reel;   /* type d'après les magic bytes, "" si non analysée */
+    char   *verdict;     /* "sain" | "suspect" | "bloque" | "non_inspectable" | "non_analyse" */
+    char   *raison;      /* raison du verdict, "" si saine */
     int64_t taille;
 } FichePiece;
 
@@ -69,6 +76,7 @@ typedef struct {
 typedef struct {
     int64_t      id, date_envoi, date_reception, cree_le;
     unsigned     avertissements;
+    int          suspect;
     char        *message_id, *empreinte, *expediteur, *expediteur_nom, *domaine, *objet, *extrait, *statut;
     FichePiece  *pieces;
     size_t       nb_pieces;
@@ -97,5 +105,21 @@ int stockage_lister(Stockage *s, int n, Arene *a, ResumeEmail **res, size_t *nb)
 
 /* Fiche complète, allouée dans l'arène. SM_ERR_INTROUVABLE si l'identifiant n'existe pas. */
 int stockage_obtenir(Stockage *s, int64_t id, Arene *a, FicheEmail **fiche);
+
+/* Alerte qui ne concerne aucun e-mail (limite de débit §7.1 : email_id NULL). SM_ERR_ARGUMENT si
+ * al est NULL ; SM_ERR_BD si l'écriture échoue (gravité inconnue comprise). */
+int stockage_ajouter_alerte(Stockage *s, const Alerte *al);
+
+/*
+ * Réglages (table reglages, clé → valeur texte). Une liste s'écrit une valeur par ligne ('\n').
+ * Valeurs par défaut écrites par la migration v2 (règle R4) :
+ *   domaines_confiance : supcom.tn
+ *   noms_proteges      : SUP'COM, Scolarité, Scolarité SUP'COM, Direction SUP'COM,
+ *                        Administration SUP'COM
+ * stockage_lire_reglage : *valeur allouée dans l'arène ; SM_ERR_INTROUVABLE (et *valeur = NULL)
+ * si la clé n'existe pas. stockage_ecrire_reglage crée ou remplace la valeur.
+ */
+int stockage_lire_reglage(Stockage *s, const char *cle, Arene *a, char **valeur);
+int stockage_ecrire_reglage(Stockage *s, const char *cle, const char *valeur);
 
 #endif

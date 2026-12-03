@@ -37,6 +37,11 @@ void suite_ics(void);
 void suite_ressources(void);
 void suite_serveur(void);
 void suite_dates_texte(void);
+void suite_encodage(void);
+void suite_securite(void);
+void suite_quarantaine(void);
+void suite_terminal(void);
+void suite_pieges(void);
 
 int main(int argc, char **argv)
 {
@@ -76,6 +81,11 @@ int main(int argc, char **argv)
     suite_ressources();
     suite_serveur();
     suite_dates_texte();
+    suite_encodage();
+    suite_securite();
+    suite_quarantaine();
+    suite_terminal();
+    suite_pieges();
 
     return mt_resume();
 }

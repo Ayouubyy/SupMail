@@ -11,6 +11,8 @@
 
 #define REPRISE_MAX_PASSES 300     /* 5 minutes à une passe par seconde */
 #define AGE_TMP_SUSPECT    3600    /* un .tmp plus vieux qu'une heure est signalé */
+#define DEBIT_FENETRE      60      /* secondes de la fenêtre glissante de la limite de débit */
+#define DEBIT_PLAFOND      100000u /* limite plus haute ramenée à ce nombre (taille du tableau) */
 
 /* Ce qu'on sait d'un fichier du dépôt d'une passe à l'autre. */
 typedef struct {
@@ -30,11 +32,25 @@ struct EtatPasses {
     size_t        nb_suivis, cap_suivis;
     char        **tmp_signales;
     size_t        nb_tmp, cap_tmp;
+    /* Limite de débit : heures des derniers traitements (ordre croissant), dernière alerte. */
+    int64_t     (*horloge)(void);
+    int64_t      *instants;
+    size_t        nb_instants, cap_instants;
+    int           alerte_emise;
+    int64_t       derniere_alerte;
 };
 
 EtatPasses *intake_etat_creer(void)
 {
-    return calloc(1, sizeof(EtatPasses));
+    EtatPasses *e = calloc(1, sizeof(EtatPasses));
+    if (e != NULL)
+        e->horloge = pf_maintenant;
+    return e;
+}
+
+void intake_etat_horloge(EtatPasses *e, int64_t (*horloge)(void))
+{
+    e->horloge = horloge != NULL ? horloge : pf_maintenant;
 }
 
 void intake_etat_liberer(EtatPasses *e)
@@ -47,6 +63,7 @@ void intake_etat_liberer(EtatPasses *e)
     for (size_t i = 0; i < e->nb_tmp; i++)
         free(e->tmp_signales[i]);
     free(e->tmp_signales);
+    free(e->instants);
     free(e);
 }
 
@@ -150,6 +167,70 @@ static int encore_instable(const ContexteIntake *ctx, Suivi *s, int nouveau, con
     return maintenant - s->stable_depuis < ctx->age_min_s;
 }
 
+/* ---- Limite de débit (§7.1) ---- */
+
+static unsigned debit_max(const ContexteIntake *ctx)
+{
+    unsigned d = ctx->securite != NULL ? ctx->securite->debit_max : SECURITE_DEBIT_MAX;
+    return d > DEBIT_PLAFOND ? DEBIT_PLAFOND : d;
+}
+
+/* Oublie les traitements sortis de la fenêtre ; tous, si l'horloge a reculé (sinon la file
+ * resterait bloquée jusqu'à ce qu'elle rattrape l'heure perdue). */
+static void debit_purger(EtatPasses *e, int64_t maintenant)
+{
+    if (e->nb_instants > 0 && e->instants[e->nb_instants - 1] > maintenant) {
+        e->nb_instants = 0;
+        return;
+    }
+    size_t k = 0;
+    while (k < e->nb_instants && maintenant - e->instants[k] >= DEBIT_FENETRE)
+        k++;
+    if (k > 0) {
+        memmove(e->instants, e->instants + k, (e->nb_instants - k) * sizeof *e->instants);
+        e->nb_instants -= k;
+    }
+}
+
+/* Compte un traitement (appelé quand nb_instants < max <= DEBIT_PLAFOND). Mémoire insuffisante :
+ * il n'est pas compté, plutôt que de bloquer la file. */
+static void debit_noter(EtatPasses *e, int64_t maintenant)
+{
+    if (e->nb_instants == e->cap_instants) {
+        size_t cap = e->cap_instants == 0 ? 16 : e->cap_instants * 2;
+        if (cap > DEBIT_PLAFOND)
+            cap = DEBIT_PLAFOND;
+        if (cap <= e->nb_instants)
+            return;
+        int64_t *t = realloc(e->instants, cap * sizeof *t);
+        if (t == NULL)
+            return;
+        e->instants = t;
+        e->cap_instants = cap;
+    }
+    e->instants[e->nb_instants++] = maintenant;
+}
+
+/* Au plus une alerte par minute (enregistrée sans e-mail) et une ligne de journal. Un échec
+ * d'écriture est journalisé et retenté à la minute suivante. */
+static void debit_signaler(ContexteIntake *ctx, EtatPasses *e, int64_t maintenant, unsigned max,
+                           size_t restants)
+{
+    if (e->alerte_emise && maintenant >= e->derniere_alerte
+        && maintenant - e->derniere_alerte < DEBIT_FENETRE)
+        return;
+    e->alerte_emise = 1;
+    e->derniere_alerte = maintenant;
+    char detail[96];
+    snprintf(detail, sizeof detail, "plus de %u e-mails en une minute : traitement diff\xC3\xA9r\xC3\xA9", max);
+    Alerte al = { "porte", "debit", "moyenne", detail };
+    int code = stockage_ajouter_alerte(ctx->stockage, &al);
+    if (code != SM_OK)
+        journal_ecrire(J_ERREUR, "alerte de debit non enregistree (%s)", sm_code_texte(code));
+    journal_ecrire(J_AVERT, "limite de debit atteinte (%u e-mails par minute) : %zu fichier(s) attendent "
+                            "dans depot/", max, restants);
+}
+
 int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats)
 {
     StatsPasse st;
@@ -167,7 +248,8 @@ int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats)
     for (size_t i = 0; i < etat->nb_suivis; i++)
         etat->suivis[i].vu = 0;
 
-    int interrompue = 0;
+    unsigned max = debit_max(ctx);
+    int interrompue = 0;   /* Ctrl+C ou limite de débit : le reste de depot/ n'a pas été parcouru */
     for (size_t i = 0; i < l.nb; i++) {
         /* Ctrl+C : on s'arrête entre deux fichiers (le fichier en cours est toujours terminé). */
         if (ctx->arret != NULL && *ctx->arret) {
@@ -192,6 +274,18 @@ int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats)
                 st.recents_ignores++;
                 continue;
             }
+        }
+        if (max > 0) {
+            int64_t maintenant = etat->horloge();
+            debit_purger(etat, maintenant);
+            if (etat->nb_instants >= max) {
+                /* Ce fichier et les suivants attendent dans depot/ (la file d'attente). */
+                st.differes = l.nb - i;
+                debit_signaler(ctx, etat, maintenant, max, st.differes);
+                interrompue = 1;
+                break;
+            }
+            debit_noter(etat, maintenant);
         }
         switch (intake_traiter_fichier(ctx, nom)) {
         case RES_ENREGISTRE:  st.enregistres++;  break;

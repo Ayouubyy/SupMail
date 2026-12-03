@@ -43,6 +43,13 @@ int pf_copier_fichier(const char *source, const char *dest);              /* SM_
 /* Crée dest (SM_ERR_ES s'il existe déjà) avec les n octets de prefixe, puis tout le contenu de
  * source, lu par morceaux (pas de limite de taille). En cas d'échec, dest est retiré. */
 int pf_copier_fichier_prefixe(const char *source, const char *dest, const void *prefixe, size_t n);
+/* Vide le tampon de f puis force ses octets sur le disque (Windows : FlushFileBuffers ; POSIX :
+ * fsync), avant de retirer une autre copie de ces données. SM_OK, SM_ERR_ARGUMENT, SM_ERR_ES. */
+int pf_synchroniser(FILE *f);
+/* Force sur le disque les entrées du dossier (un fichier qui vient d'y être créé). POSIX : fsync
+ * du dossier ; Windows : NTFS journalise déjà les entrées, on vérifie seulement que c'est un
+ * dossier. SM_OK, SM_ERR_ARGUMENT, SM_ERR_ES (absent, pas un dossier). */
+int pf_synchroniser_dossier(const char *dossier);
 int pf_renommer(const char *ancien, const char *nouveau);   /* atomique sur un même volume ; SM_ERR_ES si nouveau existe */
 int pf_supprimer(const char *chemin);                       /* SM_OK si déjà absent */
 int pf_creer_dossiers(const char *chemin);                  /* comme mkdir -p */

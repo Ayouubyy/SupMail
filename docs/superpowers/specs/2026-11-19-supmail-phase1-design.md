@@ -444,7 +444,7 @@ Every run must return without crashing, and the arena must free cleanly. Run und
 
 ## 12. Where later phases plug in
 
-- **Phase 2 (security, weeks 3–4):**
+- **Phase 2 (security, weeks 3–4)** — built; §15 below describes what was done:
   - a `securite_analyser(const Email *, Rapport *)` stage at intake step 6. It can set `statut = 'quarantaine'` and add `Alerte`s, which `stockage_enregistrer` already accepts.
   - the attachment firewall reads `PieceJointe.donnees` in memory;
   - sender checks read the repeated `Authentication-Results` headers, `de_nom` and `X-SupMail-Entetes`;
@@ -483,3 +483,78 @@ Every run must return without crashing, and the arena must free cleanly. Run und
 13. `-Wpedantic -Werror` on our own code; memory checks in a Linux Docker container.
 14. Five built-in charset tables.
 15. Design doc in English; code identifiers, comments, CLI messages and the activation guide in French.
+
+## 15. Phase 2 : sécurité (réalisée)
+
+Cette section est en français, comme le code ; elle décrit ce qui a été construit pour le §7 du
+cahier des charges. Le plan est `docs/superpowers/plans/2026-12-03-phase2-securite.md`.
+
+### 15.1 Où elle s'insère
+
+`intake_traiter_fichier` (étape 4) appelle `securite_analyser(Arene*, const Email*, const
+ConfigSecurite*, RapportSecurite*)` (`src/security/securite.{h,c}`) sur l'e-mail déjà analysé. Les
+couches s'enchaînent dans cet ordre :
+
+1. **Porte (§7.1, `porte.c`)** : 20 pièces jointes, 20 Mio par pièce, `From` avec une adresse
+   lisible plus `Date` ou `X-SupMail-Recu`. Les pièces que la macro n'a pas exportées
+   (`X-SupMail-PJ-Ignoree`, jamais crues dans une copie importée) deviennent une alerte
+   `porte/pj_non_analysee` (moyenne) et une ligne `pieces_jointes` au verdict `non_analyse`.
+   La taille de 25 Mio par e-mail est vérifiée avant l'analyse MIME.
+2. **Pièces jointes (§7.2, `pieces.c`, `zip.c`, `magic.c`)** : type réel par magic bytes, extensions
+   (doubles, exécutables, caractères de direction), macros OOXML (`vbaProject.bin`) et OLE2,
+   archives ZIP lues à la main (répertoire central, chevauchements, chemins, taux, totaux,
+   imbrication) avec zlib en inflate brut borné et un budget de décompression par e-mail. Un
+   message transféré dans un message transféré est relu jusqu'à 4 niveaux ; le verdict le plus
+   grave d'une pièce contenue remonte au message qui la contient.
+3. **Expéditeur (§7.4, `expediteur.c`, `levenshtein.c`)** : `Authentication-Results` (SPF, DKIM,
+   DMARC, compauth), domaines sosies (distance, séparateurs, chiffres sosies), noms protégés.
+4. **Extraction (§7.3, `extraction.c`)** puis **masquage (§7.5, `masquage.c`)** : texte caché,
+   commentaires, invisibles, sosies ; recherche des formules d'injection ; masquage ; coupe à
+   1 500 caractères. C'est cet extrait qui est enregistré.
+
+### 15.2 Décisions
+
+- **Gravité → statut** : une alerte haute donne `quarantaine`, sinon une moyenne donne
+  `a_verifier`, sinon `recu`.
+- **SUSPECT (`emails.suspect`)** : alerte moyenne ou haute des couches `pj` ou `expediteur`, ou
+  `TexteNettoye.suspect` (formule d'injection, caractères « tag », forçages du sens d'écriture).
+  Les alertes de la porte et les alertes basses ne le posent pas.
+- **Copie en quarantaine** (`src/intake/quarantaine.c`) : fichier neuf (création exclusive, au
+  premier nom libre : `facture.eml`, `facture-2.eml`…), écrit **avant** la transaction et
+  supprimée si celle-ci échoue ; l'original quitte `depot/` **après** la validation, jamais vers
+  `traites/`. La copie garde les en-têtes de premier niveau (repliés), le texte et le HTML en
+  base64, les pièces dont le verdict n'est pas `bloque` ; une pièce bloquée devient
+  `<nom>.supmail-retiree.txt` (nom, taille, SHA-256, raison). Un fichier illisible part toujours
+  tel quel dans `quarantaine/`, au premier nom libre lui aussi. Rien n'est jamais remplacé ni
+  supprimé dans `quarantaine/`, sauf la copie que l'essai en cours vient de créer.
+- **Schéma v2** (`stockage_sqlite.c`, migration par étapes avec `completer` qui ajoute les colonnes
+  manquantes) : `emails.suspect`, `pieces_jointes.type_reel`, `verdict`, `raison_rejet`, table
+  `reglages` (`domaines_confiance`, `noms_proteges`). `stockage_ajouter_alerte` enregistre une
+  alerte sans e-mail (`email_id` NULL). Depuis une base de la phase 1 (sans `emails.suspect`), les
+  extraits, ni nettoyés ni masqués, sont vidés dans la transaction de la migration.
+- **Limite de débit** (`surveillance.c`) : fenêtre glissante de 60 s dans `EtatPasses` (horloge
+  injectable pour les tests). À 50 traitements, la passe s'arrête, les fichiers restants attendent
+  dans `depot/` et une alerte `porte/debit` (moyenne) est enregistrée au plus une fois par minute.
+  Un recul de l'horloge vide la fenêtre. `importer` n'a pas de limite (`debit_max = 0`).
+- **Réglages** : `surveiller` et `importer` lisent `domaines_confiance` et `noms_proteges` au
+  démarrage (`securite_config_listes`) ; les seuils numériques restent ceux du cahier des charges
+  jusqu'à la page de réglages (phase 5).
+- **Terminal** (`src/util/terminal.c`) : tout texte venu d'un e-mail est affiché après
+  remplacement des contrôles C0, DEL et C1, des contrôles bidirectionnels et des octets UTF-8
+  invalides par `?`.
+
+### 15.3 Tests
+
+- une suite par couche (`test_porte`, `test_pieces`, `test_extraction`, `test_masquage`,
+  `test_expediteur`), puis `test_securite` (enchaînement), `test_quarantaine` (copie),
+  `test_traitement` et `test_surveillance` (intégration, débit), `test_cli`, `test_terminal` ;
+- les sept e-mails piégés du §13 (`tests/fixtures/pieges/`, `tests/test_pieges.c`) passent par tout
+  le traitement ; `make pieges` les régénère.
+
+### 15.4 Limites connues
+
+- Les seuils numériques (taille, nombre de pièces, ZIP, débit) ne sont pas encore réglables par
+  l'utilisateur.
+- Les e-mails déjà enregistrés avant le schéma v2 gardent `suspect = 0` et des pièces
+  `non_analyse` : ils ne sont pas réanalysés.
+- Un conteneur TNEF (`winmail.dat`) n'est pas ouvert : verdict `non_inspectable`.

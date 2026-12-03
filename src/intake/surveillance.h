@@ -4,6 +4,12 @@
  * Une « passe » parcourt les fichiers .eml de depot/ dans l'ordre des noms et traite chaque
  * fichier. Un fichier en échec temporaire (base occupée, disque plein) est
  * réessayé de plus en plus rarement : 1, 2, 4… passes plus tard, au plus 300.
+ *
+ * Limite de débit (§7.1) : au plus ctx->securite->debit_max fichiers traités par fenêtre glissante
+ * de 60 secondes (SECURITE_DEBIT_MAX si ctx->securite est NULL ; 0 : sans limite, pour l'import
+ * manuel). Quand elle est atteinte, la passe s'arrête : les fichiers restants attendent dans
+ * depot/, qui sert de file d'attente. Une alerte porte/debit (moyenne, sans e-mail) est enregistrée
+ * au plus une fois par minute.
  */
 #ifndef SUPMAIL_SURVEILLANCE_H
 #define SUPMAIL_SURVEILLANCE_H
@@ -23,15 +29,20 @@ void        intake_etat_liberer(EtatPasses *e);   /* accepte NULL */
 /* Marque depot/<nom> comme complet (copié par « importer ») : traité sans attendre qu'il soit stable. */
 int intake_etat_marquer_pret(EtatPasses *e, const char *nom);
 
+/* Horloge de la limite de débit (secondes) ; pf_maintenant par défaut. Pour les tests. */
+void intake_etat_horloge(EtatPasses *e, int64_t (*horloge)(void));
+
 typedef struct {
     size_t enregistres, doublons, quarantaines, reessais, recents_ignores, en_attente;
+    size_t differes;   /* fichiers laissés dans depot/ par la limite de débit */
 } StatsPasse;
 
 /* Une passe sur depot/. stats peut être NULL. Un fichier n'est traité qu'une fois sa taille et
  * sa date de modification inchangées depuis au moins ctx->age_min_s secondes (vu par les passes
  * précédentes), sauf s'il est marqué prêt ou si age_min_s vaut 0. Une copie qui garde l'ancienne
- * date de modification n'est donc pas lue à moitié. Si ctx->arret est posé, la passe s'arrête avant
- * le fichier suivant (les autres restent dans depot/ pour la prochaine fois). */
+ * date de modification n'est donc pas lue à moitié. Si ctx->arret est posé, ou si la limite de
+ * débit est atteinte, la passe s'arrête avant le fichier suivant (les autres restent dans depot/
+ * pour la prochaine fois). */
 int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats);
 
 /* Passes toutes les secondes jusqu'à ce que *arret devienne non nul (Ctrl+C) ; ctx->arret reçoit arret,

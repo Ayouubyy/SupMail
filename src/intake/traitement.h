@@ -5,6 +5,15 @@
  * depot/ qu'après l'enregistrement de ses données, ou s'il est un doublon
  * confirmé. Sinon il reste dans depot/ (pour être retraité) ou part dans
  * quarantaine/. Il n'est jamais supprimé dans un autre cas.
+ *
+ * Quarantaine décidée par une couche de sécurité (§7, securite.h) : quarantaine/ reçoit une
+ * copie nettoyée (quarantaine.h), fichier NEUF écrit AVANT l'enregistrement ; l'original n'est
+ * retiré du dépôt qu'après la validation de la ligne (jamais rangé dans traites/, même avec
+ * conserver). Si l'enregistrement échoue, seule cette copie neuve est retirée.
+ * Un fichier illisible (taille, MIME) part toujours tel quel dans quarantaine/.
+ * Dans quarantaine/, rien n'est jamais remplacé ni supprimé : un nom déjà pris donne
+ * <base>-2<.ext>, -3… (quarantaine_nom). Un arrêt brutal entre la copie et la validation laisse
+ * au pire une copie en double, jamais une copie perdue.
  */
 #ifndef SUPMAIL_TRAITEMENT_H
 #define SUPMAIL_TRAITEMENT_H
@@ -12,6 +21,7 @@
 #include <signal.h>
 #include <stdint.h>
 
+#include "security/securite.h"
 #include "storage/stockage.h"
 
 #define SM_TAILLE_MAX_EMAIL (25u * 1024u * 1024u)   /* 25 Mo (cahier des charges §7.1) */
@@ -23,9 +33,11 @@ typedef struct {
     uint64_t    taille_max;
     int64_t     age_min_s;         /* un fichier plus récent est laissé pour la passe suivante */
     volatile sig_atomic_t *arret;  /* non NULL et non nul (Ctrl+C) : la passe s'arrête avant le fichier suivant */
+    const ConfigSecurite *securite; /* seuils des couches de sécurité ; NULL : securite_config_defaut */
 } ContexteIntake;
 
-/* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0, arret = NULL. */
+/* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0, arret = NULL,
+ * securite = NULL. */
 void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stockage *s);
 
 /* Crée depot/, quarantaine/, traites/ et journal/ dans le dossier de données. */

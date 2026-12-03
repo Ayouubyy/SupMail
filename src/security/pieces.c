@@ -60,7 +60,8 @@ const char *verdict_texte(Verdict v)
     case VERDICT_SUSPECT:         return "suspect";
     case VERDICT_BLOQUE:          return "bloque";
     case VERDICT_NON_INSPECTABLE: return "non_inspectable";
-    default:                      return "sain";
+    case VERDICT_NON_ANALYSE:     return "non_analyse";
+    default:                     return "sain";
     }
 }
 

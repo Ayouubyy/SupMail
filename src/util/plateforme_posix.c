@@ -225,6 +225,28 @@ int pf_renommer(const char *ancien, const char *nouveau)
     return rename(ancien, nouveau) == 0 ? SM_OK : SM_ERR_ES;
 }
 
+int pf_synchroniser(FILE *f)
+{
+    if (f == NULL)
+        return SM_ERR_ARGUMENT;
+    if (fflush(f) != 0)
+        return SM_ERR_ES;
+    return fsync(fileno(f)) == 0 ? SM_OK : SM_ERR_ES;
+}
+
+int pf_synchroniser_dossier(const char *dossier)
+{
+    if (dossier == NULL)
+        return SM_ERR_ARGUMENT;
+    int fd = open(dossier, O_RDONLY | O_DIRECTORY);
+    if (fd < 0)
+        return SM_ERR_ES;
+    /* Certains systèmes de fichiers refusent fsync sur un dossier (EINVAL) : rien de plus à faire. */
+    int ok = fsync(fd) == 0 || errno == EINVAL;
+    close(fd);
+    return ok ? SM_OK : SM_ERR_ES;
+}
+
 int pf_supprimer(const char *chemin)
 {
     if (unlink(chemin) == 0 || errno == ENOENT)

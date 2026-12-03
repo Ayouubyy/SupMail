@@ -23,7 +23,12 @@
 #include "security/rapport.h"
 #include "security/zip.h"
 
-typedef enum { VERDICT_SAIN, VERDICT_SUSPECT, VERDICT_BLOQUE, VERDICT_NON_INSPECTABLE } Verdict;
+/* VERDICT_NON_ANALYSE : pièce que SupMail n'a jamais reçue (la macro ne l'a pas exportée, en-tête
+ * X-SupMail-PJ-Ignoree) ; elle reste dans Outlook sans être passée par le pare-feu. pieces_analyser
+ * ne le rend jamais (securite.h le pose). */
+typedef enum {
+    VERDICT_SAIN, VERDICT_SUSPECT, VERDICT_BLOQUE, VERDICT_NON_INSPECTABLE, VERDICT_NON_ANALYSE
+} Verdict;
 
 typedef struct {
     const char *type_reel;   /* chaîne statique de magic_type_reel() */
@@ -31,7 +36,7 @@ typedef struct {
     char        raison[160]; /* courte raison en français, "" si sain */
 } VerdictPiece;
 
-/* "sain", "suspect", "bloque" ou "non_inspectable". */
+/* "sain", "suspect", "bloque", "non_inspectable" ou "non_analyse". */
 const char *verdict_texte(Verdict v);
 
 /*
