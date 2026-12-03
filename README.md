@@ -42,7 +42,8 @@ de `third_party/` contient la licence d'origine et un fichier `VERSION` (version
 
 **mongoose est sous licence GPLv2.** Un programme qui l'intègre ne peut être distribué que sous des
 conditions compatibles avec la GPLv2 : c'est le choix retenu pour SupMail, projet étudiant publié avec
-son code source. Une diffusion sous une autre licence demanderait la licence commerciale de Cesanta.
+son code source sous GPL (voir [Licence](#licence) et le fichier [LICENSE](LICENSE)). Une diffusion sous
+une autre licence demanderait la licence commerciale de Cesanta.
 
 ### Vérifications mémoire (Linux)
 
@@ -107,3 +108,14 @@ docs/         cahier des charges, conception, plan
 ```
 
 Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md).
+
+## Licence
+
+SupMail est un logiciel libre. Son code (tout ce qui n'est pas dans `third_party/`) est publié sous la
+licence publique générale GNU, version 2 ou (au choix) toute version ultérieure (SPDX :
+`GPL-2.0-or-later`). Le texte de la version 2 est dans [LICENSE](LICENSE).
+
+`supmail.exe` intègre mongoose, qui n'est diffusé que sous la GPL version 2 : le programme compilé, pris
+dans son ensemble, est donc distribué sous la GPL version 2, avec son code source. Les bibliothèques de
+`third_party/` gardent chacune leur licence (voir [Bibliothèques](#bibliothèques)) ; toutes sont
+compatibles avec la GPL version 2.

@@ -11,6 +11,7 @@
 #include "mini_test.h"
 #include "util/chaine.h"
 #include "util/erreurs.h"
+#include "util/plateforme.h"
 #include "web/serveur.h"
 
 #include <stdio.h>
@@ -945,6 +946,26 @@ static void test_serveur_cjson_fourni(void)
     VERIFIER(cJSON_ParseWithLength("{\"a\":", 5) == NULL);
 }
 
+/* mongoose (GPL version 2) est compilé dans supmail.exe : le dépôt porte à sa racine le texte
+ * de la GPL version 2 (fichier LICENSE), sous laquelle le programme est distribué.
+ * Les tests sont lancés depuis la racine du dépôt (make test). */
+static void test_serveur_licence_du_depot(void)
+{
+    unsigned char *texte = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier("LICENSE", 1 << 20, &texte, &n), SM_OK);
+    VERIFIER(texte != NULL && strstr((const char *)texte, "GNU GENERAL PUBLIC LICENSE") != NULL);
+    VERIFIER(texte != NULL && strstr((const char *)texte, "Version 2, June 1991") != NULL);
+    VERIFIER(texte != NULL && strstr((const char *)texte, "END OF TERMS AND CONDITIONS") != NULL);
+    free(texte);
+
+    /* Et chaque bibliothèque garde sa propre licence. */
+    texte = NULL;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier("third_party/mongoose/LICENSE", 1 << 20, &texte, &n), SM_OK);
+    VERIFIER(texte != NULL && strstr((const char *)texte, "GNU General Public License version 2") != NULL);
+    free(texte);
+}
+
 void suite_serveur(void)
 {
     LANCER(test_serveur_arguments);
@@ -967,4 +988,5 @@ void suite_serveur(void)
     LANCER(test_serveur_limite_de_connexions);
     LANCER(test_serveur_parametre);
     LANCER(test_serveur_cjson_fourni);
+    LANCER(test_serveur_licence_du_depot);
 }
