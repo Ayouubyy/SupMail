@@ -50,6 +50,7 @@ void suite_agent_categorie(void);
 void suite_agent_evenements(void);
 void suite_sentinelle(void);
 void suite_decision(void);
+void suite_relecteur(void);
 
 int main(int argc, char **argv)
 {
@@ -102,6 +103,7 @@ int main(int argc, char **argv)
     suite_agent_evenements();
     suite_sentinelle();
     suite_decision();
+    suite_relecteur();
 
     return mt_resume();
 }
