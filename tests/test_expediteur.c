@@ -925,6 +925,104 @@ static void test_expediteur_fixtures(void)
     }
 }
 
+static void test_confiance_idn(void)
+{
+    /* Domaine de confiance à plusieurs caractères non ASCII (中文.com), dans ses deux formes. */
+    const char *const unicode[] = { "\xE4\xB8\xAD\xE6\x96\x87.com" };
+    const char *const ascii[] = { "xn--fiq228c.com" };
+    ConfigExpediteur cu = { unicode, 1, NULL, 0 };
+    ConfigExpediteur ca = { ascii, 1, NULL, 0 };
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("xn--fiq228c.com", &cu), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("XN--FIQ228C.COM", &cu), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("mail.xn--fiq228c.com", &cu), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("\xE4\xB8\xAD\xE6\x96\x87.com", &ca), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("xn--fiq228c.org", &cu), 0);
+    size_t rang = 9;
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("xn--fiq228c.com.evil.net", &cu, &rang), 1);
+    VERIFIER_EGAL_ENTIER(rang, 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_sosie("xn--fiq228c.com", &cu, NULL), 0);
+}
+
+/* ---- Entrées hostiles ---- */
+
+static uint32_t graine_exp = 4242;
+
+static uint32_t alea(void)
+{
+    graine_exp = graine_exp * 1103515245u + 12345u;
+    return graine_exp >> 8;
+}
+
+/* Chaîne de lg octets, dans un tampon de taille exacte (ASan voit tout dépassement), faite de
+ * morceaux qui intéressent les lecteurs : xn--, points IDNA, arobases, guillemets, commentaires,
+ * octets UTF-8 tronqués… */
+static char *chaine_hostile(size_t lg)
+{
+    static const char *const morceaux[] = {
+        "xn--", "XN--", "-", ".", "\xE3\x80\x82", "\xEF\xBC\x8E", "@", "\xEF\xBC\xA0", "\"", "\\",
+        "(", ")", "<", ">", ",", ";", ":", "[", "]", " ", "supcom", "supc0m", "tn", "rn", "cl",
+        "9", "z", "a", "\xC3\xA9", "\xD1\x81", "\xE2\x80\x8B", "\xCC\x81", "\xFF", "\xC3", "\xEF",
+        "\xF0\x9D\x90\x80", "spf=", "dkim=", "dmarc=", "fail", "pass", "=?UTF-8?B?", "?=",
+        "Scolarit\xC3\xA9", "SUP'COM", "Ben", "Ali",
+    };
+    char *s = malloc(lg + 1);
+    if (s == NULL)
+        return NULL;
+    size_t n = 0;
+    while (n < lg) {
+        const char *m = morceaux[alea() % (sizeof morceaux / sizeof morceaux[0])];
+        size_t k = strlen(m);
+        if (k > lg - n)
+            k = lg - n;
+        memcpy(s + n, m, k);
+        n += k;
+    }
+    s[lg] = '\0';
+    return s;
+}
+
+static void test_expediteur_entrees_hostiles(void)
+{
+    graine_exp = 4242;
+    const char *const domaines[] = { "supcom.tn", "b\xC3\xBC" "cher.de", "xn--fiq228c.com", "x.tn" };
+    const char *const noms[] = { "Mohamed Ben Ali", "SUP'COM" };
+    ConfigExpediteur c = { domaines, 4, noms, 2 };
+    size_t inattendus = 0;
+    for (int i = 0; i < 3000; i++) {
+        char *s = chaine_hostile(alea() % 160);
+        if (s == NULL)
+            return;
+        int v = expediteur_domaine_sosie(s, &c, NULL);
+        inattendus += v < 0 || v > 1;
+        v = expediteur_domaine_confiance(s, &c);
+        inattendus += v < 0 || v > 1;
+        v = expediteur_nom_protege(s, &c);
+        inattendus += v < 0 || v > 1;
+        ResultatExpediteur r;
+        expediteur_lire_authentification(s, &r);
+
+        /* Dans un e-mail : champs Authentication-Results et From hostiles. */
+        Chaine eml;
+        chaine_init(&eml);
+        chaine_printf(&eml, "Authentication-Results: %s\r\nFrom: %s\r\nFrom: x <a@%s>\r\n" SUITE_ENTETES,
+                      s, s, s);
+        Email *e = NULL;
+        if (!eml.echec && mime_analyser((const unsigned char *)eml.donnees, eml.taille, &e) == SM_OK) {
+            ListeAlertes l;
+            alertes_init(&l);
+            inattendus += expediteur_verifier(e, &c, &r, &l) != SM_OK;
+            for (size_t k = 0; k < l.nb; k++)
+                for (const char *p = l.liste[k].detail; *p != '\0'; p++)
+                    inattendus += (unsigned char)*p < 0x20;
+            alertes_liberer(&l);
+        }
+        email_liberer(e);
+        chaine_liberer(&eml);
+        free(s);
+    }
+    VERIFIER_EGAL_ENTIER(inattendus, 0);
+}
+
 void suite_expediteur(void)
 {
     LANCER(test_levenshtein_vecteurs);
@@ -955,4 +1053,6 @@ void suite_expediteur(void)
     LANCER(test_faux_nom_adresse_dans_le_nom);
     LANCER(test_faux_nom_plusieurs_adresses);
     LANCER(test_expediteur_fixtures);
+    LANCER(test_confiance_idn);
+    LANCER(test_expediteur_entrees_hostiles);
 }
