@@ -20,8 +20,9 @@
  *   4. Agenda : chaque partie text/calendar et chaque pièce .ics (nom, casse ignorée) passe par
  *      ics_analyser, avec la méthode annoncée par son Content-Type ; ics_analyser donne le type
  *      (evenement_type). Un événement annulé (METHOD:CANCEL, STATUS:CANCELLED, method=CANCEL)
- *      devient l'annulation de son UID (stockage.h : seulement les événements du même
- *      expéditeur). Un e-mail SUSPECT ou en quarantaine n'ajoute et n'annule AUCUN événement :
+ *      devient l'annulation de son UID : de toute la série, ou de la seule occurrence visée si
+ *      c'est une exception (RECURRENCE-ID) ; stockage.h : seulement les événements du même
+ *      expéditeur. Un e-mail SUSPECT ou en quarantaine n'ajoute et n'annule AUCUN événement :
  *      une fausse convocation ne doit pas arriver dans « À faire », ni effacer un vrai examen.
  *      Un .ics illisible donne une alerte basse ics/ics_illisible (ics_limite au-delà des limites
  *      d'ics.h : les événements lus avant sont gardés) ; le statut ne change pas.
@@ -132,7 +133,7 @@ typedef struct {
     const char              *statut;         /* "traite" | "a_verifier" | "quarantaine" (statique) */
     EnregistrementEvenement *evenements;     /* étapes 4 et 5 (arène) */
     size_t                   nb_evenements;
-    const char             **annulations;    /* UID annulés (arène) */
+    AnnulationEvenement     *annulations;    /* UID annulés, série ou occurrence (arène) */
     size_t                   nb_annulations;
     int64_t                 *regles_utilisees;
     size_t                   nb_regles_utilisees;

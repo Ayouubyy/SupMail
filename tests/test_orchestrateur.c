@@ -344,8 +344,10 @@ static void test_orchestrateur_annulation(void)
     VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
     VERIFIER_EGAL_ENTIER(r.nb_evenements, 0);
     VERIFIER_EGAL_ENTIER(r.nb_annulations, 1);
-    if (r.nb_annulations == 1)
-        VERIFIER_EGAL_TEXTE(r.annulations[0], "040000008200E00074C5B7101A82E00800000000DS-SIGNAL");
+    if (r.nb_annulations == 1) {
+        VERIFIER_EGAL_TEXTE(r.annulations[0].uid, "040000008200E00074C5B7101A82E00800000000DS-SIGNAL");
+        VERIFIER_EGAL_ENTIER(r.annulations[0].exception, 0);   /* tout l'événement */
+    }
     VERIFIER(r.enregistrement.annulations == r.annulations);
     VERIFIER_EGAL_ENTIER(r.enregistrement.nb_annulations, 1);
     orchestrateur_liberer(&r);
@@ -624,6 +626,94 @@ static void test_orchestrateur_enregistrer(void)
     base_fermer(&b);
 }
 
+/* ---- Séries (RRULE) et exceptions (RECURRENCE-ID) ---- */
+
+#define SERIE_ENTETES(mid, objet)                                                            \
+    "From: Pr Mansour <mansour@supcom.tn>\r\nTo: etudiants@supcom.tn\r\nSubject: " objet "\r\n" \
+    "Date: Thu, 03 Dec 2026 09:00:00 +0100\r\nMessage-ID: <" mid ">\r\nMIME-Version: 1.0\r\n"   \
+    "Content-Type: multipart/alternative; boundary=\"b\"\r\n\r\n"                            \
+    "--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nS\xC3\xA9" "ance de TP.\r\n"
+#define SERIE_ICS(methode, vevent)                                                           \
+    "--b\r\nContent-Type: text/calendar; charset=utf-8; method=" methode "\r\n\r\n"          \
+    "BEGIN:VCALENDAR\r\nMETHOD:" methode "\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"                \
+    "UID:serie-tp-uid\r\nSUMMARY:TP r\xC3\xA9seaux\r\n" vevent "END:VEVENT\r\nEND:VCALENDAR\r\n"  \
+    "\r\n--b--\r\n"
+
+/* Analyse et enregistre un e-mail brut sous la clé donnée ; renvoie son id. */
+static int64_t enregistrer_brut(Stockage *s, const char *texte, const char *cle, int64_t reception)
+{
+    Email *e = email_brut(texte);
+    OptionsOrchestrateur o;
+    options(&o, reception);
+    o.empreinte = cle;
+    ResultatOrchestrateur r;
+    int64_t id = 0;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(orchestrateur_enregistrer(s, &r, &id), SM_OK);
+    orchestrateur_liberer(&r);
+    email_liberer(e);
+    return id;
+}
+
+/* Débuts des événements de « À faire » (7 jours), rangés par début ; renvoie leur nombre. */
+static size_t a_faire(Stockage *s, int64_t maintenant, int64_t debuts[8])
+{
+    memset(debuts, 0, 8 * sizeof *debuts);
+    Arene *a = arene_creer(0);
+    FicheEvenement *ev = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_evenements_a_venir(s, maintenant, maintenant + 7 * JOUR, a, &ev, &nb), SM_OK);
+    for (size_t i = 0; i < nb && i < 8; i++)
+        debuts[i] = ev[i].debut;
+    arene_liberer(a);
+    return nb;
+}
+
+/* Revue p3-core : une série hebdomadaire, puis l'annulation de la seule séance du 28/12 (même
+ * UID, RECURRENCE-ID) : la première séance reste dans « À faire ». Une séance déplacée (exception,
+ * SEQUENCE plus grande) ne remplace pas la série ; sa mise à jour remplace seulement elle.
+ * L'annulation de toute la série (sans RECURRENCE-ID) annule la série et ses exceptions. */
+static void test_orchestrateur_occurrence_annulee(void)
+{
+    Base b;
+    base_ouvrir(&b, "orch_serie");
+    int64_t t0 = utc(2026, 12, 3, 8, 0), debuts[8];
+    enregistrer_brut(b.s, SERIE_ENTETES("serie@supcom.tn", "TP r\xC3\xA9seaux (hebdomadaire)")
+                     SERIE_ICS("REQUEST", "DTSTART:20261207T080000Z\r\nDTEND:20261207T100000Z\r\n"
+                                          "RRULE:FREQ=WEEKLY;COUNT=10\r\nSEQUENCE:0\r\n"), "k-serie", t0);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 1);
+
+    enregistrer_brut(b.s, SERIE_ENTETES("annul-occ@supcom.tn", "Annul\xC3\xA9 : TP (s\xC3\xA9" "ance du 28/12)")
+                     SERIE_ICS("CANCEL", "RECURRENCE-ID:20261228T080000Z\r\nDTSTART:20261228T080000Z\r\n"
+                                         "DTEND:20261228T100000Z\r\nSEQUENCE:1\r\nSTATUS:CANCELLED\r\n"),
+                     "k-annul-occ", t0 + 60);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 1);
+    VERIFIER_EGAL_ENTIER(debuts[0], utc(2026, 12, 7, 8, 0));
+
+    /* La séance du 14/12 avancée au 9/12 à 10 h : la série reste, l'exception s'ajoute. */
+    enregistrer_brut(b.s, SERIE_ENTETES("depl-1@supcom.tn", "TP d\xC3\xA9plac\xC3\xA9")
+                     SERIE_ICS("REQUEST", "RECURRENCE-ID:20261214T080000Z\r\nDTSTART:20261209T100000Z\r\n"
+                                          "DTEND:20261209T120000Z\r\nSEQUENCE:2\r\n"), "k-depl-1", t0 + 120);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 2);
+    VERIFIER_EGAL_ENTIER(debuts[0], utc(2026, 12, 7, 8, 0));
+    VERIFIER_EGAL_ENTIER(debuts[1], utc(2026, 12, 9, 10, 0));
+
+    /* Nouvelle heure pour la même séance : elle remplace l'exception précédente, pas la série. */
+    enregistrer_brut(b.s, SERIE_ENTETES("depl-2@supcom.tn", "TP d\xC3\xA9plac\xC3\xA9 (2)")
+                     SERIE_ICS("REQUEST", "RECURRENCE-ID:20261214T080000Z\r\nDTSTART:20261209T140000Z\r\n"
+                                          "DTEND:20261209T160000Z\r\nSEQUENCE:3\r\n"), "k-depl-2", t0 + 180);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 2);
+    VERIFIER_EGAL_ENTIER(debuts[0], utc(2026, 12, 7, 8, 0));
+    VERIFIER_EGAL_ENTIER(debuts[1], utc(2026, 12, 9, 14, 0));
+
+    /* Toute la série annulée : plus rien. */
+    enregistrer_brut(b.s, SERIE_ENTETES("annul-serie@supcom.tn", "Annul\xC3\xA9 : TP r\xC3\xA9seaux")
+                     SERIE_ICS("CANCEL", "DTSTART:20261207T080000Z\r\nSEQUENCE:4\r\nSTATUS:CANCELLED\r\n"),
+                     "k-annul-serie", t0 + 240);
+    VERIFIER_EGAL_ENTIER(a_faire(b.s, t0, debuts), 0);
+    base_fermer(&b);
+}
+
 void suite_orchestrateur(void)
 {
     LANCER(test_orchestrateur_classement_sur);
@@ -639,4 +729,5 @@ void suite_orchestrateur(void)
     LANCER(test_orchestrateur_ics_illisible);
     LANCER(test_orchestrateur_crochets);
     LANCER(test_orchestrateur_enregistrer);
+    LANCER(test_orchestrateur_occurrence_annulee);
 }

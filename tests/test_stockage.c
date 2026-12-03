@@ -963,7 +963,7 @@ static void test_stockage_enregistrer_invalide(void)
 /* Enregistre un e-mail d'expediteur portant les événements et annulations donnés ; renvoie son id. */
 static int64_t enregistrer_invitation(Stockage *s, const char *mid, const char *expediteur,
                                       const EnregistrementEvenement *evts, size_t nb,
-                                      const char *const *annulations, size_t nb_annulations)
+                                      const AnnulationEvenement *annulations, size_t nb_annulations)
 {
     EnregistrementEmail e = exemple(mid, mid);
     e.expediteur = expediteur;
@@ -991,7 +991,7 @@ static void test_stockage_annulation(void)
     Stockage *s = ouvrir_neuf("bd_annulation", &chemin);
     EnregistrementEvenement ds = evenement("UID-DS", "DS", 1797000000, EVT_EXAMEN, 0);
     int64_t id_ds = enregistrer_invitation(s, "a1", "scolarite@supcom.tn", &ds, 1, NULL, 0);
-    const char *const annule[1] = { "UID-DS" };
+    const AnnulationEvenement annule[1] = { { "UID-DS", 0, 0 } };
     enregistrer_invitation(s, "a2", "farceur@gmail.com", NULL, 0, annule, 1);
     VERIFIER_EGAL_ENTIER(annule_de(chemin, id_ds), 0);
     enregistrer_invitation(s, "a3", "", NULL, 0, annule, 1);
@@ -1022,6 +1022,80 @@ static void test_stockage_mise_a_jour_invitation(void)
     int64_t id_autre = enregistrer_invitation(s, "m9", "x@gmail.com", &autre, 1, NULL, 0);
     VERIFIER_EGAL_ENTIER(annule_de(chemin, id2), 0);
     VERIFIER_EGAL_ENTIER(annule_de(chemin, id_autre), 0);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+static long long annule_ev(const char *chemin, int64_t email_id, int64_t debut)
+{
+    char sql[160];
+    snprintf(sql, sizeof sql, "SELECT annule FROM evenements WHERE email_id = %lld AND debut = %lld",
+             (long long)email_id, (long long)debut);
+    return compter(chemin, sql);
+}
+
+/* Revue p3-core : une série et ses exceptions (RECURRENCE-ID) ont le même UID mais des clés
+ * distinctes. Une exception ne remplace que la même occurrence, jamais la série ; l'annulation
+ * d'une occurrence n'annule qu'elle ; l'annulation sans exception annule la série et ses
+ * exceptions (du même expéditeur seulement). */
+static void test_stockage_exceptions_serie(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_exceptions", &chemin);
+    const int64_t t = 1797000000, semaine = 7 * 86400;
+    EnregistrementEvenement serie[3] = {
+        evenement("UID-S", "TP", t, EVT_DEVOIR, 0),
+        evenement("UID-S", "TP (2e s\xC3\xA9" "ance d\xC3\xA9plac\xC3\xA9" "e)", t + semaine + 3600, EVT_DEVOIR, 0),
+        evenement("UID-S", "TP (3e s\xC3\xA9" "ance d\xC3\xA9plac\xC3\xA9" "e)", t + 2 * semaine + 3600, EVT_DEVOIR, 0),
+    };
+    serie[1].exception = 1;
+    serie[1].occurrence = t + semaine;
+    serie[2].exception = 1;
+    serie[2].occurrence = t + 2 * semaine;
+    int64_t id_s = enregistrer_invitation(s, "s0", "prof@supcom.tn", serie, 3, NULL, 0);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM evenements"), 3);
+
+    /* La 2e séance encore déplacée (SEQUENCE plus grande) : remplace seulement la 2e séance. */
+    EnregistrementEvenement maj = evenement("UID-S", "TP (2e s\xC3\xA9" "ance, 2e heure)", t + semaine + 7200,
+                                            EVT_DEVOIR, 3);
+    maj.exception = 1;
+    maj.occurrence = t + semaine;
+    int64_t id_maj = enregistrer_invitation(s, "s1", "prof@supcom.tn", &maj, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_s, t), 0);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_s, t + semaine + 3600), 1);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_s, t + 2 * semaine + 3600), 0);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_maj, t + semaine + 7200), 0);
+
+    /* Annulation de la seule 3e séance. */
+    AnnulationEvenement occ = { "UID-S", 1, t + 2 * semaine };
+    enregistrer_invitation(s, "s2", "prof@supcom.tn", NULL, 0, &occ, 1);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_s, t), 0);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_s, t + 2 * semaine + 3600), 1);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_maj, t + semaine + 7200), 0);
+
+    /* La série mise à jour remplace la série, pas l'exception. */
+    EnregistrementEvenement serie2 = evenement("UID-S", "TP (nouvelle salle)", t, EVT_DEVOIR, 4);
+    int64_t id_s2 = enregistrer_invitation(s, "s3", "prof@supcom.tn", &serie2, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_s, t), 1);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_s2, t), 0);
+    VERIFIER_EGAL_ENTIER(annule_ev(chemin, id_maj, t + semaine + 7200), 0);
+
+    /* Relue : l'exception garde son occurrence. */
+    Arene *a = arene_creer(0);
+    FicheEmail *f = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, id_maj, a, &f), SM_OK);
+    if (f != NULL && f->nb_evenements == 1) {
+        VERIFIER_EGAL_ENTIER(f->evenements[0].exception, 1);
+        VERIFIER_EGAL_ENTIER(f->evenements[0].occurrence, t + semaine);
+    }
+    arene_liberer(a);
+
+    /* Toute la série annulée : par un autre expéditeur, rien ; par le même, tout. */
+    AnnulationEvenement tout = { "UID-S", 0, 0 };
+    enregistrer_invitation(s, "s4", "x@gmail.com", NULL, 0, &tout, 1);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM evenements WHERE annule = 0"), 2);
+    enregistrer_invitation(s, "s5", "prof@supcom.tn", NULL, 0, &tout, 1);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM evenements WHERE annule = 0"), 0);
     stockage_fermer(s);
     free(chemin);
 }
@@ -1341,6 +1415,7 @@ void suite_stockage(void)
     LANCER(test_stockage_enregistrer_invalide);
     LANCER(test_stockage_annulation);
     LANCER(test_stockage_mise_a_jour_invitation);
+    LANCER(test_stockage_exceptions_serie);
     LANCER(test_stockage_actions);
     LANCER(test_stockage_chercher_et_compter);
     LANCER(test_stockage_evenements_a_venir);

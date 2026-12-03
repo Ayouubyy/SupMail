@@ -39,7 +39,17 @@ typedef struct {
     Priorite      priorite;   /* calculée à la réception (echeances.h) */
     const char   *source;     /* "ics" | "texte" | "utilisateur" */
     int           sequence;   /* SEQUENCE du .ics (0 sinon) */
+    int           exception;  /* 1 : une occurrence d'une série (RECURRENCE-ID du .ics) */
+    int64_t       occurrence; /* si exception : instant de l'occurrence visée, secondes UTC */
 } EnregistrementEvenement;
+
+/* Annulation portée par un e-mail (METHOD:CANCEL, STATUS:CANCELLED…). */
+typedef struct {
+    const char *uid;          /* NULL ou "" : ignorée */
+    int         exception;    /* 0 : tout l'événement (une série avec ses exceptions) ;
+                                 1 : la seule occurrence « occurrence » de la série */
+    int64_t     occurrence;
+} AnnulationEvenement;
 
 /* Ce qu'on enregistre pour un e-mail (préparé par l'intake). */
 typedef struct {
@@ -67,7 +77,7 @@ typedef struct {
     const char        *source_classification; /* "regle" | "ia" | "utilisateur" ; NULL : "regle" */
     const EnregistrementEvenement *evenements;
     size_t             nb_evenements;
-    const char *const *annulations;      /* UID annulés par cet e-mail (METHOD:CANCEL…) */
+    const AnnulationEvenement *annulations; /* annulations portées par cet e-mail */
     size_t             nb_annulations;
     const int64_t     *regles_utilisees; /* regles.id dont utilisations augmente de 1 */
     size_t             nb_regles_utilisees;
@@ -97,6 +107,8 @@ typedef struct {
     char         *source;
     int           sequence;
     int           annule;
+    int           exception;    /* 1 : une occurrence d'une série (RECURRENCE-ID) */
+    int64_t       occurrence;   /* instant de l'occurrence visée (0 sans exception) */
 } FicheEvenement;
 
 /* Une ligne de « supmail lister » ou des listes du tableau de bord. */
@@ -168,13 +180,18 @@ int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *
 /*
  * Enregistre en une seule transaction l'e-mail, ses pièces jointes, ses alertes et (v3) sa
  * classification, ses événements, les annulations qu'il porte et l'usage des règles.
- *   - Événements : un UID non vide n'apparaît qu'une fois par e-mail (le premier est gardé).
- *   - Annulation d'un UID : les événements « ics » non annulés de ce UID, venus d'un autre e-mail
- *     du MÊME expéditeur (adresse, casse ignorée), passent à annule = 1 ; un e-mail sans adresse
- *     n'annule rien. Un tiers qui connaîtrait l'UID ne peut donc pas effacer un examen.
+ *   - Clé d'un événement « ics » : (UID, exception, occurrence). La série et chacune de ses
+ *     exceptions (RECURRENCE-ID) sont des événements distincts. Une clé avec UID non vide
+ *     n'apparaît qu'une fois par e-mail (le premier est gardé).
+ *   - Annulation : les événements « ics » non annulés de ce UID, venus d'un autre e-mail du MÊME
+ *     expéditeur (adresse, casse ignorée), passent à annule = 1 : tous (la série et ses
+ *     exceptions) pour une annulation sans exception, ceux de la même occurrence seulement pour
+ *     l'annulation d'une occurrence (la série reste). Un e-mail sans adresse n'annule rien. Un
+ *     tiers qui connaîtrait l'UID ne peut donc pas effacer un examen.
  *   - Mise à jour : un événement « ics » avec UID remplace (annule = 1) les événements « ics » de
- *     ce UID venus d'autres e-mails du même expéditeur et dont la SEQUENCE n'est pas plus grande ;
- *     s'il en existe un de SEQUENCE plus grande, c'est le nouveau qui est enregistré annulé.
+ *     même clé venus d'autres e-mails du même expéditeur et dont la SEQUENCE n'est pas plus
+ *     grande ; s'il en existe un de SEQUENCE plus grande, c'est le nouveau qui est enregistré
+ *     annulé. Une exception ne remplace donc jamais la série, ni la série une exception.
  *   - Statut et catégorie : ceux de e, tels quels (l'orchestrateur les décide).
  * SM_ERR_DOUBLON si (message_id, empreinte) existe déjà ; SM_ERR_ARGUMENT (catégorie, type,
  * priorité ou source invalide) ; SM_ERR_BD sinon. En cas d'échec, rien n'est écrit.

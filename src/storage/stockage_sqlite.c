@@ -78,8 +78,9 @@ static const char *const SCHEMA_V2 =
 /* v3 (phase 3, classement et tableau de bord) : tables du §9. Les colonnes ajoutées à emails
  * (empreinte du contenu, objet masqué, drapeau « ignorer ») le sont par completer_v3. Les règles
  * par défaut sont figées ici, dans l'ordre de regles_par_defaut() (test_stockage_regles_par_defaut
- * vérifie qu'elles restent d'accord). Un UID n'apparaît qu'une fois par e-mail (index unique
- * partiel) ; un événement sans UID n'est pas concerné. */
+ * vérifie qu'elles restent d'accord). Une clé (UID, exception, occurrence) n'apparaît qu'une fois
+ * par e-mail (index unique partiel) : une série et ses exceptions (RECURRENCE-ID) ont le même UID ;
+ * un événement sans UID n'est pas concerné. */
 static const char *const SCHEMA_V3 =
     "CREATE TABLE IF NOT EXISTS classifications ("
     "  email_id      INTEGER PRIMARY KEY REFERENCES emails(id) ON DELETE CASCADE,"
@@ -104,10 +105,12 @@ static const char *const SCHEMA_V3 =
     "  source   TEXT NOT NULL CHECK (source IN ('ics','texte','utilisateur')),"
     "  sequence INTEGER NOT NULL DEFAULT 0,"
     "  annule   INTEGER NOT NULL DEFAULT 0 CHECK (annule IN (0, 1)),"
-    "  maj_le   INTEGER NOT NULL"
+    "  maj_le   INTEGER NOT NULL,"
+    "  exception  INTEGER NOT NULL DEFAULT 0 CHECK (exception IN (0, 1)),"
+    "  occurrence INTEGER NOT NULL DEFAULT 0"
     ");"
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_evenements_email_uid ON evenements(email_id, uid)"
-    "  WHERE uid <> '';"
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_evenements_email_uid"
+    "  ON evenements(email_id, uid, exception, occurrence) WHERE uid <> '';"
     "CREATE INDEX IF NOT EXISTS idx_evenements_uid ON evenements(uid) WHERE uid <> '';"
     "CREATE INDEX IF NOT EXISTS idx_evenements_debut ON evenements(debut);"
     "CREATE INDEX IF NOT EXISTS idx_evenements_email ON evenements(email_id);"
@@ -581,22 +584,39 @@ static const char *expediteur_connu(const EnregistrementEmail *e)
     return (e->expediteur != NULL && e->expediteur[0] != '\0') ? e->expediteur : NULL;
 }
 
-/* Un événement « ics » du même UID, d'un autre e-mail du même expéditeur, a-t-il une SEQUENCE plus
+/* Clé d'un événement « ics » : UID, puis l'occurrence visée s'il s'agit d'une exception
+ * (RECURRENCE-ID) ; occurrence vaut 0 hors exception. */
+typedef struct {
+    const char *uid;
+    int         exception;
+    int64_t     occurrence;
+} CleEvenement;
+
+static CleEvenement cle_evenement(const char *uid, int exception, int64_t occurrence)
+{
+    CleEvenement c = { uid, exception ? 1 : 0, exception ? occurrence : 0 };
+    return c;
+}
+
+/* Un événement « ics » de même clé, d'un autre e-mail du même expéditeur, a-t-il une SEQUENCE plus
  * grande ? (Alors l'événement qui arrive est une version périmée.) */
 static int version_plus_recente(sqlite3 *bd, int64_t id_email, const char *expediteur,
-                                const EnregistrementEvenement *ev, int *plus_recente)
+                                const CleEvenement *cle, int sequence, int *plus_recente)
 {
     *plus_recente = 0;
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(bd, "SELECT 1 FROM evenements v WHERE v.uid = ? AND v.source = 'ics'"
-                               " AND v.email_id <> ? AND v.sequence > ?"
-                               " AND (SELECT expediteur FROM emails WHERE id = v.email_id) = ? COLLATE NOCASE"
+    if (sqlite3_prepare_v2(bd, "SELECT 1 FROM evenements v WHERE v.uid = ?1 AND v.source = 'ics'"
+                               " AND v.exception = ?2 AND v.occurrence = ?3"
+                               " AND v.email_id <> ?4 AND v.sequence > ?5"
+                               " AND (SELECT expediteur FROM emails WHERE id = v.email_id) = ?6 COLLATE NOCASE"
                                " LIMIT 1", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
-    sqlite3_bind_text(st, 1, ev->uid, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 2, id_email);
-    sqlite3_bind_int(st, 3, ev->sequence);
-    sqlite3_bind_text(st, 4, expediteur, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 1, cle->uid, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 2, cle->exception);
+    sqlite3_bind_int64(st, 3, cle->occurrence);
+    sqlite3_bind_int64(st, 4, id_email);
+    sqlite3_bind_int(st, 5, sequence);
+    sqlite3_bind_text(st, 6, expediteur, -1, SQLITE_TRANSIENT);
     int r = sqlite3_step(st);
     sqlite3_finalize(st);
     if (r == SQLITE_ROW)
@@ -604,34 +624,40 @@ static int version_plus_recente(sqlite3 *bd, int64_t id_email, const char *exped
     return (r == SQLITE_ROW || r == SQLITE_DONE) ? SM_OK : SM_ERR_BD;
 }
 
-/* Annule les événements « ics » du UID venus d'autres e-mails du même expéditeur ; avec
+/* Annule les événements « ics » venus d'autres e-mails du même expéditeur : avec toute_serie, tous
+ * ceux du UID (la série et ses exceptions) ; sinon ceux de la même clé seulement. Avec
  * sequence_max >= 0, seulement ceux dont la SEQUENCE ne dépasse pas sequence_max. */
-static int annuler_uid(sqlite3 *bd, int64_t id_email, const char *expediteur, const char *uid,
-                       long long sequence_max, int64_t maintenant)
+static int annuler_cle(sqlite3 *bd, int64_t id_email, const char *expediteur, const CleEvenement *cle,
+                       int toute_serie, long long sequence_max, int64_t maintenant)
 {
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = 1, maj_le = ? WHERE uid = ?"
-                               " AND source = 'ics' AND annule = 0 AND email_id <> ?"
-                               " AND (? < 0 OR sequence <= ?)"
+    if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = 1, maj_le = ?1 WHERE uid = ?2"
+                               " AND source = 'ics' AND annule = 0 AND email_id <> ?3"
+                               " AND (?4 < 0 OR sequence <= ?4)"
+                               " AND (?5 = 1 OR (exception = ?6 AND occurrence = ?7))"
                                " AND (SELECT expediteur FROM emails WHERE id = evenements.email_id)"
-                               " = ? COLLATE NOCASE", -1, &st, NULL) != SQLITE_OK)
+                               " = ?8 COLLATE NOCASE", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, maintenant);
-    sqlite3_bind_text(st, 2, uid, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, cle->uid, -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 3, id_email);
     sqlite3_bind_int64(st, 4, sequence_max);
-    sqlite3_bind_int64(st, 5, sequence_max);
-    sqlite3_bind_text(st, 6, expediteur, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 5, toute_serie ? 1 : 0);
+    sqlite3_bind_int(st, 6, cle->exception);
+    sqlite3_bind_int64(st, 7, cle->occurrence);
+    sqlite3_bind_text(st, 8, expediteur, -1, SQLITE_TRANSIENT);
     return executer_maj(bd, st, NULL);
 }
 
 static int inserer_evenement(sqlite3 *bd, int64_t id_email, const EnregistrementEvenement *ev,
                              int annule, int64_t maintenant)
 {
+    CleEvenement cle = cle_evenement(ev->uid, ev->exception, ev->occurrence);
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(bd, "INSERT INTO evenements (email_id, uid, titre, debut, fin, journee,"
-                               " lieu, type, priorite, source, sequence, annule, maj_le)"
-                               " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
+                               " lieu, type, priorite, source, sequence, annule, maj_le, exception,"
+                               " occurrence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, id_email);
     sqlite3_bind_text(st, 2, ev->uid ? ev->uid : "", -1, SQLITE_TRANSIENT);
@@ -649,18 +675,25 @@ static int inserer_evenement(sqlite3 *bd, int64_t id_email, const Enregistrement
     sqlite3_bind_int(st, 11, ev->sequence);
     sqlite3_bind_int(st, 12, annule ? 1 : 0);
     sqlite3_bind_int64(st, 13, maintenant);
+    sqlite3_bind_int(st, 14, cle.exception);
+    sqlite3_bind_int64(st, 15, cle.occurrence);
     return executer_insertion(bd, st);
 }
 
-/* UID déjà vu parmi les événements 0..i-1 de l'e-mail ? */
-static int uid_deja_vu(const EnregistrementEmail *e, size_t i)
+/* Clé (UID non vide, exception, occurrence) déjà vue parmi les événements 0..i-1 de l'e-mail ? */
+static int cle_deja_vue(const EnregistrementEmail *e, size_t i)
 {
-    const char *uid = e->evenements[i].uid;
-    if (uid == NULL || uid[0] == '\0')
+    const EnregistrementEvenement *ev = &e->evenements[i];
+    if (ev->uid == NULL || ev->uid[0] == '\0')
         return 0;
-    for (size_t j = 0; j < i; j++)
-        if (e->evenements[j].uid != NULL && strcmp(e->evenements[j].uid, uid) == 0)
+    CleEvenement c = cle_evenement(ev->uid, ev->exception, ev->occurrence);
+    for (size_t j = 0; j < i; j++) {
+        const EnregistrementEvenement *x = &e->evenements[j];
+        CleEvenement d = cle_evenement(x->uid, x->exception, x->occurrence);
+        if (d.uid != NULL && strcmp(d.uid, c.uid) == 0 && d.exception == c.exception
+            && d.occurrence == c.occurrence)
             return 1;
+    }
     return 0;
 }
 
@@ -671,23 +704,28 @@ static int enregistrer_evenements(sqlite3 *bd, int64_t id_email, const Enregistr
     int code = SM_OK;
     for (size_t i = 0; code == SM_OK && i < e->nb_evenements; i++) {
         const EnregistrementEvenement *ev = &e->evenements[i];
-        if (uid_deja_vu(e, i))
+        if (cle_deja_vue(e, i))
             continue;
+        CleEvenement cle = cle_evenement(ev->uid, ev->exception, ev->occurrence);
         int perime = 0;
         int suivi = ev->uid != NULL && ev->uid[0] != '\0' && strcmp(ev->source, "ics") == 0
                  && expediteur != NULL;
         if (suivi)
-            code = version_plus_recente(bd, id_email, expediteur, ev, &perime);
+            code = version_plus_recente(bd, id_email, expediteur, &cle, ev->sequence, &perime);
         if (code == SM_OK && suivi && !perime)
-            code = annuler_uid(bd, id_email, expediteur, ev->uid, ev->sequence < 0 ? 0 : ev->sequence,
+            code = annuler_cle(bd, id_email, expediteur, &cle, 0, ev->sequence < 0 ? 0 : ev->sequence,
                                maintenant);
         if (code == SM_OK)
             code = inserer_evenement(bd, id_email, ev, perime, maintenant);
     }
-    const char *const *annulations = e->annulations;
-    for (size_t i = 0; code == SM_OK && expediteur != NULL && i < e->nb_annulations; i++)
-        if (annulations[i] != NULL && annulations[i][0] != '\0')
-            code = annuler_uid(bd, id_email, expediteur, annulations[i], -1, maintenant);
+    for (size_t i = 0; code == SM_OK && expediteur != NULL && i < e->nb_annulations; i++) {
+        const AnnulationEvenement *an = &e->annulations[i];
+        if (an->uid == NULL || an->uid[0] == '\0')
+            continue;
+        CleEvenement cle = cle_evenement(an->uid, an->exception, an->occurrence);
+        /* Sans exception, toute la série ; sinon la seule occurrence visée. */
+        code = annuler_cle(bd, id_email, expediteur, &cle, !cle.exception, -1, maintenant);
+    }
     return code;
 }
 
@@ -828,7 +866,8 @@ static Priorite priorite_depuis_nom(const char *nom)
 }
 
 #define COLONNES_EVENEMENT \
-    "id, email_id, uid, titre, lieu, debut, fin, journee, type, priorite, source, sequence, annule"
+    "id, email_id, uid, titre, lieu, debut, fin, journee, type, priorite, source, sequence, annule," \
+    " exception, occurrence"
 
 static int lire_evenement(Arene *a, sqlite3_stmt *st, FicheEvenement *ev)
 {
@@ -845,6 +884,8 @@ static int lire_evenement(Arene *a, sqlite3_stmt *st, FicheEvenement *ev)
     ev->source = colonne(a, st, 10);
     ev->sequence = sqlite3_column_int(st, 11);
     ev->annule = sqlite3_column_int(st, 12) != 0;
+    ev->exception = sqlite3_column_int(st, 13) != 0;
+    ev->occurrence = sqlite3_column_int64(st, 14);
     return (ev->uid && ev->titre && ev->lieu && ev->source) ? SM_OK : SM_ERR_MEMOIRE;
 }
 

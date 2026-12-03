@@ -84,7 +84,7 @@ typedef struct {
     Arene                   *a;
     EnregistrementEvenement *evts;
     size_t                   nb, cap;
-    const char             **annulations;
+    AnnulationEvenement     *annulations;
     size_t                   nb_annulations, cap_annulations;
 } Agenda;
 
@@ -99,20 +99,24 @@ static int ajouter_evenement(Agenda *g, const EnregistrementEvenement *ev)
     return SM_OK;
 }
 
-static int ajouter_annulation(Agenda *g, const char *uid)
+/* Annulation de l'UID : de toute la série, ou de la seule occurrence visée (exception). */
+static int ajouter_annulation(Agenda *g, const char *uid, int exception, int64_t occurrence)
 {
     if (uid == NULL || uid[0] == '\0')
         return SM_OK;
-    for (size_t i = 0; i < g->nb_annulations; i++)
-        if (strcmp(g->annulations[i], uid) == 0)
+    AnnulationEvenement an = { uid, exception ? 1 : 0, exception ? occurrence : 0 };
+    for (size_t i = 0; i < g->nb_annulations; i++) {
+        const AnnulationEvenement *x = &g->annulations[i];
+        if (strcmp(x->uid, uid) == 0 && x->exception == an.exception && x->occurrence == an.occurrence)
             return SM_OK;
-    void *t = (void *)g->annulations;
+    }
+    void *t = g->annulations;
     int code = agrandir(g->a, &t, g->nb_annulations, &g->cap_annulations, sizeof *g->annulations,
                         ORCHESTRATEUR_ANNULATIONS_MAX);
     if (code != SM_OK)
         return code == SM_ERR_LIMITE ? SM_OK : code;
     g->annulations = t;
-    g->annulations[g->nb_annulations++] = uid;
+    g->annulations[g->nb_annulations++] = an;
     return SM_OK;
 }
 
@@ -238,7 +242,7 @@ static int lire_invitations(Arene *a, const Email *e, RapportSecurite *rs, Agend
         for (size_t i = 0; i < nb; i++) {
             const EvenementIcs *x = &evts[i];
             if (x->annule) {
-                code = ajouter_annulation(g, x->uid);
+                code = ajouter_annulation(g, x->uid, x->exception, x->occurrence);
             } else {
                 EnregistrementEvenement ev;
                 memset(&ev, 0, sizeof ev);
@@ -251,6 +255,8 @@ static int lire_invitations(Arene *a, const Email *e, RapportSecurite *rs, Agend
                 ev.type = x->type;
                 ev.source = "ics";
                 ev.sequence = x->sequence;
+                ev.exception = x->exception;
+                ev.occurrence = x->occurrence;
                 code = ajouter_evenement(g, &ev);
             }
             if (code != SM_OK)
