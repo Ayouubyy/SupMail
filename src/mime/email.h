@@ -58,7 +58,10 @@ typedef struct {
     char        *html;             /* corps HTML en UTF-8 (brut), NULL si absent */
     char        *texte_inclus;     /* texte des messages transférés (message/rfc822, décodés sur un
                                       niveau) : pour chacun, la ligne MIME_SEPARATEUR_TRANSFERE puis
-                                      son texte (ou son HTML converti) ; NULL s'il n'y en a pas */
+                                      son texte (ou son HTML converti) ; NULL s'il n'y en a pas.
+                                      Texte BRUT : un texte caché du HTML transféré y reste. Ce n'est
+                                      pas ce qui est enregistré : l'extrait vient du pare-feu
+                                      d'extraction (securite.h), qui relit les messages transférés. */
     PieceJointe *pieces;
     size_t       nb_pieces;
     int          profondeur_max;   /* nombre de multiparts imbriqués */

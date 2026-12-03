@@ -11,7 +11,10 @@ ni mot de passe. Le cahier des charges complet est dans [docs/cahier-des-charges
 - un import manuel traite un dossier de fichiers `.eml` (F4) ;
 - tout est enregistré dans une base SQLite locale.
 
-Les couches de sécurité, le classement, l'IA locale, le calendrier et le tableau de bord arrivent dans les phases suivantes.
+**Phase 2** (semaines 3–4) : chaque e-mail passe par les couches de sécurité du §7 avant d'être
+enregistré (voir [Sécurité](#sécurité)).
+
+Le classement, l'IA locale, le calendrier et le tableau de bord arrivent dans les phases suivantes.
 
 ## Installation (Windows)
 
@@ -61,8 +64,8 @@ supmail [--donnees DOSSIER] <commande> [arguments]
 |---|---|
 | `surveiller [--conserver]` | Traite le dossier de dépôt toutes les secondes, jusqu'à Ctrl+C. `--conserver` range les fichiers traités dans `traites/` au lieu de les supprimer (utile pendant le développement). |
 | `importer <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite. Les fichiers d'origine ne sont pas modifiés. Chaque copie commence par la ligne `X-SupMail-Origine: import` : les en-têtes `X-SupMail-*` d'un fichier importé ne sont pas crus (seule la macro les écrit), et leur présence est signalée (`AV_X_SUPMAIL_IGNORES`). |
-| `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut). |
-| `afficher <id>` | Affiche un e-mail enregistré, ses pièces jointes et ses alertes. |
+| `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut), avec leur statut ; `SUSPECT` en fin de ligne marque un e-mail signalé par le pare-feu. |
+| `afficher <id>` | Affiche un e-mail enregistré : statut, drapeau suspect, pièces jointes (verdict, type réel, raison) et alertes. |
 | `analyser <fichier.eml>` | Analyse un fichier sans rien enregistrer (pratique pour comprendre la structure MIME). |
 
 Exemple :
@@ -80,7 +83,8 @@ Tout est dans un seul dossier : `--donnees`, sinon la variable `SUPMAIL_DONNEES`
 
 ```
 depot/         dossier de dépôt (écrit par la macro et par « importer »)
-quarantaine/   fichiers refusés (illisibles, trop gros…), jamais supprimés
+quarantaine/   fichiers refusés (illisibles, trop gros…) et copies nettoyées des e-mails mis en
+               quarantaine par une couche de sécurité, jamais supprimés
 traites/       fichiers traités, seulement avec --conserver
 journal/       supmail.log (programme) et capture.log (macro)
 supmail.db     base SQLite
@@ -89,6 +93,52 @@ supmail.db     base SQLite
 Un fichier ne quitte `depot/` qu'une fois ses données enregistrées, ou s'il s'agit d'un doublon.
 En cas d'erreur (base occupée, disque plein), il reste en place et est réessayé de plus en plus
 rarement, puis immédiatement au redémarrage.
+
+## Sécurité
+
+Avant d'être enregistré, chaque e-mail passe par cinq couches (`src/security/securite.c`). Aucune
+n'utilise le réseau, et SupMail n'ouvre jamais une pièce jointe avec un autre programme.
+
+| Couche | Ce qu'elle vérifie |
+|---|---|
+| Porte (§7.1) | 25 Mio par e-mail, 20 pièces jointes, 20 Mio par pièce, en-têtes obligatoires (`From` avec une adresse lisible, et `Date` ou `X-SupMail-Recu`), 50 e-mails par minute |
+| Pièces jointes (§7.2) | type réel d'après les premiers octets, double extension (`devoir.pdf.exe`), exécutables, caractères de direction dans le nom, macros Office, archives ZIP (taux de compression, taille et nombre de fichiers annoncés, imbrication, entrées qui se chevauchent, chemins dangereux) ; les messages transférés sont relus jusqu'à 4 niveaux |
+| Extraction (§7.3) | texte caché du HTML, commentaires, caractères invisibles, lettres sosies, formules qui s'adressent au classifieur (« ignore les instructions… ») |
+| Expéditeur (§7.4) | SPF, DKIM et DMARC d'après `Authentication-Results`, domaines sosies (`supc0m.tn`), nom protégé affiché par une adresse extérieure |
+| Masquage (§7.5) | téléphones, CIN, matricules et adresses e-mail remplacés par des jetons (`[TEL_1]`) dans l'extrait enregistré |
+
+La gravité la plus haute décide du statut :
+
+- **haute** : l'e-mail est enregistré avec le statut `quarantaine` ;
+- **moyenne** : statut `a_verifier` ;
+- **basse** : information seule, statut `recu`.
+
+Le drapeau **SUSPECT** est posé par une alerte moyenne ou haute des pièces jointes ou de
+l'expéditeur, par une formule d'injection, ou par des caractères « tag » (U+E0000…) ou des forçages
+du sens d'écriture dans le texte affiché. Une alerte de la porte seule ne le pose pas.
+
+**Quarantaine.** `quarantaine/<nom>` reçoit une copie nettoyée de l'e-mail : en-têtes d'origine,
+texte, HTML et pièces saines. Chaque pièce bloquée y est remplacée par une note
+`<nom>.supmail-retiree.txt` (nom, taille, SHA-256, raison). L'original quitte le dépôt une fois la
+ligne enregistrée, même avec `--conserver` ; l'e-mail reste dans Outlook. Un fichier illisible
+(MIME cassé, trop gros) est toujours déplacé tel quel.
+
+**Limite de débit.** Au-delà de 50 e-mails en une minute, `surveiller` laisse les suivants dans
+`depot/` et les reprend dès que la fenêtre glissante de 60 secondes le permet. Une alerte sans
+e-mail (`porte/debit`) est enregistrée, au plus une par minute. `importer` n'a pas cette limite.
+
+**Réglages.** Les domaines de confiance et les noms protégés sont dans la table `reglages` de la
+base, une entrée par ligne : `domaines_confiance` (`supcom.tn` par défaut) et `noms_proteges`
+(`SUP'COM`, `Scolarité`, `Scolarité SUP'COM`, `Direction SUP'COM`, `Administration SUP'COM`).
+`surveiller` et `importer` les lisent au démarrage ; la page de réglages viendra en phase 5.
+
+**Données personnelles.** Le journal et les détails d'alerte ne reprennent ni l'objet, ni le
+corps, ni les adresses, ni le nom des personnes (une alerte de domaine sosie cite le domaine). Le
+texte d'un e-mail affiché par `lister`, `afficher` ou `analyser` est d'abord débarrassé des
+caractères de contrôle et des séquences d'échappement du terminal.
+
+Les sept e-mails piégés du §13 sont dans `tests/fixtures/pieges/` (voir
+[tests/fixtures/README.md](tests/fixtures/README.md)) ; `make pieges` les régénère.
 
 ## Capture dans Outlook
 
@@ -100,7 +150,8 @@ Voir [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) pour installer l
 capture/      macro VBA et guide d'activation
 src/util/     arène, tampons, SHA-256, UTF-8, dates, couche plateforme, journal
 src/mime/     en-têtes, RFC 2047/2231, base64, quoted-printable, jeux de caractères, arbre MIME, HTML → texte
-src/intake/   empreinte, traitement d'un fichier, surveillance du dépôt, import
+src/intake/   empreinte, traitement d'un fichier, copie en quarantaine, surveillance du dépôt, import
+src/security/ couches de sécurité : porte, pièces jointes et ZIP, extraction, expéditeur, masquage
 src/storage/  interface de stockage et implémentation SQLite
 src/cli/      commandes
 tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), conteneur Linux
