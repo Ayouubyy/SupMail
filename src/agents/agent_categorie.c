@@ -82,10 +82,7 @@ int agent_categorie(const ContexteIa *ctx, Arene *a, const PromptEntree *entree,
     case IA_ISSUE_REJETEE:
         /* §7.6 : le résultat des règles, à vérifier, et une alerte (jamais d'extrait). */
         out->a_verifier = 1;
-        if (alertes != NULL &&
-            alertes_ajouter(alertes, AGENT_COUCHE_GARDE_FOU, AGENT_REGLE_IA_REJET, GRAV_MOYENNE,
-                            "agent %s : %s", prompt_agent_nom(AGENT_IA_CATEGORIE),
-                            garde_motif_nom(out->demande.motif)) != SM_OK)
+        if (ia_alerte_rejet(alertes, AGENT_IA_CATEGORIE, out->demande.motif) != SM_OK)
             return SM_ERR_MEMOIRE;
         break;
     case IA_ISSUE_SANS_IA:

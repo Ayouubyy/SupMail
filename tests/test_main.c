@@ -47,6 +47,7 @@ void suite_garde_fou(void);
 void suite_prompt(void);
 void suite_contexte_ia(void);
 void suite_agent_categorie(void);
+void suite_agent_evenements(void);
 
 int main(int argc, char **argv)
 {
@@ -96,6 +97,7 @@ int main(int argc, char **argv)
     suite_prompt();
     suite_contexte_ia();
     suite_agent_categorie();
+    suite_agent_evenements();
 
     return mt_resume();
 }

@@ -20,9 +20,6 @@
 #include "security/rapport.h"
 #include "util/arene.h"
 
-#define AGENT_COUCHE_GARDE_FOU "garde_fou"   /* couche des alertes ia_rejet */
-#define AGENT_REGLE_IA_REJET   "ia_rejet"
-
 typedef struct {
     Classification   classification;  /* réponse de l'IA acceptée, sinon le résultat des règles */
     SourceClassement source;          /* SOURCE_IA : réponse de l'IA acceptée (appel ou cache) */

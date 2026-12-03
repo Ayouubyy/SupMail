@@ -18,6 +18,7 @@
 #include "agents/garde_fou.h"
 #include "agents/prompt.h"
 #include "ai_client/client_ia.h"
+#include "security/rapport.h"
 #include "util/arene.h"
 
 /*
@@ -122,5 +123,16 @@ typedef int (*GardeIa)(void *contexte, const char *reponse, size_t n, GardeMotif
  */
 int ia_demander(const ContexteIa *ctx, Arene *a, AgentIA agent, const PromptEntree *e,
                 int tentatives, GardeIa garde, void *contexte_garde, DemandeIa *out);
+
+/* Alerte ia_rejet (§7.6) : réponses de l'IA rejetées deux fois par le garde-fou. */
+#define AGENT_COUCHE_GARDE_FOU "garde_fou"   /* couche des alertes ia_rejet */
+#define AGENT_REGLE_IA_REJET   "ia_rejet"
+
+/*
+ * Ajoute à alertes (NULL : rien) l'alerte ia_rejet de l'agent : couche garde_fou, gravité
+ * moyenne, détail « agent <nom> : <motif> » (garde_motif_nom), jamais un extrait de la réponse
+ * (elle peut citer l'e-mail). SM_OK ou SM_ERR_MEMOIRE.
+ */
+int ia_alerte_rejet(ListeAlertes *alertes, AgentIA agent, GardeMotif motif);
 
 #endif

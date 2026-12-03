@@ -17,6 +17,15 @@ const char *source_classement_nom(SourceClassement s)
     return s == SOURCE_IA ? "ia" : "regle";
 }
 
+int ia_alerte_rejet(ListeAlertes *alertes, AgentIA agent, GardeMotif motif)
+{
+    if (alertes == NULL)
+        return SM_OK;
+    const char *nom = prompt_agent_nom(agent);
+    return alertes_ajouter(alertes, AGENT_COUCHE_GARDE_FOU, AGENT_REGLE_IA_REJET, GRAV_MOYENNE,
+                           "agent %s : %s", nom != NULL ? nom : "inconnu", garde_motif_nom(motif));
+}
+
 /* Réponse du cache pour cle, si elle existe et tient dans la taille d'une réponse. */
 static char *cache_lire(const CacheIa *cache, const char *cle, Arene *a)
 {
