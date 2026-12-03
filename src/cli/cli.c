@@ -4,12 +4,15 @@
 #include "intake/traitement.h"
 #include "mime/avertissements.h"
 #include "mime/email.h"
+#include "security/securite.h"
 #include "storage/stockage.h"
+#include "util/arene.h"
 #include "util/chaine.h"
 #include "util/erreurs.h"
 #include "util/journal.h"
 #include "util/plateforme.h"
 #include "util/temps.h"
+#include "util/terminal.h"
 #include "util/utf8.h"
 
 #include <signal.h>
@@ -84,6 +87,24 @@ static int ouvrir(const char *donnees, Stockage **s, FILE *erreurs)
     free(bd);
     if (code != SM_OK) {
         fprintf(erreurs, "Erreur : impossible d'ouvrir la base de donn\xC3\xA9" "es (%s).\n", sm_code_texte(code));
+        return 1;
+    }
+    return 0;
+}
+
+/* Seuils de sécurité : valeurs du cahier des charges, listes de l'expéditeur (domaines de
+ * confiance, noms protégés) lues dans la table reglages. Tout vit dans l'arène a. */
+static int charger_securite(Stockage *s, Arene *a, ConfigSecurite *c, FILE *erreurs)
+{
+    securite_config_defaut(c);
+    char *domaines = NULL, *noms = NULL;
+    int code = a != NULL ? stockage_lire_reglage(s, "domaines_confiance", a, &domaines) : SM_ERR_MEMOIRE;
+    if (code == SM_OK || code == SM_ERR_INTROUVABLE)
+        code = stockage_lire_reglage(s, "noms_proteges", a, &noms);
+    if (code == SM_OK || code == SM_ERR_INTROUVABLE)
+        code = securite_config_listes(c, a, domaines, noms);   /* NULL : liste par défaut */
+    if (code != SM_OK) {
+        fprintf(erreurs, "Erreur : lecture des r\xC3\xA9glages impossible (%s).\n", sm_code_texte(code));
         return 1;
     }
     return 0;
@@ -168,10 +189,20 @@ static int cmd_surveiller(const char *donnees, int conserver, FILE *sortie, FILE
         pf_verrou_rendre(v);
         return 1;
     }
+    Arene *a = arene_creer(0);
+    ConfigSecurite cfg;
+    if (charger_securite(s, a, &cfg, erreurs) != 0) {
+        arene_liberer(a);
+        stockage_fermer(s);
+        pf_verrou_rendre(v);
+        return 1;
+    }
     ouvrir_journal(donnees);
     ContexteIntake ctx;
     intake_contexte_defaut(&ctx, donnees, s);
     ctx.conserver = conserver;
+    ctx.securite = &cfg;   /* limite de débit comprise (§7.1) */
+    ctx.taille_max = cfg.taille_email_max;
     char *depot = pf_joindre(donnees, "depot");
     fprintf(sortie, "Surveillance de %s \xE2\x80\x94 Ctrl+C pour arr\xC3\xAAter.\n", depot ? depot : donnees);
     fflush(sortie);
@@ -182,6 +213,7 @@ static int cmd_surveiller(const char *donnees, int conserver, FILE *sortie, FILE
     signal(SIGINT, SIG_DFL);
     fputs("Surveillance arr\xC3\xAAt\xC3\xA9" "e.\n", sortie);
     journal_fermer();
+    arene_liberer(a);
     stockage_fermer(s);
     pf_verrou_rendre(v);
     return 0;
@@ -245,9 +277,23 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
         pf_verrou_rendre(v);
         return 1;
     }
+    Arene *a = arene_creer(0);
+    ConfigSecurite cfg;
+    if (charger_securite(s, a, &cfg, erreurs) != 0) {
+        arene_liberer(a);
+        pf_liste_liberer(&crees);
+        stockage_fermer(s);
+        pf_verrou_rendre(v);
+        return 1;
+    }
+    /* Pas de limite de débit : l'utilisateur importe ses propres fichiers (§7.1 vise ce qui
+     * arrive tout seul dans le dépôt). */
+    cfg.debit_max = 0;
     ouvrir_journal(donnees);
     ContexteIntake ctx;
     intake_contexte_defaut(&ctx, donnees, s);
+    ctx.securite = &cfg;
+    ctx.taille_max = cfg.taille_email_max;
     /* Seuls les fichiers que nous venons de copier (complets) sont traités tout de suite ;
      * un fichier posé à la main dans depot/ attend d'être stable, comme avec « surveiller ». */
     EtatPasses *etat = intake_etat_creer();
@@ -261,6 +307,7 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
         code = intake_passe(&ctx, etat, &st);
     intake_etat_liberer(etat);
     journal_fermer();
+    arene_liberer(a);
     stockage_fermer(s);
     pf_verrou_rendre(v);
     if (code != SM_OK) {
@@ -273,6 +320,14 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
 }
 
 /* ---- lister ---- */
+
+/* Texte venu d'un e-mail (ou de la base), prêt pour le terminal : contrôles et séquences
+ * d'échappement remplacés (util/terminal.h). Mémoire insuffisante : "?" plutôt que le texte brut. */
+static const char *ecran(Arene *a, const char *s, unsigned options)
+{
+    const char *t = terminal_texte(a, s, options);
+    return t != NULL ? t : "?";
+}
 
 static int cmd_lister(const char *donnees, int n, FILE *sortie, FILE *erreurs)
 {
@@ -291,10 +346,11 @@ static int cmd_lister(const char *donnees, int n, FILE *sortie, FILE *erreurs)
     for (size_t i = 0; code == SM_OK && i < nb; i++) {
         char date[17];
         temps_local_court(r[i].date_reception, date);
-        size_t lg = utf8_couper(r[i].objet, OBJET_POINTS_MAX);
-        fprintf(sortie, "#%lld  %s  %s  %.*s  [%s]  PJ:%d\n", (long long)r[i].id, date,
-                r[i].expediteur[0] ? r[i].expediteur : "(inconnu)", (int)lg, r[i].objet, r[i].statut,
-                r[i].nb_pieces);
+        const char *objet = ecran(a, r[i].objet, 0);
+        size_t lg = utf8_couper(objet, OBJET_POINTS_MAX);
+        fprintf(sortie, "#%lld  %s  %s  %.*s  [%s]  PJ:%d%s\n", (long long)r[i].id, date,
+                r[i].expediteur[0] ? ecran(a, r[i].expediteur, 0) : "(inconnu)", (int)lg, objet,
+                ecran(a, r[i].statut, 0), r[i].nb_pieces, r[i].suspect ? "  SUSPECT" : "");
     }
     arene_liberer(a);
     stockage_fermer(s);
@@ -339,28 +395,38 @@ static int cmd_afficher(const char *donnees, long long id, FILE *sortie, FILE *e
 
     fprintf(sortie, "Identifiant : %lld\n", (long long)f->id);
     if (f->expediteur_nom[0] != '\0')
-        fprintf(sortie, "Exp\xC3\xA9" "diteur : %s <%s>\n", f->expediteur_nom, f->expediteur);
+        fprintf(sortie, "Exp\xC3\xA9" "diteur : %s <%s>\n", ecran(a, f->expediteur_nom, 0),
+                ecran(a, f->expediteur, 0));
     else
-        fprintf(sortie, "Exp\xC3\xA9" "diteur : %s\n", f->expediteur[0] ? f->expediteur : "(inconnu)");
-    fprintf(sortie, "Objet : %s\n", f->objet);
+        fprintf(sortie, "Exp\xC3\xA9" "diteur : %s\n",
+                f->expediteur[0] ? ecran(a, f->expediteur, 0) : "(inconnu)");
+    fprintf(sortie, "Objet : %s\n", ecran(a, f->objet, 0));
     fprintf(sortie, "Envoy\xC3\xA9 le : %s\n", envoye);
     fprintf(sortie, "Re\xC3\xA7u le : %s\n", recu);
-    fprintf(sortie, "Statut : %s\n", f->statut);
+    fprintf(sortie, "Statut : %s\n", ecran(a, f->statut, 0));
+    fprintf(sortie, "Suspect : %s\n", f->suspect ? "oui" : "non");
     fprintf(sortie, "Avertissements : %s\n", av.donnees);
     fputs("Pi\xC3\xA8" "ces jointes :\n", sortie);
     if (f->nb_pieces == 0)
         fputs("  (aucune)\n", sortie);
-    for (size_t i = 0; i < f->nb_pieces; i++)
-        fprintf(sortie, "  - %s (%s, %lld octets) [%s]\n", f->pieces[i].nom,
-                f->pieces[i].type_declare[0] ? f->pieces[i].type_declare : "type inconnu",
-                (long long)f->pieces[i].taille, f->pieces[i].verdict);
+    for (size_t i = 0; i < f->nb_pieces; i++) {
+        const FichePiece *p = &f->pieces[i];
+        fprintf(sortie, "  - %s (%s, %lld octets) [%s]\n", ecran(a, p->nom, 0),
+                p->type_declare[0] ? ecran(a, p->type_declare, 0) : "type inconnu", (long long)p->taille,
+                ecran(a, p->verdict, 0));
+        if (p->type_reel[0] != '\0')
+            fprintf(sortie, "      type r\xC3\xA9" "el : %s\n", ecran(a, p->type_reel, 0));
+        if (p->raison[0] != '\0')
+            fprintf(sortie, "      raison : %s\n", ecran(a, p->raison, 0));
+    }
     fputs("Alertes :\n", sortie);
     if (f->nb_alertes == 0)
         fputs("  (aucune)\n", sortie);
     for (size_t i = 0; i < f->nb_alertes; i++)
-        fprintf(sortie, "  - %s/%s (%s) %s\n", f->alertes[i].couche, f->alertes[i].regle,
-                f->alertes[i].gravite, f->alertes[i].detail);
-    fprintf(sortie, "Extrait :\n%s\n", f->extrait);
+        fprintf(sortie, "  - %s/%s (%s) %s\n", ecran(a, f->alertes[i].couche, 0),
+                ecran(a, f->alertes[i].regle, 0), ecran(a, f->alertes[i].gravite, 0),
+                ecran(a, f->alertes[i].detail, 0));
+    fprintf(sortie, "Extrait :\n%s\n", ecran(a, f->extrait, TERMINAL_LIGNES));
     chaine_liberer(&av);
     arene_liberer(a);
     return 0;
@@ -383,7 +449,13 @@ static int cmd_analyser(const char *fichier, FILE *sortie, FILE *erreurs)
     Chaine resume;
     chaine_init(&resume);
     email_resumer(e, code, &resume);
-    fputs(resume.donnees, sortie);
+    Chaine propre;
+    chaine_init(&propre);
+    if (terminal_nettoyer(&propre, resume.donnees, resume.taille, TERMINAL_LIGNES) == SM_OK)
+        fputs(propre.donnees, sortie);
+    else
+        fputs("Erreur : m\xC3\xA9moire insuffisante.\n", erreurs);
+    chaine_liberer(&propre);
     fprintf(sortie, "entetes: %zu\n", e ? e->entetes.nb : (size_t)0);
     chaine_liberer(&resume);
     email_liberer(e);

@@ -470,13 +470,11 @@ static void test_securite_messages_imbriques(void)
         VERIFIER_EGAL_ENTIER(alerte(&k, "pj", "double_extension"), GRAV_HAUTE);
         VERIFIER_EGAL_ENTIER(alerte(&k, "pj", "message_trop_imbrique"), 0);
         VERIFIER_EGAL_TEXTE(k.r.statut, "quarantaine");
-        if (k.r.verdicts != NULL)
-            for (size_t i = 0; i < k.e->nb_pieces; i++)
-                if (k.r.verdicts != NULL) {
-                    VERIFIER_EGAL_ENTIER(k.r.verdicts[i].verdict, VERDICT_BLOQUE);
-                    VERIFIER(utf8_valide(k.r.verdicts[i].raison));
-                    VERIFIER(strstr(k.r.verdicts[i].raison, "message transf") != NULL);
-                }
+        for (size_t i = 0; k.r.verdicts != NULL && i < k.e->nb_pieces; i++) {
+            VERIFIER_EGAL_ENTIER(k.r.verdicts[i].verdict, VERDICT_BLOQUE);
+            VERIFIER(utf8_valide(k.r.verdicts[i].raison));
+            VERIFIER(strstr(k.r.verdicts[i].raison, "message transf") != NULL);
+        }
         cas_liberer(&k);
         chaine_liberer(&fwd);
     }
