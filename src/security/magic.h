@@ -1,0 +1,22 @@
+/*
+ * magic.h — type réel d'un fichier d'après ses premiers octets (« magic bytes », §7.2, §12).
+ *
+ * Le nom et le type MIME annoncés ne sont jamais crus : seul le contenu compte. La
+ * table des signatures est écrite à la main ; aucune lecture ne dépasse n octets.
+ */
+#ifndef SUPMAIL_MAGIC_H
+#define SUPMAIL_MAGIC_H
+
+#include <stddef.h>
+
+/*
+ * Renvoie une chaîne statique :
+ *   "pdf", "png", "jpeg", "gif", "bmp", "zip" (y compris docx, xlsx, pptx, odt, jar…),
+ *   "ole" (conteneur OLE2/CFB : doc, xls, ppt, msg…), "exe" (MZ), "elf", "rtf", "ics",
+ *   "html", "texte", "rar", "7z", "gz", "iso", "cab", ou "inconnu" (n == 0 compris).
+ * "texte" : pas de caractère de contrôle (hors tabulation et fins de ligne) dans les
+ * 4 premiers Kio, ou marque d'ordre UTF-16.
+ */
+const char *magic_type_reel(const unsigned char *d, size_t n);
+
+#endif
