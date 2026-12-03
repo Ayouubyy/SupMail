@@ -191,15 +191,27 @@ static void test_masquage_robustesse(void)
 
     /* Revue : dans une longue suite « matricule-matricule-… », chaque « matricule » est un
      * mot-clé suivi d'un code ; relire toute la suite à chaque fois rendait le masquage
-     * quadratique (des heures pour un e-mail de 25 Mo). 1 Mo doit passer bien sous la seconde. */
+     * quadratique (des heures pour un e-mail de 25 Mo). Le temps est comparé à celui d'un texte
+     * ordinaire de même taille, mesuré dans le même processus : la vitesse de la machine (ou de
+     * Valgrind) s'annule. Linéaire, le rapport reste petit ; quadratique, il dépasse le millier. */
     chaine_vider(&c);
     chaine_ajouter_texte(&c, "matricule ");
     for (int i = 0; i < 100000; i++)
         chaine_ajouter_texte(&c, "matricule-");
+    Chaine ordinaire = { 0 };
+    for (int i = 0; i < 100001; i++)
+        chaine_ajouter_texte(&ordinaire, "cours tp ");
     clock_t debut = clock();
+    VERIFIER(masquer(a, ordinaire.donnees, NULL) != NULL);
+    double reference = (double)(clock() - debut) / CLOCKS_PER_SEC;
+    debut = clock();
     VERIFIER(masquer(a, c.donnees, NULL) != NULL);
     double secondes = (double)(clock() - debut) / CLOCKS_PER_SEC;
-    VERIFIER(secondes < 0.5);
+    char message[128];
+    snprintf(message, sizeof message, "suite de matricules : %.3f s, texte ordinaire : %.3f s",
+             secondes, reference);
+    mt_verifier(secondes <= 20 * reference + 0.1, message, __FILE__, __LINE__);
+    chaine_liberer(&ordinaire);
 
     chaine_liberer(&c);
     arene_liberer(a);
