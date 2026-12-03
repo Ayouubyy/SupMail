@@ -22,6 +22,8 @@
 #define GARDES_MAX      128    /* jetons gardés pour un titre */
 #define RETRAITS_MAX    4      /* mots de liaison retirés devant une expression ôtée */
 #define COMPLETIONS_MAX 32     /* répétitions d'une date examinées pour compléter lieu et titre */
+#define JETON_MAX       1024   /* octets parcourus au plus par une lecture de jeton (voir lire) */
+#define BARRIERE        0x110000u   /* « signe » hors Unicode : blancs trop longs, invisible */
 
 /* ---- Lecture en jetons ---- */
 
@@ -92,15 +94,36 @@ static int replier(uint32_t c)
     return 0;
 }
 
-/* Lit le jeton qui commence après les blancs à partir de pos. */
+/* Le caractère qui se termine juste avant pos (pos > 0) est-il une lettre ? */
+static int lettre_avant(const Texte *x, size_t pos)
+{
+    size_t p = pos - 1, lg;
+    while (p > 0 && pos - p < 4 && ((unsigned char)x->t[p] & 0xC0) == 0x80)
+        p--;
+    uint32_t c = point_code(x, p, &lg);
+    return p + lg == pos && replier(c) != 0;
+}
+
+/* Lit le jeton qui commence après les blancs à partir de pos. Une lecture parcourt au plus
+ * JETON_MAX octets : un mot ou un nombre plus long est découpé en morceaux, dont les suivants
+ * (collés à une lettre ou à un chiffre) ne valent rien (mot vide, nombre de 99 chiffres) ; une
+ * suite de blancs plus longue rend une BARRIERE. Chaque regard en avant coûte donc O(JETON_MAX),
+ * même devant un mot de 25 Mo. */
 static void lire(const Texte *x, size_t pos, Jeton *j)
 {
     memset(j, 0, sizeof *j);
-    size_t lg;
+    size_t lg, depart = pos;
     while (pos < x->n) {
         uint32_t c = point_code(x, pos, &lg);
         if (!est_blanc(c))
             break;
+        if (pos - depart >= JETON_MAX) {
+            j->type = J_SIGNE;
+            j->signe = BARRIERE;
+            j->debut = pos;
+            j->fin = pos + lg;
+            return;
+        }
         j->blanc = 1;
         if (c == '\n' && j->lignes < 2)
             j->lignes++;
@@ -111,22 +134,29 @@ static void lire(const Texte *x, size_t pos, Jeton *j)
         j->type = J_FIN;
         return;
     }
+    size_t debut = pos;
     uint32_t c = point_code(x, pos, &lg);
     if (c >= '0' && c <= '9') {
         j->type = J_NOMBRE;
-        while (pos < x->n && x->t[pos] >= '0' && x->t[pos] <= '9') {
+        while (pos < x->n && pos - debut < JETON_MAX && x->t[pos] >= '0' && x->t[pos] <= '9') {
             if (j->valeur < 1000000)
                 j->valeur = j->valeur * 10 + (x->t[pos] - '0');
             if (j->chiffres < 99)
                 j->chiffres++;
             pos++;
         }
+        if (debut > 0 && x->t[debut - 1] >= '0' && x->t[debut - 1] <= '9') {   /* morceau suivant */
+            j->valeur = 1000000;
+            j->chiffres = 99;
+        }
     } else if (replier(c) != 0) {
         j->type = J_MOT;
         j->majuscule = (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7);
         size_t n = 0;
-        int trop_long = 0;
-        while (pos < x->n) {
+        int trop_long = debut > 0 && !j->blanc && lettre_avant(x, debut);   /* morceau suivant */
+        if (trop_long)
+            j->majuscule = 0;
+        while (pos < x->n && pos - debut < JETON_MAX) {
             int r = replier(point_code(x, pos, &lg));
             if (r == 0)
                 break;
@@ -197,7 +227,8 @@ static int invisible(const Jeton *j)
     if (j->type != J_SIGNE)
         return 0;
     uint32_t c = j->signe;
-    return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD || c == 0xFFFD || c == 0x061C
+    return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD || c == 0xFFFD || c == BARRIERE
+        || c == 0x061C
         || c == 0x180E || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069)
         || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xFFF9 && c <= 0xFFFB)
         || (c >= 0xE0000 && c <= 0xE007F);
@@ -1358,13 +1389,16 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
     Sortie s = { &x, (maintenant + DECALAGE_TUNIS) / 86400, out, nb, 0 };
     Jeton prec[2], j;
     size_t examinee = 0, saut;
+    int attente = 0;   /* un saut de ligne a été lu dans des blancs coupés par une BARRIERE */
     memset(prec, 0, sizeof prec);
     lire(&x, 0, &j);
     while (j.type != J_FIN && *nb < max) {
         /* Début de ligne (prec[0] n'est vide qu'au premier jeton et après une partie citée) : le
            message cité est sauté. Aucune expression ne lit « > » ni une étiquette suivie de « : »,
            donc aucune ne commence avant et ne déborde dans une ligne citée. */
-        if ((j.lignes > 0 || prec[0].type == J_FIN) && ligne_citee(&x, &j, &examinee, &saut)) {
+        int debut_ligne = j.lignes > 0 || prec[0].type == J_FIN || attente;
+        attente = debut_ligne && est_signe(&j, BARRIERE);
+        if (debut_ligne && !attente && ligne_citee(&x, &j, &examinee, &saut)) {
             memset(prec, 0, sizeof prec);
             lire(&x, saut, &j);
             continue;

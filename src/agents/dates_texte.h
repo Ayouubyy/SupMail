@@ -9,8 +9,8 @@
  *     « 5/12 » seul (une fraction ?) n'est retenu qu'avec un article, un jour de la semaine,
  *     un mot comme « avant » (même suivi de « : » : « Date limite : 5/12 ») ou une heure ;
  *   - « du 3 au 5 décembre », « du lundi 7 au vendredi 11 décembre », « les 12-13 décembre »
- *     (tiret collé) : journées entières, la fin
- *     est le lendemain du dernier jour (une heure éventuelle est ignorée) ;
+ *     (tiret collé) : journées entières, la fin est le lendemain du dernier jour (une heure
+ *     éventuelle est ignorée) ;
  *   - « aujourd'hui », « demain », « après-demain », « ce vendredi » (aujourd'hui compris),
  *     « mardi prochain » (le prochain mardi après aujourd'hui) ; « de demain » (« les métiers
  *     de demain ») n'est retenu que si une heure suit, ou après « à partir », « à compter » ou
@@ -39,7 +39,8 @@
  *
  * Le texte peut être hostile : octets UTF-8 invalides ignorés, aucune allocation, coût linéaire
  * en la taille du texte (le titre et le lieu ne regardent que quelques centaines d'octets autour
- * de chaque date).
+ * de chaque date ; un mot, un nombre ou des blancs de plus de 1 Ko sont lus par morceaux et
+ * séparent les expressions, si bien qu'aucun regard en avant ne parcourt un mot géant).
  */
 #ifndef SUPMAIL_DATES_TEXTE_H
 #define SUPMAIL_DATES_TEXTE_H

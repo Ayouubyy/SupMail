@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define NB_MAX 16
 
@@ -744,6 +745,50 @@ static void test_dates_texte_lignes_tres_longues(void)
     }
 }
 
+/* Durée (temps processeur, secondes) d'une extraction ; *nb reçoit le nombre de dates. */
+static double duree_extraction(const char *t, size_t *nb)
+{
+    DateTexte d[NB_MAX];
+    clock_t c0 = clock();
+    int code = dates_texte_extraire(t, JEU3, d, NB_MAX, nb);
+    double s = (double)(clock() - c0) / CLOCKS_PER_SEC;
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    VERIFIER(resultat_sain(t, d, *nb, NB_MAX));
+    return s;
+}
+
+/* Revue p4-dates : des dates serrées devant un mot géant ne le relisent pas chacune en entier
+   (25 Mo derrière 48 dates prenaient plus de 30 s). Le temps est comparé à celui du mot seul,
+   mesuré dans le même processus : la vitesse de la machine (ou de Valgrind) s'annule. */
+static void test_dates_texte_cout_borne(void)
+{
+    const size_t GEANT = (size_t)1 << 20;
+    const char *const REMPLISSAGES[] = { "a", "7", " " };
+    for (size_t r = 0; r < sizeof REMPLISSAGES / sizeof REMPLISSAGES[0]; r++) {
+        char *t = malloc(GEANT + 512);
+        VERIFIER(t != NULL);
+        if (t == NULL)
+            return;
+        size_t n = 0;
+        for (int i = 0; i < 33; i++)   /* répétitions : chacune complète la première */
+            n += (size_t)snprintf(t + n, 512 - n, "05/12 ");
+        for (int jour = 6; jour < 21; jour++)
+            n += (size_t)snprintf(t + n, 512 - n, "%02d/12 ", jour);
+        memset(t + n, REMPLISSAGES[r][0], GEANT);
+        t[n + GEANT] = '\0';
+        size_t nb_dense = 0, nb_seul = 0;
+        double dense = duree_extraction(t, &nb_dense);
+        double seul = duree_extraction(t + n, &nb_seul);
+        char message[160];
+        snprintf(message, sizeof message, "remplissage '%s' : %.3f s avec les dates, %.3f s seul",
+                 REMPLISSAGES[r], dense, seul);
+        mt_verifier(dense <= 10 * seul + 0.05, message, __FILE__, __LINE__);
+        VERIFIER_EGAL_ENTIER(nb_dense, 16);
+        VERIFIER_EGAL_ENTIER(nb_seul, 0);
+        free(t);
+    }
+}
+
 void suite_dates_texte(void)
 {
     LANCER(test_dates_texte_exemples_cahier);
@@ -765,4 +810,5 @@ void suite_dates_texte(void)
     LANCER(test_dates_texte_octets_aleatoires);
     LANCER(test_dates_texte_salade_de_mots);
     LANCER(test_dates_texte_lignes_tres_longues);
+    LANCER(test_dates_texte_cout_borne);
 }
