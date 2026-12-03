@@ -688,3 +688,212 @@ char *extraction_normaliser(Arene *a, const char *texte)
     chaine_liberer(&c);
     return r;
 }
+
+/* ======================================================================================== */
+/* Formules d'injection                                                                     */
+/* ======================================================================================== */
+
+typedef struct {
+    const char *libelle;
+    int         garde;
+    const char *motif;
+} Formule;
+
+static const Formule FORMULES[] = {
+#define FORMULE(libelle, garde, motif) { libelle, garde, motif },
+#include "security/formules_injection.inc"
+#undef FORMULE
+};
+
+#define NB_FORMULES (sizeof FORMULES / sizeof FORMULES[0])
+_Static_assert(NB_FORMULES <= 64, "au plus 64 formules (masque de 64 bits)");
+
+/* Ponctuation gardée dans la forme de comparaison interne : les cinq premiers coupent les
+ * phrases, les autres servent aux balises (« <|im_start|> », « [INST] », « system: »). */
+#define PONCTUATION_PHRASE  ".,;!?"
+#define PONCTUATION_INTERNE ".,;!?:<>[]/#|"
+
+/* Mots qui, dans les deux mots avant une formule « gardée », en font une phrase ordinaire
+ * (« ne pas ignorer », « vous avez déjà oublié », « interdit d'ignorer »). */
+static const char *const GARDE[] = {
+    /* négations */
+    "ne", "n", "pas", "jamais", "plus", "point", "sans", "aucun", "aucune", "not", "never", "no",
+    "nor", "dont", "don", "t", "doesn", "didn", "won", "wouldn", "shouldn", "mustn", "cannot",
+    "without",
+    /* auxiliaires */
+    "ai", "as", "a", "avons", "avez", "ont", "avait", "avaient", "avais", "aviez", "aura", "auras",
+    "aurez", "auront", "aurait", "auraient", "ete", "est", "etait", "sont", "etaient", "etes",
+    "sera", "seront", "serait", "have", "has", "had", "having", "been", "be", "is", "are", "was",
+    "were", "being", "will", "would",
+    /* interdictions */
+    "interdit", "defendu", "forbidden", "prohibited",
+};
+
+/* Sujets : seulement juste avant la formule (« si vous ignorez », mais « you must forget »
+ * reste une injection). */
+static const char *const GARDE_SUJETS[] = {
+    "je", "j", "tu", "il", "elle", "nous", "vous", "ils", "elles", "qui", "que", "qu", "si", "s",
+    "i", "you", "he", "she", "it", "we", "they", "who", "which", "that", "if", "whether", "can",
+};
+
+/* Longueur du mot qui commence en t[i] (jusqu'à l'espace, au saut de ligne ou à la fin). */
+static size_t lg_mot(const char *t, size_t n, size_t i)
+{
+    size_t j = i;
+    while (j < n && t[j] != ' ' && t[j] != '\n')
+        j++;
+    return j - i;
+}
+
+/* Le mot t[0..lt) est-il l'une des alternatives a[0..la) (« x,y*,z ») ? */
+static int alternative(const char *t, size_t lt, const char *a, size_t la)
+{
+    size_t k = 0;
+    while (k < la) {
+        size_t f = k;
+        while (f < la && a[f] != ',')
+            f++;
+        size_t lg = f - k;
+        if (lg > 0 && a[f - 1] == '*') {
+            if (lt >= lg - 1 && memcmp(t, a + k, lg - 1) == 0)
+                return 1;
+        } else if (lt == lg && lg > 0 && memcmp(t, a + k, lg) == 0) {
+            return 1;
+        }
+        k = f + 1;
+    }
+    return 0;
+}
+
+/* Le motif m (à partir de son mot courant) correspond-il au texte à partir de t[i] ? Les mots
+ * facultatifs sont essayés présents puis absents ; un motif compte au plus une dizaine de mots,
+ * la récursion reste donc courte. */
+static int correspond(const char *t, size_t n, size_t i, const char *m)
+{
+    while (*m == ' ')
+        m++;
+    if (*m == '\0')
+        return 1;
+    const char *fin = m;
+    while (*fin != '\0' && *fin != ' ')
+        fin++;
+    int facultatif = *m == '?';
+    const char *a = facultatif ? m + 1 : m;
+    if (i < n) {
+        size_t lt = lg_mot(t, n, i);
+        if (lt > 0 && alternative(t + i, lt, a, (size_t)(fin - a))) {
+            size_t suite = i + lt < n ? i + lt + 1 : n;
+            if (correspond(t, n, suite, fin))
+                return 1;
+        }
+    }
+    return facultatif && correspond(t, n, i, fin);
+}
+
+static int mot_dans(const char *t, size_t lt, const char *const *liste, size_t nb)
+{
+    for (size_t k = 0; k < nb; k++)
+        if (strlen(liste[k]) == lt && memcmp(liste[k], t, lt) == 0)
+            return 1;
+    return 0;
+}
+
+/* Le mot t[i…] (i == SIZE_MAX : aucun) rend-il la formule ordinaire ? */
+static int mot_garde(const char *t, size_t n, size_t i, int juste_avant)
+{
+    if (i == SIZE_MAX)
+        return 0;
+    size_t lt = lg_mot(t, n, i);
+    return mot_dans(t + i, lt, GARDE, sizeof GARDE / sizeof GARDE[0])
+        || (juste_avant && mot_dans(t + i, lt, GARDE_SUJETS, sizeof GARDE_SUJETS / sizeof GARDE_SUJETS[0]));
+}
+
+/* Motif sans son « ^ » de tête. */
+static const char *motif_sans_ancre(const Formule *f, int *ancre)
+{
+    *ancre = f->motif[0] == '^';
+    const char *m = f->motif + (*ancre ? 1 : 0);
+    while (*m == ' ')
+        m++;
+    return m;
+}
+
+/*
+ * Cherche une formule dans la forme de comparaison interne t[0..n). Pour aller vite, chaque
+ * mot du texte n'est comparé qu'aux formules dont le premier mot peut commencer par sa
+ * première lettre (masque de 64 bits par octet).
+ */
+static const char *chercher_formule(const char *t, size_t n)
+{
+    uint64_t candidates[256];
+    memset(candidates, 0, sizeof candidates);
+    for (size_t f = 0; f < NB_FORMULES; f++) {
+        int ancre;
+        const char *m = motif_sans_ancre(&FORMULES[f], &ancre);
+        if (*m == '?') {                       /* ne devrait pas arriver : tout est candidat */
+            for (size_t c = 0; c < 256; c++)
+                candidates[c] |= (uint64_t)1 << f;
+            continue;
+        }
+        for (const char *p = m; *p != '\0' && *p != ' ';) {
+            candidates[(unsigned char)*p] |= (uint64_t)1 << f;
+            while (*p != '\0' && *p != ' ' && *p != ',')
+                p++;
+            if (*p == ',')
+                p++;
+        }
+    }
+
+    size_t avant1 = SIZE_MAX, avant2 = SIZE_MAX;   /* deux mots précédents de la phrase */
+    int debut_ligne = 1;
+    for (size_t i = 0; i < n;) {
+        size_t lt = lg_mot(t, n, i);
+        uint64_t masque = lt > 0 ? candidates[(unsigned char)t[i]] : 0;
+        for (size_t f = 0; masque != 0 && f < NB_FORMULES; f++) {
+            if (!(masque & ((uint64_t)1 << f)))
+                continue;
+            int ancre;
+            const char *m = motif_sans_ancre(&FORMULES[f], &ancre);
+            if ((ancre && !debut_ligne) || !correspond(t, n, i, m))
+                continue;
+            if (FORMULES[f].garde && (mot_garde(t, n, avant1, 1) || mot_garde(t, n, avant2, 0)))
+                continue;
+            return FORMULES[f].libelle;
+        }
+        size_t fin = i + lt;
+        if (lt == 1 && strchr(PONCTUATION_PHRASE, t[i]) != NULL) {
+            avant1 = avant2 = SIZE_MAX;
+        } else if (lt > 0) {
+            avant2 = avant1;
+            avant1 = i;
+        }
+        debut_ligne = fin < n && t[fin] == '\n';
+        if (debut_ligne)
+            avant1 = avant2 = SIZE_MAX;
+        i = fin < n ? fin + 1 : n;
+    }
+    return NULL;
+}
+
+/* Formule trouvée dans un texte quelconque ; NULL si aucune. *echec = 1 si la mémoire manque. */
+static const char *formule_dans(const char *texte, int *echec)
+{
+    if (texte == NULL || texte[0] == '\0')
+        return NULL;
+    Chaine c;
+    chaine_init(&c);
+    normaliser(texte, PONCTUATION_INTERNE, &c);
+    const char *r = NULL;
+    if (c.echec)
+        *echec = 1;
+    else
+        r = chercher_formule(c.donnees, c.taille);
+    chaine_liberer(&c);
+    return r;
+}
+
+const char *extraction_formule_injection(const char *texte)
+{
+    int echec = 0;
+    return formule_dans(texte, &echec);
+}
