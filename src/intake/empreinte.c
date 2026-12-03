@@ -1,5 +1,7 @@
 /* empreinte.c — empreinte canonique d'un e-mail (voir empreinte.h). */
 #include "intake/empreinte.h"
+#include "mime/html_texte.h"
+#include "util/arene.h"
 #include "util/erreurs.h"
 #include "util/sha256.h"
 
@@ -115,6 +117,83 @@ int empreinte_calculer(const Email *e, char hex[65])
         for (size_t i = 0; i < e->nb_pieces; i++)
             sha256_maj(&s, tri[i]->donnees, tri[i]->taille);
     }
+    free(tri);
+
+    unsigned char condensat[32];
+    sha256_fin(&s, condensat);
+    octets_vers_hex(condensat, 32, hex);
+    return SM_OK;
+}
+
+/* Comme ajouter_blancs_reduits, sur n octets, l'espace insécable U+00A0 (C2 A0) comptant aussi
+ * comme un blanc : Outlook en met dans le texte qu'il tire du HTML (&nbsp;). */
+static void ajouter_corps_reduit(Sha256 *s, const char *texte, size_t n)
+{
+    int blanc_en_attente = 0, debut = 1;
+    for (size_t i = 0; i < n; i++) {
+        int insecable = texte[i] == '\xC2' && i + 1 < n && texte[i + 1] == '\xA0';
+        if (est_blanc(texte[i]) || insecable) {
+            blanc_en_attente = !debut;
+            if (insecable)
+                i++;
+            continue;
+        }
+        if (blanc_en_attente)
+            sha256_maj(s, " ", 1);
+        sha256_maj(s, &texte[i], 1);
+        blanc_en_attente = 0;
+        debut = 0;
+    }
+}
+
+int empreinte_contenu(const Email *e, char hex[65])
+{
+    hex[0] = '\0';
+    const PieceJointe **tri = NULL;
+    if (e->nb_pieces > 0) {
+        if (e->nb_pieces > SIZE_MAX / sizeof *tri)
+            return SM_ERR_MEMOIRE;
+        tri = malloc(e->nb_pieces * sizeof *tri);
+        if (tri == NULL)
+            return SM_ERR_MEMOIRE;
+        for (size_t i = 0; i < e->nb_pieces; i++)
+            tri[i] = &e->pieces[i];
+        qsort(tri, e->nb_pieces, sizeof *tri, comparer_pieces);
+    }
+    /* Le HTML devient du texte dans une arène à part : l'e-mail n'est pas modifié. */
+    char *html = NULL;
+    Arene *a = NULL;
+    if (e->html != NULL && e->html[0] != '\0') {
+        a = arene_creer(0);
+        html = a != NULL ? html_vers_texte(a, e->html, strlen(e->html)) : NULL;
+        if (html == NULL) {
+            arene_liberer(a);
+            free(tri);
+            return SM_ERR_MEMOIRE;
+        }
+    }
+
+    Sha256 s;
+    sha256_init(&s);
+    ajouter(&s, "supmail-contenu-v1\n");
+    if (e->texte != NULL)
+        ajouter_corps_reduit(&s, e->texte, strlen(e->texte));
+    ajouter(&s, "\n");
+    if (html != NULL)
+        ajouter_corps_reduit(&s, html, strlen(html));
+    ajouter(&s, "\n");
+    for (size_t i = 0; i < e->nb_pieces; i++) {
+        if (invitation_regeneree(tri[i]))
+            continue;
+        char taille[32];
+        snprintf(taille, sizeof taille, "\t%llu\n", (unsigned long long)tri[i]->taille);
+        ajouter(&s, tri[i]->nom);
+        ajouter(&s, taille);
+        if (tri[i]->taille > 0 && tri[i]->donnees != NULL)
+            sha256_maj(&s, tri[i]->donnees, tri[i]->taille);
+        ajouter(&s, "\n");
+    }
+    arene_liberer(a);
     free(tri);
 
     unsigned char condensat[32];

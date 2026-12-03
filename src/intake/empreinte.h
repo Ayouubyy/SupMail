@@ -35,6 +35,25 @@
 /* Empreinte canonique (64 caractères hexadécimaux). SM_OK ou SM_ERR_MEMOIRE. */
 int empreinte_calculer(const Email *e, char hex[65]);
 
+/*
+ * Empreinte du contenu (64 caractères hexadécimaux), enregistrée avec l'e-mail (schéma v3) : quand
+ * un e-mail arrive avec une empreinte déjà connue, elle dit s'il s'agit vraiment du même e-mail ou
+ * d'une copie forgée qui reprend les champs d'une diffusion (Message-ID, date, expéditeur, objet,
+ * noms et tailles des pièces) avec un autre corps. SHA-256 de :
+ *
+ *   "supmail-contenu-v1\n"
+ *   texte, blancs réduits (espaces, tabulations, fins de ligne, espaces insécables) "\n"
+ *   HTML transformé en texte (html_texte.h : balises retirées, entités décodées), blancs réduits "\n"
+ *   pour chaque pièce jointe, triées comme pour l'empreinte : nom "\t" taille "\n" octets "\n"
+ *     (sans l'invitation.ics régénérée par la macro)
+ *
+ * Les deux corps comptent : Outlook affiche le HTML, un texte identique ne suffit pas. Réencoder un
+ * corps (base64, quoted-printable, entités, fins de ligne) ne change rien ; la macro et un export
+ * d'Outlook Web du même e-mail donnent la même empreinte du contenu (fixtures 07 et 16) tant
+ * qu'Outlook n'a pas reformulé le texte. SM_OK ou SM_ERR_MEMOIRE.
+ */
+int empreinte_contenu(const Email *e, char hex[65]);
+
 /* SHA-256 des octets bruts (e-mail illisible mis en quarantaine). */
 void empreinte_brute(const unsigned char *donnees, size_t n, char hex[65]);
 
