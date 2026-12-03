@@ -11,7 +11,11 @@
  *    puis fusion :
  *      - un événement de l'IA au même début qu'une date des règles (ou le même jour, l'un des
  *        deux sans heure) la complète : titre et lieu qui manquent, fin, heure quand les règles
- *        n'en ont pas, type quand les règles ne donnent que « autre » ;
+ *        n'en ont pas, type quand les règles ne donnent que « autre ». Pour toute la réponse,
+ *        du plus sûr au moins sûr : même début et titre proche (voir plus bas), même jour et
+ *        titre proche, même début, puis même jour vers une date que l'IA n'a pas encore
+ *        complétée (deux dates des règles le même jour, l'une sans heure, gardent chacune
+ *        ce qui est à elles) ;
  *      - un événement de l'IA qui contredit une date des règles pour la même phrase (autre jour)
  *        est écarté et compté dans contradictions : l'agent f peut redemander
  *        (agent_evenements_relire) ; sinon les règles l'emportent. Même phrase : titre proche

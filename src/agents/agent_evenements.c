@@ -309,22 +309,29 @@ static void completer(EvenementTexte *ev, const DateTexte *d, const EvenementIA 
     ev->par_ia = 1;
 }
 
+/* Dates des règles présentes dans r (et dans ses tableaux). */
+static size_t nb_dates_regles(const ResultatEvenements *r)
+{
+    size_t n = r->nb_regles < r->nb ? r->nb_regles : r->nb;
+    return n < AGENT_EVENEMENTS_REGLES_MAX ? n : AGENT_EVENEMENTS_REGLES_MAX;
+}
+
 /* L'événement i de l'IA, qui ne tombe sur aucune date des règles, contredit-il l'une d'elles ?
  * Même phrase, autre jour :
- *   - titre proche du titre écrit par les règles (pas l'objet), ou même lieu ;
+ *   - titre proche (proche[j]) du titre écrit par les règles (pas l'objet), ou même lieu ;
  *   - ou même type (pas « autre ») à PROCHE_MAX au plus d'une date des règles que l'IA n'a pas
  *     rendue (rendue[j] = 0) : la date mal lue d'un titre reformulé sans aucun mot commun.
  * Marque les dates contredites. */
-static int contredit(ResultatEvenements *r, const Formes *f, size_t i, const EvenementIA *x,
-                     const unsigned char *rendue)
+static int contredit(ResultatEvenements *r, const Formes *f, size_t i, const unsigned char *proche,
+                     const EvenementIA *x, const unsigned char *rendue)
 {
     int oui = 0;
-    for (size_t j = 0; j < r->nb_regles && j < r->nb; j++) {
+    for (size_t j = 0; j < nb_dates_regles(r); j++) {
         const DateTexte *d = &r->regles[j];
         if (meme_moment(d, x))
             continue;   /* même jour : pas une autre date */
         const EvenementTexte *ev = &r->evenements[j];   /* type des règles si pas rendue */
-        if ((f->titre_phrase[j] && titres_proches(f->titre_regle[j], f->titre_ia[i])) ||
+        if ((f->titre_phrase[j] && proche[j]) ||
             (f->lieu_regle[j][0] != '\0' && strcmp(f->lieu_regle[j], f->lieu_ia[i]) == 0) ||
             (!rendue[j] && ev->type != EVT_AUTRE && x->type == ev->type &&
              ecart(x->debut, d->debut) <= PROCHE_MAX)) {
@@ -358,23 +365,53 @@ static void ajouter_ia(ResultatEvenements *r, const EvenementIA *x, const char *
     r->evenements[r->nb++] = ev;
 }
 
+/* Rapprochement d'un événement de l'IA et d'une date des règles (telle que les règles l'ont lue),
+ * du plus sûr au moins sûr : même début et titre proche ; même jour (l'un des deux sans heure)
+ * et titre proche ; même début ; même jour, en repli, vers une date que l'IA n'a pas encore
+ * rendue seulement. */
+enum { RANG_AUCUN, RANG_DEBUT_TITRE, RANG_JOUR_TITRE, RANG_DEBUT, RANG_JOUR, RANG_NB };
+
 /* Fusion d'une réponse acceptée avec le résultat des règles (déjà dans r, sans la part de l'IA) ;
- * f : formes des titres et lieux (preparer_formes). D'abord chaque événement de l'IA qui tombe
- * sur une date des règles la complète ; puis les autres contredisent une date, ou s'ajoutent. */
+ * f : formes des titres et lieux (preparer_formes). D'abord, rang par rang pour toute la
+ * réponse, chaque événement de l'IA qui tombe sur une date des règles la complète (la première
+ * pas encore rendue de préférence) ; puis les autres contredisent une date, ou s'ajoutent. */
 static void fusionner(ResultatEvenements *r, const EvenementsIA *ia, const Formes *f,
                       const char *titre_objet)
 {
     size_t nb_ia = ia->nb < GARDE_EVENEMENTS_MAX ? ia->nb : GARDE_EVENEMENTS_MAX;
-    unsigned char rangee[GARDE_EVENEMENTS_MAX] = { 0 };       /* l'IA tombe sur une date */
-    unsigned char rendue[AGENT_EVENEMENTS_REGLES_MAX] = { 0 }; /* la date est rendue par l'IA */
+    size_t nb_dates = nb_dates_regles(r);
+    unsigned char proche[GARDE_EVENEMENTS_MAX][AGENT_EVENEMENTS_REGLES_MAX];
+    unsigned char rang[GARDE_EVENEMENTS_MAX][AGENT_EVENEMENTS_REGLES_MAX];
     for (size_t i = 0; i < nb_ia; i++) {
         const EvenementIA *x = &ia->evenements[i];
-        for (size_t j = 0; j < r->nb_regles && j < r->nb; j++) {
-            if (meme_moment(&r->regles[j], x)) {
-                completer(&r->evenements[j], &r->regles[j], x);
+        for (size_t j = 0; j < nb_dates; j++) {
+            const DateTexte *d = &r->regles[j];
+            proche[i][j] = (unsigned char)titres_proches(f->titre_regle[j], f->titre_ia[i]);
+            if (!meme_moment(d, x))
+                rang[i][j] = RANG_AUCUN;
+            else if (d->debut == x->debut)
+                rang[i][j] = proche[i][j] ? RANG_DEBUT_TITRE : RANG_DEBUT;
+            else
+                rang[i][j] = proche[i][j] ? RANG_JOUR_TITRE : RANG_JOUR;
+        }
+    }
+    unsigned char rangee[GARDE_EVENEMENTS_MAX] = { 0 };       /* l'IA tombe sur une date */
+    unsigned char rendue[AGENT_EVENEMENTS_REGLES_MAX] = { 0 }; /* la date est rendue par l'IA */
+    for (int k = RANG_DEBUT_TITRE; k < RANG_NB; k++) {
+        for (size_t i = 0; i < nb_ia; i++) {
+            if (rangee[i])
+                continue;
+            size_t choix = nb_dates;   /* aucune */
+            for (size_t j = 0; j < nb_dates; j++) {
+                if (rang[i][j] != k || (k == RANG_JOUR && rendue[j]))
+                    continue;
+                if (choix == nb_dates || (rendue[choix] && !rendue[j]))
+                    choix = j;
+            }
+            if (choix < nb_dates) {
+                completer(&r->evenements[choix], &r->regles[choix], &ia->evenements[i]);
                 rangee[i] = 1;
-                rendue[j] = 1;
-                break;
+                rendue[choix] = 1;
             }
         }
     }
@@ -382,7 +419,7 @@ static void fusionner(ResultatEvenements *r, const EvenementsIA *ia, const Forme
         if (rangee[i])
             continue;
         const EvenementIA *x = &ia->evenements[i];
-        if (contredit(r, f, i, x, rendue)) {
+        if (contredit(r, f, i, proche[i], x, rendue)) {
             r->contradictions++;   /* les règles l'emportent, sauf relecture (agent f) */
             continue;
         }

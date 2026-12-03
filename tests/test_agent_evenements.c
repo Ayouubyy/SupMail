@@ -254,6 +254,80 @@ static void test_agent_evenements_contradiction_reformulee(void)
     banc_ia_fermer(&b);
 }
 
+/* Deux dates des règles le même jour, l'une à 9 h, l'autre sans heure : chaque événement de
+ * l'IA complète le sien (titre proche), quel que soit l'ordre ; rien ne passe de l'un à l'autre. */
+static void test_agent_evenements_meme_jour(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    PromptEntree e = entree("Planning", "TP de r\xC3\xA9seaux le 3 d\xC3\xA9" "cembre \xC3\xA0 9h. "
+                                        "Rendu du projet le 3 d\xC3\xA9" "cembre.");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"Rendu du projet\",\"debut\":\"2026-12-03\","
+                         "\"lieu\":\"plateforme Moodle\",\"type\":\"devoir\"},"
+                         "{\"titre\":\"TP de reseaux\",\"debut\":\"2026-12-03T09:00\","
+                         "\"lieu\":\"salle B12\",\"type\":\"autre\"}]}");
+    ResultatEvenements r;
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb_regles, 2);
+    VERIFIER_EGAL_ENTIER(r.nb, 2);
+    VERIFIER_EGAL_ENTIER(r.contradictions, 0);
+    if (r.nb == 2) {
+        VERIFIER_EGAL_TEXTE(r.evenements[0].titre, "TP de r\xC3\xA9seaux");
+        VERIFIER_EGAL_ENTIER(r.evenements[0].debut, jour(2026, 12, 3) + 8 * 3600);
+        VERIFIER_EGAL_TEXTE(r.evenements[0].lieu, "salle B12");
+        VERIFIER_EGAL_ENTIER(r.evenements[0].par_ia, 1);
+        VERIFIER_EGAL_TEXTE(r.evenements[1].titre, "Rendu du projet");
+        VERIFIER_EGAL_ENTIER(r.evenements[1].debut, jour(2026, 12, 3) - 3600);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].journee, 1);
+        VERIFIER_EGAL_TEXTE(r.evenements[1].lieu, "plateforme Moodle");
+        VERIFIER_EGAL_ENTIER(r.evenements[1].type, EVT_DEVOIR);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].par_ia, 1);
+    }
+
+    /* Ordre inverse ; l'IA ne rend que le TP : la date sans heure garde sa journée entière. */
+    e = entree("Planning 2", "Rendu du projet le 3 d\xC3\xA9" "cembre. "
+                             "TP de r\xC3\xA9seaux le 3 d\xC3\xA9" "cembre \xC3\xA0 9h.");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"TP de reseaux\",\"debut\":\"2026-12-03T09:00\","
+                         "\"lieu\":\"salle B12\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb_regles, 2);
+    VERIFIER_EGAL_ENTIER(r.nb, 2);
+    if (r.nb == 2) {
+        VERIFIER_EGAL_TEXTE(r.evenements[0].titre, "Rendu du projet");
+        VERIFIER_EGAL_ENTIER(r.evenements[0].journee, 1);
+        VERIFIER_EGAL_ENTIER(r.evenements[0].debut, jour(2026, 12, 3) - 3600);
+        VERIFIER_EGAL_TEXTE(r.evenements[0].lieu, "");
+        VERIFIER_EGAL_ENTIER(r.evenements[0].par_ia, 0);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].debut, jour(2026, 12, 3) + 8 * 3600);
+        VERIFIER_EGAL_TEXTE(r.evenements[1].lieu, "salle B12");
+        VERIFIER_EGAL_ENTIER(r.evenements[1].par_ia, 1);
+    }
+
+    /* L'IA rend le TP sans heure : il va au TP de 9 h (même titre), pas au rendu sans heure du
+     * même jour ; l'heure donnée à une date sans heure d'un autre jour la complète (titre
+     * reformulé, seule date sans heure ce jour-là). */
+    e = entree("Planning 3", "TP de r\xC3\xA9seaux le 3 d\xC3\xA9" "cembre \xC3\xA0 9h. "
+                             "Rendu du projet le 3 d\xC3\xA9" "cembre. Soutenance le 4 d\xC3\xA9" "cembre.");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"TP\",\"debut\":\"2026-12-03\",\"lieu\":\"salle B12\"},"
+                         "{\"titre\":\"Passage devant le jury\",\"debut\":\"2026-12-04T10:00\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb_regles, 3);
+    VERIFIER_EGAL_ENTIER(r.nb, 3);
+    VERIFIER_EGAL_ENTIER(r.contradictions, 0);
+    if (r.nb == 3) {
+        VERIFIER_EGAL_TEXTE(r.evenements[0].lieu, "salle B12");
+        VERIFIER_EGAL_ENTIER(r.evenements[0].debut, jour(2026, 12, 3) + 8 * 3600);
+        VERIFIER_EGAL_ENTIER(r.evenements[0].par_ia, 1);
+        VERIFIER_EGAL_TEXTE(r.evenements[1].lieu, "");
+        VERIFIER_EGAL_ENTIER(r.evenements[1].par_ia, 0);
+        VERIFIER_EGAL_ENTIER(r.evenements[2].journee, 0);
+        VERIFIER_EGAL_ENTIER(r.evenements[2].debut, jour(2026, 12, 4) + 9 * 3600);
+        VERIFIER_EGAL_ENTIER(r.evenements[2].par_ia, 1);
+    }
+    banc_ia_fermer(&b);
+}
+
 /* Relecture (agent f) : les dates des règles énoncées ; une réponse acceptée remplace la part
  * de l'IA ; une réponse rejetée laisse tout en place. */
 static void test_agent_evenements_relire(void)
@@ -454,6 +528,7 @@ void suite_agent_evenements(void)
     LANCER(test_agent_evenements_ia_ajoute);
     LANCER(test_agent_evenements_contradiction);
     LANCER(test_agent_evenements_contradiction_reformulee);
+    LANCER(test_agent_evenements_meme_jour);
     LANCER(test_agent_evenements_relire);
     LANCER(test_agent_evenements_rejet);
     LANCER(test_agent_evenements_suspect);
