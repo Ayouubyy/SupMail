@@ -175,10 +175,12 @@ static void completer(EvenementTexte *ev, const DateTexte *d, const EvenementIA 
 static int contredit(ResultatEvenements *r, const EvenementIA *x)
 {
     int oui = 0;
-    for (size_t j = 0; j < r->nb_regles; j++) {
+    for (size_t j = 0; j < r->nb_regles && j < r->nb; j++) {
+        /* Les copies bornées de l'événement : titre et lieu des règles quand ils existent. */
         const DateTexte *d = &r->regles[j];
-        if ((d->titre[0] != '\0' && x->titre[0] != '\0' && textes_egaux(d->titre, x->titre)) ||
-            (d->lieu[0] != '\0' && x->lieu[0] != '\0' && textes_egaux(d->lieu, x->lieu))) {
+        const EvenementTexte *ev = &r->evenements[j];
+        if ((d->titre[0] != '\0' && x->titre[0] != '\0' && textes_egaux(ev->titre, x->titre)) ||
+            (d->lieu[0] != '\0' && x->lieu[0] != '\0' && textes_egaux(ev->lieu, x->lieu))) {
             r->contredite[j] = 1;
             oui = 1;
         }
