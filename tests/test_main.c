@@ -49,6 +49,12 @@ void suite_prompt(void);
 void suite_orchestrateur(void);
 void suite_api(void);
 void suite_bout_en_bout(void);
+void suite_contexte_ia(void);
+void suite_agent_categorie(void);
+void suite_agent_evenements(void);
+void suite_sentinelle(void);
+void suite_decision(void);
+void suite_relecteur(void);
 
 int main(int argc, char **argv)
 {
@@ -100,6 +106,12 @@ int main(int argc, char **argv)
     suite_orchestrateur();
     suite_api();
     suite_bout_en_bout();
+    suite_contexte_ia();
+    suite_agent_categorie();
+    suite_agent_evenements();
+    suite_sentinelle();
+    suite_decision();
+    suite_relecteur();
 
     return mt_resume();
 }

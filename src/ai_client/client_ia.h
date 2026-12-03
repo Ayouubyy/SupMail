@@ -5,9 +5,10 @@
  * Deux appels seulement :
  *   - GET /health : 200 → serveur disponible ;
  *   - POST /v1/chat/completions avec
- *       {"messages":[{"role":"system",…},{"role":"user",…}],"temperature":0,"max_tokens":300,
+ *       {"messages":[{"role":"system",…},{"role":"user",…}],"temperature":0,"max_tokens":N,
  *        "cache_prompt":true,"response_format":{"type":"json_object","schema":<schéma>}}
- *     dont la réponse est choices[0].message.content.
+ *     dont la réponse est choices[0].message.content ; N vaut CLIENT_IA_MAX_TOKENS, ou le
+ *     max_tokens de l'agent avec client_ia_completer_limite.
  *
  * Règles :
  *   - adresse de bouclage seulement (127.0.0.0/8 ou « localhost ») : aucune donnée ne quitte la
@@ -49,7 +50,8 @@
 #define CLIENT_IA_MAX_REPONSE      65536    /* octets de corps de réponse */
 #define CLIENT_IA_MAX_ENTETES      16384    /* octets d'en-têtes de réponse, ligne d'état comprise */
 #define CLIENT_IA_MAX_REQUETE      65536    /* octets de corps JSON envoyé */
-#define CLIENT_IA_MAX_TOKENS       300
+#define CLIENT_IA_MAX_TOKENS       300      /* max_tokens par défaut */
+#define CLIENT_IA_MAX_TOKENS_MAX   4096     /* au plus : le contexte de llama-server (-c 4096) */
 
 /* Cause du dernier échec (client_ia_cause). Les textes de client_ia_cause_texte ne contiennent
  * aucune donnée personnelle et peuvent aller dans le journal. */
@@ -118,6 +120,21 @@ int client_ia_disponible(ClientIa *c);
  */
 int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateur,
                         const char *schema_json, Chaine *contenu);
+
+/*
+ * Comme client_ia_completer, avec :
+ *   max_tokens  max_tokens de la requête (prompt_max_tokens de l'agent) ; 0 ou moins :
+ *               CLIENT_IA_MAX_TOKENS ; plus de CLIENT_IA_MAX_TOKENS_MAX : SM_ERR_ARGUMENT ;
+ *   delai_ms    limite de temps de cet appel, /health compris (le reste du budget de l'e-mail) ;
+ *               0 ou moins, ou plus que la limite du client : celle du client.
+ * Un délai dépassé sous une limite plus courte que celle du client ne marque pas le serveur
+ * indisponible : c'est le budget de l'e-mail qui manquait, pas forcément le serveur (le
+ * prochain e-mail, avec un budget entier, le dira). Avec la limite du client, et pour toute
+ * autre cause, l'état suit les règles de client_ia_completer.
+ */
+int client_ia_completer_limite(ClientIa *c, const char *systeme, const char *utilisateur,
+                               const char *schema_json, int max_tokens, int delai_ms,
+                               Chaine *contenu);
 
 IaCause     client_ia_cause(const ClientIa *c);        /* du dernier appel ; AUCUNE pour NULL */
 int         client_ia_statut_http(const ClientIa *c);  /* du dernier appel, 0 sans réponse */

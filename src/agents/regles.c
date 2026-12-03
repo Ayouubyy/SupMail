@@ -795,10 +795,12 @@ static int structure_ecole(Categorie c)
     return c == CAT_COURS || c == CAT_DEVOIR || c == CAT_EXAMEN || c == CAT_ADMINISTRATION;
 }
 
-int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect,
-                          const RegleClassement *regles, size_t nb, Classification *out,
-                          unsigned char *declenchees)
+int regles_classer_sure(const Email *e, const char *texte_nettoye, int suspect,
+                        const RegleClassement *regles, size_t nb, Classification *out,
+                        unsigned char *declenchees, int *tres_sure)
 {
+    if (tres_sure != NULL)
+        *tres_sure = 0;
     if (e == NULL || out == NULL || (regles == NULL && nb > 0))
         return SM_ERR_ARGUMENT;
     if (declenchees != NULL && nb > 0)
@@ -1022,6 +1024,8 @@ int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect
             mot_cle_retenu = 1;
     if (exp_cat[retenue] >= 0 && mot_cle_retenu && conf < CONFIANCE_SURE)
         conf = CONFIANCE_SURE;
+    if (tres_sure != NULL)
+        *tres_sure = exp_cat[retenue] >= 0 && mot_cle_retenu;
 
     memset(out, 0, sizeof *out);
     out->categorie = retenue;
@@ -1138,6 +1142,13 @@ memoire:
     remplir_simple(out, CAT_INCONNU, CONFIANCE_INCONNU,
                    "classement impossible : m\xC3\xA9moire insuffisante");
     return SM_ERR_MEMOIRE;
+}
+
+int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect,
+                          const RegleClassement *regles, size_t nb, Classification *out,
+                          unsigned char *declenchees)
+{
+    return regles_classer_sure(e, texte_nettoye, suspect, regles, nb, out, declenchees, NULL);
 }
 
 int regles_classer(const Email *e, const char *texte_nettoye, int suspect,

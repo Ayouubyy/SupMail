@@ -43,6 +43,7 @@ struct ClientIa {
     char            url[40];         /* « http://127.x.y.z:port », pour mg_http_connect */
     char            hote[32];        /* valeur de l'en-tête Host */
     uint32_t        delai_ms;
+    uint32_t        limite_ms;       /* limite de l'appel en cours : delai_ms ou moins */
     EtatServeur     etat;
     uint64_t        verifie_ms;      /* horloge de la dernière vérification */
     uint64_t      (*horloge)(void *);
@@ -303,7 +304,7 @@ static void evenement(struct mg_connection *conn, int ev, void *donnees)
 }
 
 /*
- * Envoie la requête (n octets) et attend la réponse complète, au plus jusqu'à c->delai_ms
+ * Envoie la requête (n octets) et attend la réponse complète, au plus jusqu'à c->limite_ms
  * après debut (valeur de mg_millis au début de l'appel public : un appel qui fait deux
  * échanges n'a qu'une limite), puis la fermeture de la connexion. Renvoie la cause (AUCUNE :
  * réponse complète dans e->corps, statut dans e->statut). e->corps est à libérer par
@@ -323,16 +324,16 @@ static IaCause echanger(ClientIa *c, uint64_t debut, const char *requete, size_t
     }
     while (!e->ferme) {
         uint32_t ecoule = ecoule_ms(debut);
-        if (ecoule >= c->delai_ms) {
+        if (ecoule >= c->limite_ms) {
             if (!conn->is_closing)
                 echouer(conn, e, IA_CAUSE_DELAI);
-            if (ecoule - c->delai_ms > SURSIS_MS) {
+            if (ecoule - c->limite_ms > SURSIS_MS) {
                 conn->fn = NULL;                     /* jamais vu ; par prudence */
                 conn->fn_data = NULL;
                 break;
             }
         }
-        uint32_t reste = ecoule < c->delai_ms ? c->delai_ms - ecoule : 0;
+        uint32_t reste = ecoule < c->limite_ms ? c->limite_ms - ecoule : 0;
         mg_mgr_poll(c->boucle, (int)(reste < TRANCHE_MS ? reste : TRANCHE_MS));
     }
     c->en_cours = 0;
@@ -366,6 +367,7 @@ int client_ia_creer(ClientIa **sortie, const char *url, struct mg_mgr *boucle, i
     snprintf(c->hote, sizeof c->hote, "%lu.%lu.%lu.%lu:%lu", o[0], o[1], o[2], o[3], port);
     snprintf(c->url, sizeof c->url, "http://%s", c->hote);
     c->delai_ms = delai_ms > 0 ? (uint32_t)delai_ms : CLIENT_IA_DELAI_DEFAUT;
+    c->limite_ms = c->delai_ms;
     mongoose_rendre_muet();
     if (boucle == NULL) {
         mg_mgr_init(&c->propre);
@@ -425,12 +427,19 @@ static int disponible_depuis(ClientIa *c, uint64_t debut)
 
 int client_ia_verifier(ClientIa *c)
 {
-    return c != NULL ? verifier_depuis(c, mg_millis()) : 0;
+    if (c == NULL || c->en_cours)
+        return 0;
+    c->limite_ms = c->delai_ms;
+    return verifier_depuis(c, mg_millis());
 }
 
 int client_ia_disponible(ClientIa *c)
 {
-    return c != NULL ? disponible_depuis(c, mg_millis()) : 0;
+    if (c == NULL)
+        return 0;
+    if (!c->en_cours)
+        c->limite_ms = c->delai_ms;
+    return disponible_depuis(c, mg_millis());
 }
 
 /* U+2060 WORD JOINER, inséré entre « < » et « | » (invisible, sans effet sur le sens). */
@@ -470,7 +479,8 @@ static char *neutraliser_jetons(const char *texte)
 }
 
 /* Corps JSON de la requête de complétion (cJSON_free), NULL si la mémoire manque. */
-static char *corps_completion(const char *systeme, const char *utilisateur, cJSON *schema)
+static char *corps_completion(const char *systeme, const char *utilisateur, cJSON *schema,
+                              int max_tokens)
 {
     cJSON *r = cJSON_CreateObject();
     cJSON *messages = cJSON_AddArrayToObject(r, "messages");
@@ -489,7 +499,7 @@ static char *corps_completion(const char *systeme, const char *utilisateur, cJSO
          cJSON_AddStringToObject(util, "role", "user") != NULL &&
          cJSON_AddStringToObject(util, "content", utilisateur) != NULL &&
          cJSON_AddNumberToObject(r, "temperature", 0) != NULL &&
-         cJSON_AddNumberToObject(r, "max_tokens", CLIENT_IA_MAX_TOKENS) != NULL &&
+         cJSON_AddNumberToObject(r, "max_tokens", max_tokens) != NULL &&
          cJSON_AddTrueToObject(r, "cache_prompt") != NULL &&
          (format = cJSON_AddObjectToObject(r, "response_format")) != NULL &&
          cJSON_AddStringToObject(format, "type", "json_object") != NULL;
@@ -529,9 +539,22 @@ static IaCause extraire_contenu(const Chaine *corps, Chaine *contenu)
 int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateur,
                         const char *schema_json, Chaine *contenu)
 {
+    return client_ia_completer_limite(c, systeme, utilisateur, schema_json, 0, 0, contenu);
+}
+
+int client_ia_completer_limite(ClientIa *c, const char *systeme, const char *utilisateur,
+                               const char *schema_json, int max_tokens, int delai_ms,
+                               Chaine *contenu)
+{
     uint64_t debut = mg_millis();      /* une limite de temps pour tout l'appel, /health compris */
-    if (c == NULL || systeme == NULL || utilisateur == NULL || contenu == NULL || c->en_cours)
+    if (c == NULL || systeme == NULL || utilisateur == NULL || contenu == NULL || c->en_cours ||
+        max_tokens > CLIENT_IA_MAX_TOKENS_MAX)
         return SM_ERR_ARGUMENT;
+    if (max_tokens <= 0)
+        max_tokens = CLIENT_IA_MAX_TOKENS;
+    /* Limite raccourcie (budget de l'e-mail) : un délai dépassé n'accuse pas le serveur. */
+    int raccourcie = delai_ms > 0 && (uint32_t)delai_ms < c->delai_ms;
+    c->limite_ms = raccourcie ? (uint32_t)delai_ms : c->delai_ms;
     chaine_vider(contenu);
     if (!texte_utf8_valide(systeme) || !texte_utf8_valide(utilisateur))
         return SM_ERR_ARGUMENT;
@@ -544,7 +567,8 @@ int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateu
         }
     }
     char *sys = neutraliser_jetons(systeme), *util = neutraliser_jetons(utilisateur);
-    char *json = sys != NULL && util != NULL ? corps_completion(sys, util, schema) : NULL;
+    char *json = sys != NULL && util != NULL ? corps_completion(sys, util, schema, max_tokens)
+                                             : NULL;
     free(sys);
     free(util);
     cJSON_Delete(schema);
@@ -564,11 +588,12 @@ int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateu
         return SM_ERR_ES;
     }
     uint32_t ecoule = ecoule_ms(debut);
-    if (ecoule >= c->delai_ms || c->delai_ms - ecoule < c->delai_ms / RESTE_MIN_DIVISEUR) {
+    if (ecoule >= c->limite_ms || c->limite_ms - ecoule < c->limite_ms / RESTE_MIN_DIVISEUR) {
         /* /health a pris presque toute la limite : rien n'est envoyé, et le serveur trop lent
          * est marqué indisponible, comme après un délai dépassé pendant la complétion. */
         cJSON_free(json);
-        noter(c, ETAT_INDISPONIBLE);
+        if (!raccourcie)
+            noter(c, ETAT_INDISPONIBLE);
         c->cause = IA_CAUSE_DELAI;
         c->statut = 0;
         c->duree_ms = ecoule;
@@ -586,7 +611,7 @@ int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateu
     if (!requete.echec) {
         Echange e;
         cause = echanger(c, debut, requete.donnees, requete.taille, &e);
-        if (cause == IA_CAUSE_CONNEXION || cause == IA_CAUSE_DELAI) {
+        if (cause == IA_CAUSE_CONNEXION || (cause == IA_CAUSE_DELAI && !raccourcie)) {
             noter(c, ETAT_INDISPONIBLE);
         } else if (cause == IA_CAUSE_AUCUNE) {
             /* Réponse complète : le serveur est là, sauf 503 (modèle en cours de chargement). */

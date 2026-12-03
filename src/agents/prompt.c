@@ -195,6 +195,10 @@ typedef struct {
     Categorie   avis;
     float       confiance;
     int64_t     date_envoi;
+    int         relecture;
+    Categorie   relecture_categorie;            /* agent b */
+    PromptDate  dates[PROMPT_RELECTURE_DATES_MAX];   /* agent c : dates valides */
+    size_t      nb_dates;
 } Contenu;
 
 static int preparer_contenu(Arene *a, AgentIA agent, const PromptEntree *e, Contenu *k)
@@ -219,8 +223,15 @@ static int preparer_contenu(Arene *a, AgentIA agent, const PromptEntree *e, Cont
         }
         k->avis = e->avis_categorie;
         k->confiance = e->avis_confiance;
+        k->relecture = e->relecture != 0;
+        k->relecture_categorie = e->relecture_categorie;
     } else {
         k->date_envoi = e->date_envoi;
+        k->relecture = e->relecture != 0;
+        for (size_t i = 0; k->relecture && i < e->relecture_nb_dates && k->nb_dates < PROMPT_RELECTURE_DATES_MAX;
+             i++)
+            if (e->relecture_dates[i].debut > 0 && e->relecture_dates[i].debut <= DATE_ENVOI_MAX)
+                k->dates[k->nb_dates++] = e->relecture_dates[i];
     }
     k->objet = preparer(a, m, e->objet, 1, PROMPT_OBJET_POINTS_MAX, PROMPT_OBJET_OCTETS_MAX);
     if (k->objet == NULL)
@@ -332,6 +343,35 @@ static void rendre_date(Chaine *c, int64_t date)
                   JOURS[js], jour, jour == 1 ? "er" : "", MOIS[mois - 1], an, h, mi, iso);
 }
 
+/* Relecture de l'agent b : la catégorie précédente (écrite par SupMail, jamais l'e-mail). */
+static void rendre_relecture_categorie(Chaine *c, Categorie precedente)
+{
+    if (categorie_valide((int)precedente) && precedente != CAT_INCONNU)
+        chaine_printf(c, "Relecture : ta r\xC3\xA9ponse pr\xC3\xA9" "c\xC3\xA9" "dente \xC3\xA9tait %s, "
+                         "diff\xC3\xA9rente de l'avis des r\xC3\xA8gles.",
+                      categorie_nom(precedente));
+    else
+        chaine_ajouter_texte(c, "Relecture : ta r\xC3\xA9ponse pr\xC3\xA9" "c\xC3\xA9" "dente diff\xC3\xA8re de "
+                                "l'avis des r\xC3\xA8gles.");
+    chaine_ajouter_texte(c, " Relis l'e-mail : garde ta cat\xC3\xA9gorie si le texte la justifie, sinon "
+                            "corrige-la.\n");
+}
+
+/* Relecture de l'agent c : les dates lues par les règles, à l'heure de Tunis. */
+static void rendre_relecture_dates(Chaine *c, const Contenu *k)
+{
+    chaine_ajouter_texte(c, "Relecture : ta r\xC3\xA9ponse pr\xC3\xA9" "c\xC3\xA9" "dente donnait des dates qui "
+                            "ne correspondent pas \xC3\xA0 celles \xC3\xA9" "crites dans le texte.");
+    for (size_t i = 0; i < k->nb_dates; i++) {
+        char iso[21];
+        temps_iso_utc(k->dates[i].debut + 3600, iso);   /* Africa/Tunis : UTC+1 */
+        chaine_printf(c, "%s%.*s", i == 0 ? " Dates lues dans le texte : " : ", ",
+                      k->dates[i].journee ? 10 : 16, iso);
+    }
+    chaine_ajouter_texte(c, k->nb_dates > 0 ? "." : "");
+    chaine_ajouter_texte(c, " V\xC3\xA9rifie chaque date et r\xC3\xA9ponds de nouveau.\n");
+}
+
 static void rendre_utilisateur(Chaine *c, AgentIA agent, const Contenu *k, const char *hex)
 {
     if (agent == AGENT_IA_CATEGORIE) {
@@ -344,9 +384,13 @@ static void rendre_utilisateur(Chaine *c, AgentIA agent, const Contenu *k, const
             chaine_ajouter_texte(c, "\n");
         }
         rendre_avis(c, k->avis, k->confiance);
+        if (k->relecture)
+            rendre_relecture_categorie(c, k->relecture_categorie);
         chaine_ajouter_texte(c, "\nE-mail \xC3\xA0 classer :\n");
     } else {
         rendre_date(c, k->date_envoi);
+        if (k->relecture)
+            rendre_relecture_dates(c, k);
         chaine_ajouter_texte(c, "\nE-mail \xC3\xA0 analyser :\n");
     }
     chaine_printf(c, "<email_%s>\n", hex);
@@ -457,6 +501,7 @@ int prompt_construire_source(Arene *a, AgentIA agent, const PromptEntree *e, con
         memset(out, 0, sizeof *out);
     if (a == NULL || e == NULL || out == NULL || !agent_valide(agent) ||
         (e->nb_pieces > 0 && e->noms_pieces == NULL) ||
+        (e->relecture_nb_dates > 0 && e->relecture_dates == NULL) ||
         (agent == AGENT_IA_CATEGORIE && e->nb_exemples > 0 && e->exemples == NULL))
         return SM_ERR_ARGUMENT;
     if (source == NULL)

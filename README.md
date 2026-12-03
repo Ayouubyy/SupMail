@@ -113,15 +113,40 @@ Les e-mails enregistrés avant la phase 3 restent « non classés » : ils n'ont
 
 ## Tableau de bord
 
-`surveiller` (ou `tableau`) sert une page locale, sans aucune ressource extérieure :
+Le tableau de bord est une page web locale, servie par SupMail lui-même sur `http://127.0.0.1:8080`
+(jamais sur le réseau). Tout tient sur un écran, en quatre blocs :
 
-- **À faire** : examens et devoirs non annulés des 7 prochains jours, triés par priorité puis par
-  date ;
-- **Nouveautés** : e-mails arrivés depuis la dernière visite notée par la page, par catégorie ;
-- **À vérifier** et **Quarantaine** : les 50 plus récents de chaque, avec les alertes pour la
-  quarantaine ;
-- la liste de tous les e-mails, filtrée par statut et par catégorie, 50 par page, et la fiche d'un
-  e-mail (extrait masqué, pièces jointes, alertes, événements).
+| Bloc | Contenu |
+|---|---|
+| **Nouveautés** | nombre d'e-mails reçus par catégorie depuis la dernière visite (tous, à la première). La visite n'est enregistrée qu'une fois les compteurs affichés à l'écran ; ils restent valables tant que la page est ouverte. |
+| **À faire (7 jours)** | examens et devoirs des sept prochains jours, priorité haute d'abord : jour et heure (heure de Tunis), lieu, priorité. Le titre ouvre l'e-mail d'origine. **Supprimer** retire un événement mal détecté, en deux temps (Supprimer, puis Confirmer la suppression). |
+| **À vérifier** | e-mails au statut « à vérifier » (classement peu sûr, ou alerte de sécurité moyenne) : expéditeur, objet, catégorie, étiquettes, confiance, justification. **Confirmer** garde la catégorie ; la liste des catégories corrige en deux clics (ouvrir, choisir), sans autre confirmation ; **Ignorer** range l'e-mail sans changer sa catégorie. Chaque changement de catégorie est noté dans le journal des corrections. |
+| **Quarantaine** | e-mails bloqués par les couches de sécurité, avec la raison de chaque alerte en français (« Bombe de décompression : archive ZIP 1 200 pour 1 », « Domaine sosie supc0m.tn »). Aucun bouton ne les libère ; l'original reste dans Outlook. |
+
+Un clic sur l'objet d'un e-mail ouvre son détail : extrait nettoyé et masqué, pièces jointes et leur
+verdict, alertes, événements détectés, avec les mêmes actions. **Tous les e-mails** liste l'ensemble,
+50 par page, filtrable par statut et par catégorie ; chaque ligne montre l'expéditeur, l'objet, la
+catégorie, le statut, les étiquettes, la confiance et la justification.
+
+La page s'actualise toutes les 30 secondes, sauf pendant qu'une liste de catégories est ouverte. Si
+SupMail est arrêté, un bandeau le dit et propose de réessayer ; si SupMail a été relancé depuis
+l'ouverture de la page, il faut la recharger. Tout se fait au clavier : une catégorie choisie avec les
+flèches n'est envoyée qu'avec Entrée (Échap annule), et le focus ne quitte jamais le bloc où l'on
+agit : il passe à la ligne qui prend la place de l'e-mail traité. Le thème clair ou sombre suit celui du système.
+
+**Sécurité de la page.** Le HTML d'un e-mail n'est jamais affiché, seulement son extrait nettoyé et
+masqué. Toute donnée venue d'un e-mail est insérée comme du texte, jamais interprétée ; les caractères
+de contrôle et ceux qui retournent le sens d'écriture apparaissent sous la forme `[U+202E]`. La page ne
+charge rien d'extérieur et n'a ni script ni style en ligne (politique CSP `default-src 'self'`) ;
+chacune de ses requêtes porte le jeton tiré au démarrage du serveur.
+
+**Fichiers.** `index.html`, `app.js` et `style.css` sont dans `src/web/static/`. `make` les intègre au
+programme (`outils/embarquer.c` les écrit en chaînes C dans `build/gen/`) : `supmail.exe` reste un seul
+fichier. `make test` vérifie que le contenu servi est identique, octet pour octet, à ces fichiers et
+qu'il respecte les règles ci-dessus ; `make test-ui` (facultatif, demande Node.js) fait tourner `app.js`
+dans un faux navigateur, face à une fausse API.
+
+## Classement, agenda et doublons
 
 Sur une fiche, l'étudiant peut **changer la catégorie** (la correction est gardée, source
 `utilisateur`), **confirmer** un e-mail à vérifier, l'**ignorer**, ou **supprimer un événement**
@@ -202,7 +227,7 @@ La gravité la plus haute décide du statut :
 - **haute** : l'e-mail est enregistré avec le statut `quarantaine` ;
 - **moyenne** : statut `a_verifier` ;
 - **basse** : information seule ; le classement décide (`traite`, ou `a_verifier` si la confiance
-  est faible, voir [Tableau de bord](#tableau-de-bord)).
+  est faible, voir [Classement, agenda et doublons](#classement-agenda-et-doublons)).
 
 Le drapeau **SUSPECT** est posé par une alerte moyenne ou haute des pièces jointes ou de
 l'expéditeur, par une formule d'injection, ou par des caractères « tag » (U+E0000…) ou des forçages
@@ -235,40 +260,84 @@ Les e-mails piégés (les sept du §13, plus un `.eml` joint en `application/oct
 `tests/fixtures/pieges/` (voir [tests/fixtures/README.md](tests/fixtures/README.md)) ;
 `make pieges` les régénère.
 
-## Tableau de bord
+## IA locale
 
-Le tableau de bord est une page web locale, servie par SupMail lui-même sur `http://127.0.0.1:8080`
-(jamais sur le réseau). Tout tient sur un écran, en quatre blocs :
+SupMail peut s'aider d'un petit modèle de langage qui tourne **sur votre ordinateur** :
+`llama-server` (llama.cpp) avec Qwen2.5-3B-Instruct quantifié en 4 bits (Q4_K_M, environ 2 Go).
+Il n'écoute que sur `http://127.0.0.1:8081` (le port 8080 est celui du tableau de bord) : aucun
+e-mail ne quitte la machine. L'IA est facultative : sans elle, SupMail reste utilisable (voir
+[Sans l'IA](#sans-lia)).
 
-| Bloc | Contenu |
-|---|---|
-| **Nouveautés** | nombre d'e-mails reçus par catégorie depuis la dernière visite (tous, à la première). La visite n'est enregistrée qu'une fois les compteurs affichés à l'écran ; ils restent valables tant que la page est ouverte. |
-| **À faire (7 jours)** | examens et devoirs des sept prochains jours, priorité haute d'abord : jour et heure (heure de Tunis), lieu, priorité. Le titre ouvre l'e-mail d'origine. **Supprimer** retire un événement mal détecté, en deux temps (Supprimer, puis Confirmer la suppression). |
-| **À vérifier** | e-mails au statut « à vérifier » (classement peu sûr, ou alerte de sécurité moyenne) : expéditeur, objet, catégorie, étiquettes, confiance, justification. **Confirmer** garde la catégorie ; la liste des catégories corrige en deux clics (ouvrir, choisir), sans autre confirmation ; **Ignorer** range l'e-mail sans changer sa catégorie. Chaque changement de catégorie est noté dans le journal des corrections. |
-| **Quarantaine** | e-mails bloqués par les couches de sécurité, avec la raison de chaque alerte en français (« Bombe de décompression : archive ZIP 1 200 pour 1 », « Domaine sosie supc0m.tn »). Aucun bouton ne les libère ; l'original reste dans Outlook. |
+### Installer et démarrer le serveur
 
-Un clic sur l'objet d'un e-mail ouvre son détail : extrait nettoyé et masqué, pièces jointes et leur
-verdict, alertes, événements détectés, avec les mêmes actions. **Tous les e-mails** liste l'ensemble,
-50 par page, filtrable par statut et par catégorie ; chaque ligne montre l'expéditeur, l'objet, la
-catégorie, le statut, les étiquettes, la confiance et la justification.
+Les trois scripts sont dans `scripts/`, pour Windows PowerShell 5.1 (celui de Windows 10 et 11).
+Rien n'est téléchargé tant que vous ne lancez pas vous-même le premier.
 
-La page s'actualise toutes les 30 secondes, sauf pendant qu'une liste de catégories est ouverte. Si
-SupMail est arrêté, un bandeau le dit et propose de réessayer ; si SupMail a été relancé depuis
-l'ouverture de la page, il faut la recharger. Tout se fait au clavier : une catégorie choisie avec les
-flèches n'est envoyée qu'avec Entrée (Échap annule), et le focus ne quitte jamais le bloc où l'on
-agit : il passe à la ligne qui prend la place de l'e-mail traité. Le thème clair ou sombre suit celui du système.
+```
+powershell -ExecutionPolicy Bypass -File scripts\installer-ia.ps1
+powershell -ExecutionPolicy Bypass -File scripts\lancer-ia.ps1
+powershell -ExecutionPolicy Bypass -File scripts\mesurer-ia.ps1
+```
 
-**Sécurité de la page.** Le HTML d'un e-mail n'est jamais affiché, seulement son extrait nettoyé et
-masqué. Toute donnée venue d'un e-mail est insérée comme du texte, jamais interprétée ; les caractères
-de contrôle et ceux qui retournent le sens d'écriture apparaissent sous la forme `[U+202E]`. La page ne
-charge rien d'extérieur et n'a ni script ni style en ligne (politique CSP `default-src 'self'`) ;
-chacune de ses requêtes porte le jeton tiré au démarrage du serveur.
+- `installer-ia.ps1` télécharge l'archive Windows officielle de llama.cpp (version « cpu », depuis
+  github.com) et le modèle (depuis le dépôt `Qwen/Qwen2.5-3B-Instruct-GGUF` de huggingface.co) dans
+  `%LOCALAPPDATA%\SupMail\ia`. Chaque fichier est vérifié par son empreinte SHA-256 (celle que
+  vous donnez avec `-Sha256Llama` / `-Sha256Modele`, sinon celle que publient GitHub et Hugging
+  Face) ; sans empreinte, ou si elle ne correspond pas, le fichier est supprimé. Options :
+  `-Modele 1.5b` (Qwen2.5-1.5B, pour un PC lent ou avec peu de mémoire), `-VersionLlama b6500`
+  (une version précise), `-BloquerSortie` (en administrateur : le pare-feu interdit à
+  `llama-server.exe` toute connexion sortante).
+- `lancer-ia.ps1` démarre `llama-server -m <modèle local> --host 127.0.0.1 --port 8081 -c 4096
+  -np 1`, sans outils ni téléchargement au démarrage. Il tourne dans la fenêtre (Ctrl+C pour
+  l'arrêter), ou caché avec `-ArrierePlan` (journal dans `llama-server.log`, arrêt avec
+  `-Arreter`).
+- `mesurer-ia.ps1` envoie quelques demandes de classement sur un e-mail inventé et affiche la
+  durée de chaque requête et la mémoire vive de `llama-server` (et de `supmail`), face aux
+  objectifs du cahier des charges : moins de 10 s par e-mail et moins de 4 Go au total.
 
-**Fichiers.** `index.html`, `app.js` et `style.css` sont dans `src/web/static/`. `make` les intègre au
-programme (`outils/embarquer.c` les écrit en chaînes C dans `build/gen/`) : `supmail.exe` reste un seul
-fichier. `make test` vérifie que le contenu servi est identique, octet pour octet, à ces fichiers et
-qu'il respecte les règles ci-dessus ; `make test-ui` (facultatif, demande Node.js) fait tourner `app.js`
-dans un faux navigateur, face à une fausse API.
+### Ce que fait l'IA
+
+Les agents du §8 sont dans `src/agents/` :
+
+| Agent | Rôle | IA |
+|---|---|---|
+| a. règles (`regles.c`) | catégorie d'après les expéditeurs connus et les mots-clés ; drapeau « règle très sûre » (expéditeur connu + mot-clé) | non |
+| b. catégorie (`agent_categorie.c`) | catégorie, étiquettes (liste fermée de 34), confiance et justification | oui |
+| c. événements (`agent_evenements.c`) | dates du texte : d'abord l'extracteur à règles (`dates_texte.c`), puis l'IA complète (heure, lieu, fin, type) ou ajoute ce qu'il n'a pas vu | règles + IA |
+| d. échéances (`echeances.c`) | priorité selon le type et le délai restant | non |
+| e. sentinelle (`sentinelle.c`) | vérifie que les cinq couches de sécurité ont été appliquées ; sinon une relance, puis la quarantaine | non |
+| f. relecteur (`relecteur.c`) | désaccord entre a et b (règle pas très sûre) : b est relu, deux fois au plus ; date de c contredite par les règles : c est relu, deux fois au plus | oui |
+
+Protections : le prompt place l'e-mail entre des délimiteurs aléatoires tirés à chaque requête
+(`<email_7f3a9c>`), avec seulement l'objet et le texte nettoyés et masqués (1 500 caractères au
+plus), le domaine de l'expéditeur et les **noms** des pièces jointes, jamais leur contenu. Un
+e-mail signalé par la sécurité (SUSPECT) n'est jamais envoyé à l'IA. Chaque réponse passe par le
+garde-fou du §7.6 (JSON strict, catégorie et étiquettes autorisées, confiance entre 0 et 1, dates
+à moins d'un an, justification de 120 caractères au plus sans lien) ; une réponse rejetée donne
+une seule nouvelle tentative avec un nouveau délimiteur, puis le résultat des règles est gardé,
+« à vérifier », avec une alerte `ia_rejet`. Chaque appel a 10 s au plus, et un e-mail a 10 s en
+tout pour toutes ses demandes (relectures comprises).
+
+Règles de décision (`decision.c`) :
+
+- e-mail signalé par la sécurité : SUSPECT, quoi que réponde l'IA ;
+- a et b d'accord : la réponse de l'IA, confiance augmentée de 0,1 (au plus 0,99) ;
+- règle très sûre et IA en désaccord : la règle l'emporte, la note du relecteur est ajoutée à la
+  justification ;
+- sinon : la réponse de l'IA acceptée par le garde-fou ;
+- confiance finale inférieure à 0,6 : « à vérifier » (F9).
+
+### Sans l'IA
+
+Si le serveur n'est pas démarré, ne répond pas (10 s au plus), ou si l'IA est désactivée, SupMail
+passe en **mode sans IA** : classement par les règles (agent a), invitations `.ics`, dates écrites
+dans le texte lues par l'extracteur à règles, priorités des échéances et sentinelle. Le tri est un
+peu moins précis, mais rien n'est bloqué. Une seule ligne `INFO` est écrite au journal quand le mode
+change (avec la cause, jamais le contenu d'un e-mail) ; la disponibilité du serveur est revérifiée
+au plus une fois par minute.
+
+Les agents sont prêts et testés contre un faux `llama-server` ; leur branchement dans le traitement
+des e-mails (orchestrateur) et la table `cache_ia` arrivent avec l'étape suivante.
 
 ## Capture dans Outlook
 
@@ -278,13 +347,17 @@ Voir [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) pour installer l
 
 ```
 capture/      macro VBA et guide d'activation
+scripts/      installation, lancement et mesure du serveur d'IA local (PowerShell)
 src/util/     arène, tampons, SHA-256, UTF-8, dates, couche plateforme, journal
 src/mime/     en-têtes, RFC 2047/2231, base64, quoted-printable, jeux de caractères, arbre MIME, HTML → texte
 src/intake/   empreinte, traitement d'un fichier, copie en quarantaine, surveillance du dépôt, import
 src/security/ couches de sécurité : porte, pièces jointes et ZIP, extraction, expéditeur, masquage
 src/storage/  interface de stockage et implémentation SQLite
-src/agents/   catégories, règles de classement, invitations .ics, priorités, orchestrateur
-src/web/      serveur web local (mongoose) et API JSON du tableau de bord
+src/agents/   catégories, règles de classement, invitations .ics, priorités, orchestrateur,
+              prompt et garde-fou de l'IA, agents IA (catégorie, événements, sentinelle, relecteur), décision
+src/ai_client/ client HTTP du serveur d'IA local (llama-server)
+src/web/      serveur web local (mongoose), API JSON et page du tableau de bord (static/)
+outils/       embarquer.c : intègre les fichiers de la page au programme
 src/cli/      commandes
 tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), conteneur Linux
 docs/         cahier des charges, conception, plan

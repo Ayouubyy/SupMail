@@ -360,6 +360,66 @@ static void test_regles_expediteur_et_mot_cle(void)
     VERIFIER(PROCHE(c.confiance, 0.9f));
 }
 
+/* « Règle très sûre » (§8) : une règle d'expéditeur et un mot-clé désignent la catégorie
+ * retenue. Le drapeau ne se déduit pas de la confiance (beaucoup de mots-clés atteignent 0,9). */
+static int tres_sure(const char *adresse, const char *objet, const char *texte, int suspect,
+                     const RegleClassement *r, size_t nb, Categorie *cat)
+{
+    Email e;
+    preparer(&e, NULL, adresse, objet);
+    Classification c;
+    unsigned char decl[4] = { 9, 9, 9, 9 };
+    int sure = 42;
+    VERIFIER_EGAL_ENTIER(regles_classer_sure(&e, texte, suspect, r, nb, &c, nb > 0 ? decl : NULL, &sure),
+                         SM_OK);
+    /* Même classement que regles_classer_detail. */
+    Classification d;
+    unsigned char decl2[4] = { 7, 7, 7, 7 };
+    VERIFIER_EGAL_ENTIER(regles_classer_detail(&e, texte, suspect, r, nb, &d, nb > 0 ? decl2 : NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(c.categorie, d.categorie);
+    VERIFIER(c.confiance == d.confiance);
+    VERIFIER_EGAL_TEXTE(c.justification, d.justification);
+    VERIFIER(nb == 0 || memcmp(decl, decl2, nb) == 0);
+    if (cat != NULL)
+        *cat = c.categorie;
+    return sure;
+}
+
+static void test_regles_tres_sure(void)
+{
+    const RegleClassement r[] = {
+        { REGLE_CHAMP_EXPEDITEUR, "scolarite@supcom.tn", CAT_ADMINISTRATION },
+    };
+    Categorie cat;
+    VERIFIER_EGAL_ENTIER(tres_sure("scolarite@supcom.tn", "Attestation", NULL, 0, r, 1, &cat), 1);
+    VERIFIER_EGAL_ENTIER(cat, CAT_ADMINISTRATION);
+    VERIFIER_EGAL_ENTIER(tres_sure("scolarite@supcom.tn", "Information", "Les frais sont exigibles.", 0, r, 1,
+                                   &cat), 1);
+    /* Expéditeur connu sans mot-clé, ou mot-clé d'une autre catégorie : pas très sûre. */
+    VERIFIER_EGAL_ENTIER(tres_sure("scolarite@supcom.tn", "Information importante", NULL, 0, r, 1, &cat), 0);
+    VERIFIER_EGAL_ENTIER(tres_sure("scolarite@supcom.tn", "Calendrier des examens", NULL, 0, r, 1, &cat), 0);
+    VERIFIER_EGAL_ENTIER(cat, CAT_ADMINISTRATION);
+    /* Beaucoup de mots-clés sans règle d'expéditeur : confiance 0,95, mais pas très sûre. */
+    VERIFIER_EGAL_ENTIER(tres_sure("a@exemple.tn", "Stage PFE : offre, candidature, recrutement",
+                                   "stage pfe offre candidature recrutement internship job", 0, NULL, 0, &cat), 0);
+    VERIFIER_EGAL_ENTIER(cat, CAT_OPPORTUNITE);
+    /* Suspect : SUSPECT, jamais « très sûre ». */
+    VERIFIER_EGAL_ENTIER(tres_sure("scolarite@supcom.tn", "Attestation", NULL, 1, r, 1, &cat), 0);
+    VERIFIER_EGAL_ENTIER(cat, CAT_SUSPECT);
+    /* Aucun indice. */
+    VERIFIER_EGAL_ENTIER(tres_sure("a@exemple.tn", "Bonjour", NULL, 0, NULL, 0, &cat), 0);
+    VERIFIER_EGAL_ENTIER(cat, CAT_INCONNU);
+
+    /* tres_sure NULL accepté ; arguments invalides : SM_ERR_ARGUMENT. */
+    Email e;
+    preparer(&e, NULL, "scolarite@supcom.tn", "Attestation");
+    Classification c;
+    VERIFIER_EGAL_ENTIER(regles_classer_sure(&e, NULL, 0, r, 1, &c, NULL, NULL), SM_OK);
+    int sure = 5;
+    VERIFIER_EGAL_ENTIER(regles_classer_sure(NULL, NULL, 0, r, 1, &c, NULL, &sure), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(sure, 0);
+}
+
 static void test_regles_confiance(void)
 {
     /* EXAMEN 2 contre 0 : 0,5 + 0,5 × 2/3. */
@@ -1182,6 +1242,7 @@ void suite_regles(void)
     LANCER(test_regles_suspect);
     LANCER(test_regles_inconnu);
     LANCER(test_regles_expediteur_et_mot_cle);
+    LANCER(test_regles_tres_sure);
     LANCER(test_regles_confiance);
     LANCER(test_regles_accents_casse);
     LANCER(test_regles_mots_entiers);

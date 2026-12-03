@@ -891,6 +891,81 @@ static void test_client_ia_arguments(void)
     VERIFIER_EGAL_TEXTE(client_ia_cause_texte((IaCause)99), "inconnue");
 }
 
+/* max_tokens de la requête (prompt_max_tokens de l'agent) et limite de temps propre à un appel
+ * (reste du budget de l'e-mail). */
+static int max_tokens_envoye(const FauxLlama *f)
+{
+    cJSON *r = cJSON_Parse(faux_llama_derniere_requete(f));
+    cJSON *mt = cJSON_GetObjectItemCaseSensitive(r, "max_tokens");
+    int v = cJSON_IsNumber(mt) ? mt->valueint : -1;
+    cJSON_Delete(r);
+    return v;
+}
+
+static void test_client_ia_completer_limite(void)
+{
+    Banc b;
+    if (!banc_ouvrir(&b, DELAI_LONG))
+        return;
+    Chaine contenu;
+    chaine_init(&contenu);
+
+    /* max_tokens donné, ou CLIENT_IA_MAX_TOKENS pour 0 ou moins. */
+    VERIFIER_EGAL_ENTIER(faux_llama_programmer_contenu(b.f, CONTENU), SM_OK);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA, 1280, 0,
+                                                    &contenu), SM_OK);
+    VERIFIER_EGAL_TEXTE(contenu.donnees, CONTENU);
+    VERIFIER_EGAL_ENTIER(max_tokens_envoye(b.f), 1280);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA, 0, 0,
+                                                    &contenu), SM_OK);
+    VERIFIER_EGAL_ENTIER(max_tokens_envoye(b.f), CLIENT_IA_MAX_TOKENS);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA, -5, 0,
+                                                    &contenu), SM_OK);
+    VERIFIER_EGAL_ENTIER(max_tokens_envoye(b.f), CLIENT_IA_MAX_TOKENS);
+    /* Au-delà de CLIENT_IA_MAX_TOKENS_MAX : refusé sans rien envoyer. */
+    int avant = faux_llama_nb_completions(b.f);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA,
+                                                    CLIENT_IA_MAX_TOKENS_MAX + 1, 0, &contenu),
+                         SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), avant);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA,
+                                                    CLIENT_IA_MAX_TOKENS_MAX, 0, &contenu), SM_OK);
+    VERIFIER_EGAL_ENTIER(max_tokens_envoye(b.f), CLIENT_IA_MAX_TOKENS_MAX);
+
+    /* Limite de l'appel plus courte que celle du client : l'appel rend la main à sa limite,
+     * bien avant celle du client (DELAI_LONG). Le délai vient du budget de l'e-mail, pas du
+     * serveur : celui-ci reste disponible, sans nouvelle vérification. */
+    int sante = faux_llama_nb_sante(b.f);
+    faux_llama_programmer(b.f, FAUX_MUET, 0, NULL, 0);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA, 0, DELAI_TEST,
+                                                    &contenu), SM_ERR_ES);
+    VERIFIER_EGAL_ENTIER(client_ia_cause(b.c), IA_CAUSE_DELAI);
+    VERIFIER_EGAL_ENTIER(contenu.taille, 0);
+    VERIFIER(client_ia_duree_ms(b.c) >= DELAI_MIN && client_ia_duree_ms(b.c) < DELAI_LONG / 2);
+    VERIFIER_EGAL_ENTIER(client_ia_disponible(b.c), 1);
+    VERIFIER_EGAL_ENTIER(faux_llama_nb_sante(b.f), sante);
+    VERIFIER_EGAL_ENTIER(faux_llama_programmer_contenu(b.f, CONTENU), SM_OK);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA, 0, DELAI_TEST * 10,
+                                                    &contenu), SM_OK);
+    chaine_liberer(&contenu);
+    banc_fermer(&b);
+
+    /* Limite de l'appel plus longue que celle du client : celle du client s'applique, et le
+     * serveur muet est marqué indisponible comme pour client_ia_completer. */
+    if (!banc_ouvrir(&b, DELAI_TEST))
+        return;
+    chaine_init(&contenu);
+    VERIFIER_EGAL_ENTIER(client_ia_verifier(b.c), 1);
+    faux_llama_programmer(b.f, FAUX_MUET, 0, NULL, 0);
+    VERIFIER_EGAL_ENTIER(client_ia_completer_limite(b.c, SYSTEME, UTILISATEUR, SCHEMA, 0, DELAI_LONG,
+                                                    &contenu), SM_ERR_ES);
+    VERIFIER_EGAL_ENTIER(client_ia_cause(b.c), IA_CAUSE_DELAI);
+    VERIFIER(client_ia_duree_ms(b.c) >= DELAI_MIN && client_ia_duree_ms(b.c) < DELAI_LONG / 2);
+    VERIFIER_EGAL_ENTIER(client_ia_disponible(b.c), 0);
+    chaine_liberer(&contenu);
+    banc_fermer(&b);
+}
+
 /* Le client sur la boucle du tableau de bord : pendant qu'il attend l'IA, le navigateur est
  * toujours servi. */
 typedef struct {
@@ -975,5 +1050,6 @@ void suite_client_ia(void)
     LANCER(test_client_ia_enveloppe_invalide);
     LANCER(test_client_ia_reverification);
     LANCER(test_client_ia_arguments);
+    LANCER(test_client_ia_completer_limite);
     LANCER(test_client_ia_boucle_du_tableau_de_bord);
 }

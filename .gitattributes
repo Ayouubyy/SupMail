@@ -13,3 +13,5 @@ tests/ui/* text eol=lf
 # Bibliothèques fournies : octets identiques à l'original (SHA-256 dans VERSION).
 third_party/mongoose/** -text
 third_party/cjson/** -text
+# Scripts PowerShell de Windows : CRLF (et BOM UTF-8 pour les accents sous PowerShell 5.1).
+*.ps1 text eol=crlf
