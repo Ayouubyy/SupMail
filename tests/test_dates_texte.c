@@ -307,7 +307,7 @@ static void test_dates_texte_titres(void)
              minuit(2026, 12, 4), 0, 0, "", "Le TP de réseaux est prévu");
     UNE_DATE("Rappel : le 4 décembre à 10h", JEU3, tunis(2026, 12, 4, 10, 0), 0, 1, "", "");
     UNE_DATE("Date limite : 2026-12-18", JEU3, minuit(2026, 12, 18), 0, 0, "", "");
-    UNE_DATE("> Soutenance PFE (le 4 décembre)", JEU3, minuit(2026, 12, 4), 0, 0, "",
+    UNE_DATE("- Soutenance PFE (le 4 décembre)", JEU3, minuit(2026, 12, 4), 0, 0, "",
              "Soutenance PFE");
     UNE_DATE("Le TP, prévu le 4 décembre, est annulé", JEU3, minuit(2026, 12, 4), 0, 0, "",
              "Le TP, prévu, est annulé");
@@ -381,6 +381,54 @@ static void test_dates_texte_plusieurs(void)
     /* Même jour, précision différente : deux dates. */
     VERIFIER_EGAL_ENTIER(extraire(__LINE__, "le 3 décembre, puis le 3 décembre à 9h", NOV25, d, NB_MAX),
                          2);
+}
+
+/* Revue p4-dates, constat 3 : les en-têtes d'un message cité (réponse, transfert) ne sont pas des
+   événements, ni les lignes citées par « > ». Le texte cité sans « > » (Outlook) reste lu. */
+static void test_dates_texte_citations(void)
+{
+    UNE_DATE("Merci, je serai là.\n\n-----Message d'origine-----\nDe : Prof <p@supcom.tn>\n"
+             "Envoyé : jeudi 3 décembre 2026 09:15\nÀ : etudiants@supcom.tn\nObjet : DS le 4 décembre\n\n"
+             "Le DS aura lieu le 10 décembre à 9h.",
+             JEU3, tunis(2026, 12, 10, 9, 0), 0, 1, "", "Le DS aura lieu");
+    /* Le fragment de la revue, sans « De : ». */
+    AUCUNE_DATE("Envoyé : jeudi 3 décembre 2026 09:15\nÀ : etudiants@supcom.tn", JEU3);
+    AUCUNE_DATE("Envoyé : jeudi 3 décembre 2026 09:15", JEU3);
+    AUCUNE_DATE("From: Prof <p@supcom.tn>\r\nSent: Thursday, December 3, 2026 9:15 AM\r\n"
+                "To: etudiants@supcom.tn\r\nSubject: TP le 4 décembre à 14h", JEU3);
+    /* Transfert Gmail (étiquettes mêlées), en gras après conversion du HTML. */
+    AUCUNE_DATE("---------- Message transféré ---------\n*De :* Prof <p@supcom.tn>\n"
+                "*Date:* jeu. 3 déc. 2026 à 09:15\n*Subject:* DS\n*To:* <etudiants@supcom.tn>", JEU3);
+    AUCUNE_DATE("De : Prof\nDate : jeudi 3 décembre 2026 09:15\nPièces jointes : sujet.pdf", JEU3);
+    /* Transfert Thunderbird : l'objet vient en premier. */
+    AUCUNE_DATE("-------- Message transféré --------\nSujet : DS le 4 décembre\n"
+                "Date : Thu, 3 Dec 2026 09:15:00 +0100\nDe : Prof <p@supcom.tn>\nPour : etudiants", JEU3);
+    /* Le bloc s'arrête à la première ligne sans étiquette, même sans ligne vide. */
+    UNE_DATE("De : Prof\nEnvoyé : jeudi 3 décembre 2026 09:15\nObjet : DS\nLe DS aura lieu le 10 décembre",
+             JEU3, minuit(2026, 12, 10), 0, 0, "", "Le DS aura lieu");
+
+    /* Réponse Gmail : la ligne « Le … a écrit : » et les lignes « > ». */
+    UNE_DATE("Réunion le 10 décembre.\n\nLe jeu. 3 déc. 2026 à 09:15, Prof <p@supcom.tn> a écrit :\n"
+             "> Le DS aura lieu le 4 décembre à 9h.\n>\n> > Rappel : TP le 5 décembre",
+             JEU3, minuit(2026, 12, 10), 0, 0, "", "Réunion");
+    AUCUNE_DATE("Le jeu. 3 déc. 2026 à 09:15, Prof <p@supcom.tn> a écrit :", JEU3);
+    AUCUNE_DATE("Le 03/12/2026 à 09:15, Prof a écrit\xC2\xA0:", JEU3);
+    AUCUNE_DATE("Le jeu. 3 déc. 2026 à 09:15, Mohamed Ben Ali <mohamed.benali@supcom.tn> a\nécrit :",
+                JEU3);
+    AUCUNE_DATE("On Thu, Dec 3, 2026 at 9:15 AM Prof <p@supcom.tn> wrote:\n> DS le 4 décembre", JEU3);
+    AUCUNE_DATE("> Soutenance PFE (le 4 décembre)", JEU3);
+    AUCUNE_DATE("  > le 4 décembre à 9h", JEU3);
+
+    /* Pas des en-têtes cités : des étiquettes dans le corps, un « a écrit : » au milieu d'une
+       ligne, une ligne qui commence par « Le ». */
+    UNE_DATE("Objet : réunion\nDate : 15/12/2026", JEU3, minuit(2026, 12, 15), 0, 0, "", "");
+    UNE_DATE("De : 8h à 10h, le 4 décembre", JEU3, tunis(2026, 12, 4, 8, 0), tunis(2026, 12, 4, 10, 0),
+             1, "", "");
+    UNE_DATE("Le prof a écrit : DS le 4 décembre", JEU3, minuit(2026, 12, 4), 0, 0, "",
+             "Le prof a écrit : DS");
+    UNE_DATE("Le 4 décembre à 9h : DS", JEU3, tunis(2026, 12, 4, 9, 0), 0, 1, "", "DS");
+    /* Une phrase finie ne se prolonge pas en attribution sur la ligne suivante. */
+    UNE_DATE("Le 4 décembre, DS.\nLe prof a écrit :", JEU3, minuit(2026, 12, 4), 0, 0, "", "DS");
 }
 
 static void test_dates_texte_faux_positifs(void)
@@ -526,7 +574,7 @@ static void test_dates_texte_salade_de_mots(void)
         "jusqu'", "h", "9h", "14h30", "12:00", "23h59", "heures", "salle", "amphi", "B12", "A", "n°",
         "bloc", "du bloc", ";", "\n", "\n\n", "(", ")", "«", "»", "\xFF", "\xC3", "\xE2\x80",
         "é", "\xCC\x81", "%", "+216", "71", "v1.2", "aujourd", "'", "’", "hui", "\t", "\xC2\xA0",
-        "Rappel", "DS", "TP",
+        "Rappel", "DS", "TP", ">", "De", "Date", "Envoyé", "*", "écrit", "wrote", "Le", "On",
     };
     static const char *const SEPARATEURS[] = { " ", "", " ", "  " };
     graine = 99;
@@ -575,7 +623,8 @@ static void test_dates_texte_lignes_tres_longues(void)
     const size_t TAILLE = (size_t)1 << 18;
     static const char *const MOTIFS[] = {
         "a", "1/", "7", " ", "é", "\xFF", "h", "le ", "9h-", "salle ", "de 10h à ", "15/",
-        "\xC3\xA9\xCC\x81", "du 3 au ", "à 14h ",
+        "\xC3\xA9\xCC\x81", "du 3 au ", "à 14h ", "De : 1\n", "Envoyé : le 4 déc.\n",
+        "> le 4 déc.\n", "Le 3 déc. a\n", "Le 3 a écrit :\n",
     };
     for (size_t i = 0; i < sizeof MOTIFS / sizeof MOTIFS[0]; i++) {
         char *t = repeter(MOTIFS[i], TAILLE);
@@ -662,6 +711,7 @@ void suite_dates_texte(void)
     LANCER(test_dates_texte_titres);
     LANCER(test_dates_texte_plage_jours);
     LANCER(test_dates_texte_plusieurs);
+    LANCER(test_dates_texte_citations);
     LANCER(test_dates_texte_faux_positifs);
     LANCER(test_dates_texte_arguments);
     LANCER(test_dates_texte_octets_aleatoires);

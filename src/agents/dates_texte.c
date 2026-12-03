@@ -1097,6 +1097,147 @@ static void copier_lieu(const Texte *x, const Etendue *e, char *lieu, size_t cap
     }
 }
 
+/* ---- Texte cité (réponse, transfert) ---- */
+
+#define ATTRIBUTION_MAX 512   /* octets examinés pour une ligne « Le … a écrit : » */
+
+/* Position du saut de ligne qui termine la ligne contenant pos, ou fin du texte. */
+static size_t fin_ligne(const Texte *x, size_t pos)
+{
+    const char *p = memchr(x->t + pos, '\n', x->n - pos);
+    return p == NULL ? x->n : (size_t)(p - x->t);
+}
+
+/* Jeton suivant s'il est sur la même ligne (0 sinon). */
+static int sur_la_ligne(const Texte *x, const Jeton *j, Jeton *k)
+{
+    lire(x, j->fin, k);
+    return k->type != J_FIN && k->lignes == 0;
+}
+
+typedef enum { E_AUCUNE, E_AUTRE, E_DE, E_DATE, E_ENVOYE } Etiquette;
+
+typedef struct {
+    const char *mot, *suite;   /* suite : second mot (« Pièces jointes »), NULL s'il n'y en a pas */
+    Etiquette   genre;
+} Entete;
+
+static const Entete ENTETES[] = {
+    { "de", NULL, E_DE },             { "from", NULL, E_DE },          { "envoye", NULL, E_ENVOYE },
+    { "sent", NULL, E_ENVOYE },       { "date", NULL, E_DATE },        { "a", NULL, E_AUTRE },
+    { "to", NULL, E_AUTRE },          { "pour", NULL, E_AUTRE },       { "cc", NULL, E_AUTRE },
+    { "cci", NULL, E_AUTRE },         { "bcc", NULL, E_AUTRE },        { "objet", NULL, E_AUTRE },
+    { "subject", NULL, E_AUTRE },     { "sujet", NULL, E_AUTRE },      { "importance", NULL, E_AUTRE },
+    { "attachments", NULL, E_AUTRE }, { "pieces", "jointes", E_AUTRE }, { "piece", "jointe", E_AUTRE },
+    { "copie", "a", E_AUTRE },        { "repondre", "a", E_AUTRE },    { "reply", "to", E_AUTRE },
+    { NULL, NULL, E_AUCUNE },
+};
+
+/* Étiquette d'en-tête qui ouvre la ligne dont j est le premier jeton : « De : », « Envoyé : »,
+ * « *Date:* » (gras d'un transfert Gmail converti en texte), « Pièces jointes : », « Reply-To: ». */
+static Etiquette etiquette(const Texte *x, const Jeton *j)
+{
+    Jeton k = *j;
+    for (int i = 0; i < 2 && est_signe(&k, '*'); i++)
+        if (!sur_la_ligne(x, &k, &k))
+            return E_AUCUNE;
+    if (k.type != J_MOT || k.mot[0] == '\0')
+        return E_AUCUNE;
+    const Entete *e = ENTETES;
+    while (e->mot != NULL && strcmp(e->mot, k.mot) != 0)
+        e++;
+    if (e->mot == NULL)
+        return E_AUCUNE;
+    if (e->suite != NULL) {
+        if (!sur_la_ligne(x, &k, &k) || (est_tiret(&k) && !sur_la_ligne(x, &k, &k))
+            || !est_mot(&k, e->suite))
+            return E_AUCUNE;
+    }
+    if (!sur_la_ligne(x, &k, &k) || (est_signe(&k, '*') && !sur_la_ligne(x, &k, &k)))
+        return E_AUCUNE;
+    return est_signe(&k, ':') ? e->genre : E_AUCUNE;
+}
+
+/* Suite de lignes consécutives à étiquette qui commence à la ligne de j ; *fin reçoit la fin de sa
+ * dernière ligne (j->debut si la ligne n'a pas d'étiquette). C'est l'en-tête d'un message cité si
+ * elle contient « Envoyé : » (« Sent: »), ou à la fois « De : » (« From: ») et « Date : » : un
+ * « De : 8h à 10h » ou un « Objet : … » suivi de « Date : … » dans le corps restent lus. */
+static int bloc_entetes(const Texte *x, const Jeton *j, size_t *fin)
+{
+    int de = 0, date = 0, envoye = 0;
+    Jeton k = *j;
+    *fin = j->debut;
+    for (;;) {
+        Etiquette e = etiquette(x, &k);
+        if (e == E_AUCUNE)
+            break;
+        de |= e == E_DE;
+        date |= e == E_DATE;
+        envoye |= e == E_ENVOYE;
+        *fin = fin_ligne(x, k.debut);
+        lire(x, *fin, &k);
+        if (k.type == J_FIN || k.lignes != 1)   /* fin du texte ou ligne vide */
+            break;
+    }
+    return envoye || (de && date);
+}
+
+/* Ligne d'attribution d'une réponse : « Le jeu. 3 déc. 2026 à 09:15, Prof <p@supcom.tn> a
+ * écrit : », « On Thu, Dec 3, 2026 at 9:15 AM Prof <p@supcom.tn> wrote: ». Elle commence par
+ * « Le » ou « On », contient un nombre et se termine par « a écrit : » ou « wrote: » ; elle peut
+ * être coupée en deux lignes (pas après une fin de phrase). Renvoie la fin de sa dernière ligne,
+ * 0 si la ligne de j n'en est pas une. */
+static size_t attribution(const Texte *x, const Jeton *j)
+{
+    if (!est_mot(j, "le") && !est_mot(j, "on"))
+        return 0;
+    Jeton a, b, k = *j, s;   /* a, b : les deux jetons qui précèdent k */
+    memset(&a, 0, sizeof a);
+    memset(&b, 0, sizeof b);
+    int nombre = 0, coupee = 0;
+    for (;;) {
+        lire(x, k.fin, &s);
+        nombre |= k.type == J_NOMBRE;
+        if (s.type == J_FIN || s.lignes > 0) {   /* k termine une ligne */
+            if (est_signe(&k, ':') && nombre
+                && ((est_mot(&b, "a") && est_mot(&a, "ecrit")) || est_mot(&a, "wrote")))
+                return fin_ligne(x, k.fin);
+            if (s.type == J_FIN || s.lignes > 1 || coupee || est_signe(&k, '.') || est_signe(&k, ':')
+                || est_signe(&k, '!') || est_signe(&k, '?') || est_signe(&k, ';'))
+                return 0;
+            coupee = 1;
+        }
+        if (s.debut - j->debut > ATTRIBUTION_MAX)
+            return 0;
+        b = a;
+        a = k;
+        k = s;
+    }
+}
+
+/* La ligne dont j est le premier jeton appartient-elle à un message cité : ligne « > … »,
+ * attribution « Le … a écrit : », bloc d'en-têtes « De : … Envoyé : … » ? *saut reçoit alors la
+ * fin de la partie citée. *examinee : fin de la dernière suite de lignes à étiquette déjà
+ * examinée, pour ne pas la relire à chacune de ses lignes. */
+static int ligne_citee(const Texte *x, const Jeton *j, size_t *examinee, size_t *saut)
+{
+    if (est_signe(j, '>')) {
+        *saut = fin_ligne(x, j->fin);
+        return 1;
+    }
+    size_t f = attribution(x, j);
+    if (f != 0) {
+        *saut = f;
+        return 1;
+    }
+    if (j->debut < *examinee)
+        return 0;
+    if (!bloc_entetes(x, j, examinee))
+        return 0;
+    *saut = *examinee;
+    return 1;
+}
+
 /* ---- Extraction ---- */
 
 typedef struct {
@@ -1175,9 +1316,18 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
     Texte x = { texte, strlen(texte) };
     Sortie s = { &x, (maintenant + DECALAGE_TUNIS) / 86400, out, nb, 0 };
     Jeton prec[2], j;
+    size_t examinee = 0, saut;
     memset(prec, 0, sizeof prec);
     lire(&x, 0, &j);
     while (j.type != J_FIN && *nb < max) {
+        /* Début de ligne (prec[0] n'est vide qu'au premier jeton et après une partie citée) : le
+           message cité est sauté. Aucune expression ne lit « > » ni une étiquette suivie de « : »,
+           donc aucune ne commence avant et ne déborde dans une ligne citée. */
+        if ((j.lignes > 0 || prec[0].type == J_FIN) && ligne_citee(&x, &j, &examinee, &saut)) {
+            memset(prec, 0, sizeof prec);
+            lire(&x, saut, &j);
+            continue;
+        }
         DateLue d;
         Horaire h, h2;
         const Jeton *dernier = NULL;   /* dernier jeton de l'expression retenue */

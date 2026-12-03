@@ -23,6 +23,12 @@
  *     « labo 3 », « bloc E », « salle n°12 », « labo Réseaux 2 », « salle 12 du bloc B »,
  *     « salles B12, B13 et B14 ».
  *
+ * Message cité (réponse, transfert) : ses en-têtes ne sont pas des événements. Sont sautés les
+ * lignes qui commencent par « > », la ligne « Le … a écrit : » / « On … wrote: » (même coupée en
+ * deux lignes) et le bloc de lignes « De : … Envoyé : … À : … Objet : … » / « From: … Sent: … »
+ * (une suite de lignes à étiquette qui contient « Envoyé : » ou « Sent: », ou « De : » et
+ * « Date : »). Le texte cité sans « > » (corps d'un message Outlook cité) reste lu.
+ *
  * Fuseau : Africa/Tunis, UTC+1 toute l'année (pas d'heure d'été en Tunisie depuis 2009).
  * Année absente : la première date valide à partir de la veille de `maintenant` (un e-mail de
  * décembre qui parle du « 10 janvier » vise l'année suivante ; « 29 février » vise la prochaine
