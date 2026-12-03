@@ -59,7 +59,20 @@ static void aucune_date(int ligne, const char *texte, int64_t maintenant)
 }
 #define AUCUNE_DATE(...) aucune_date(__LINE__, __VA_ARGS__)
 
-/* Terminé par NUL dans le tableau, UTF-8 valide, sans caractère de contrôle ni blanc aux bords. */
+/* Marque bidirectionnelle (U+061C, U+200E, U+200F, U+202A à U+202E, U+2066 à U+2069) en s, de
+   longueur UTF-8 l. */
+static int marque_bidi(const unsigned char *s, size_t l)
+{
+    if (l == 2)
+        return s[0] == 0xD8 && s[1] == 0x9C;
+    if (l != 3 || s[0] != 0xE2)
+        return 0;
+    unsigned c = ((unsigned)(s[1] & 0x3F) << 6) | (s[2] & 0x3F);   /* U+2000 + c */
+    return c == 0x0E || c == 0x0F || (c >= 0x2A && c <= 0x2E) || (c >= 0x66 && c <= 0x69);
+}
+
+/* Terminé par NUL dans le tableau, UTF-8 valide, sans caractère de contrôle, marque
+   bidirectionnelle ni blanc aux bords. */
 static int texte_propre(const char *s, size_t cap)
 {
     const char *z = memchr(s, '\0', cap);
@@ -68,7 +81,8 @@ static int texte_propre(const char *s, size_t cap)
     size_t n = (size_t)(z - s);
     for (size_t i = 0; i < n;) {
         size_t l = utf8_sequence_valide((const unsigned char *)s + i, n - i);
-        if (l == 0 || (l == 1 && ((unsigned char)s[i] < 0x20 || s[i] == 0x7F)))
+        if (l == 0 || (l == 1 && ((unsigned char)s[i] < 0x20 || s[i] == 0x7F))
+            || marque_bidi((const unsigned char *)s + i, l))
             return 0;
         i += l;
     }
@@ -316,6 +330,11 @@ static void test_dates_texte_titres(void)
              "Le TP, prévu, est annulé");
     UNE_DATE("Hackathon du 3 au 5 décembre", NOV25, minuit(2026, 12, 3), minuit(2026, 12, 6), 0, "",
              "Hackathon");
+    /* Marques bidirectionnelles (U+061C, U+200F, U+2067) et U+180E : jamais dans le titre. */
+    UNE_DATE("DS \xD8\x9C Réseaux\xE2\x80\x8F le 4 décembre", JEU3, minuit(2026, 12, 4), 0, 0, "",
+             "DS Réseaux");
+    UNE_DATE("TP\xE1\xA0\x8E Signal \xE2\x81\xA7le 4 décembre", JEU3, minuit(2026, 12, 4), 0, 0, "",
+             "TP Signal");
 
     /* Titre long : coupé à moins de 160 octets, sur une frontière de caractère. */
     char texte[700];

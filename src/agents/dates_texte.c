@@ -197,8 +197,8 @@ static int invisible(const Jeton *j)
     if (j->type != J_SIGNE)
         return 0;
     uint32_t c = j->signe;
-    return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD || c == 0xFFFD || c == 0x200E
-        || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069)
+    return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD || c == 0xFFFD || c == 0x061C
+        || c == 0x180E || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069)
         || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xFFF9 && c <= 0xFFFB)
         || (c >= 0xE0000 && c <= 0xE007F);
 }
