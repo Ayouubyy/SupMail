@@ -827,11 +827,11 @@ Private Sub PreparerPiece(ByVal pj As Object, ByVal niveau As Long, ByRef conten
     If Len(nom) = 0 Then nom = pj.DisplayName
     typePj = pj.Type
     If typePj <> PJ_PAR_VALEUR And typePj <> PJ_ELEMENT_INCLUS Then
-        Ignorer contenu, nom, "type"
+        NoterIgnoree contenu, nom, "type"
         Exit Sub
     End If
     If pj.Size > TAILLE_MAX_PJ Or TailleEncodee(pj.Size) > budget Then
-        Ignorer contenu, nom, "taille"
+        NoterIgnoree contenu, nom, "taille"
         Exit Sub
     End If
     If typePj = PJ_ELEMENT_INCLUS Then
@@ -865,7 +865,7 @@ Private Sub PreparerPiece(ByVal pj As Object, ByVal niveau As Long, ByRef conten
     estime = TaillePartie(p)
     If estime > budget Then
         SupprimerFichier p.CheminTemp
-        Ignorer contenu, nom, "taille"
+        NoterIgnoree contenu, nom, "taille"
         Exit Sub
     End If
     budget = budget - estime
@@ -874,7 +874,7 @@ Private Sub PreparerPiece(ByVal pj As Object, ByVal niveau As Long, ByRef conten
     Exit Sub
 Echec:
     SupprimerFichier p.CheminTemp                     ' copie partielle eventuelle
-    Ignorer contenu, nom, "erreur"
+    NoterIgnoree contenu, nom, "erreur"
 End Sub
 
 ' Element Outlook joint, deja copie en .msg dans p.CheminTemp. Il est rouvert (OpenSharedItem) et
@@ -939,7 +939,7 @@ Echec:
 End Sub
 
 ' Ajoute une ligne X-SupMail-PJ-Ignoree pour la piece nom (precedee du prefixe de contenu).
-Private Sub Ignorer(ByRef contenu As ContenuMessage, ByVal nom As String, ByVal raison As String)
+Private Sub NoterIgnoree(ByRef contenu As ContenuMessage, ByVal nom As String, ByVal raison As String)
     contenu.Ignorees = contenu.Ignorees & "X-SupMail-PJ-Ignoree: " & NomAscii(contenu.Prefixe & nom) _
                        & "; raison=" & raison & vbCrLf
 End Sub
@@ -1045,7 +1045,7 @@ Private Sub PreparerInvitation(ByVal item As Object, ByRef contenu As ContenuMes
     estime = TaillePartie(p)
     If estime > budget Then
         SupprimerFichier p.CheminTemp
-        Ignorer contenu, "invitation.ics", "taille"
+        NoterIgnoree contenu, "invitation.ics", "taille"
         Exit Sub
     End If
     budget = budget - estime
@@ -1054,7 +1054,7 @@ Private Sub PreparerInvitation(ByVal item As Object, ByRef contenu As ContenuMes
     Exit Sub
 Echec:
     SupprimerFichier p.CheminTemp                     ' copie partielle eventuelle
-    Ignorer contenu, "invitation.ics", "erreur"
+    NoterIgnoree contenu, "invitation.ics", "erreur"
 End Sub
 
 ' METHOD iCalendar d'apres la classe du message de reunion ; "" s'il n'y a pas de fichier a joindre.
