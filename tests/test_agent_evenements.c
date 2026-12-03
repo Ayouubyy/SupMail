@@ -489,12 +489,26 @@ static void test_agent_evenements_cache(void)
     VERIFIER_EGAL_ENTIER(r.ia_utilisee, 1);
     VERIFIER_EGAL_ENTIER(r.evenements[0].fin, jour(2026, 12, 3) + 10 * 3600);
     VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 1);
-    /* Reçu deux ans plus tard (même date d'envoi : même clé) : la date rangée est à plus d'un
-     * an ; le cache ne compte pas, l'IA est redemandée. */
-    banc_ia_repondre(&b, "{\"evenements\":[]}");
-    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi() + 2 * 366 * 86400LL, 0, NULL, &r), SM_OK);
-    VERIFIER_EGAL_ENTIER(r.demande.depuis_cache, 0);
+    /* Reçu 360 jours après l'envoi : la date d'envoi reste la date de départ, le prompt et sa
+     * clé ne changent pas ; mais la date rangée (10 jours avant l'envoi) est maintenant à plus
+     * d'un an de la réception : la réponse du cache repasse le garde-fou, est refusée, l'IA est
+     * redemandée et sa réponse remplace l'ancienne sous la même clé. */
+    PromptEntree e2 = entree("Inscriptions", "Les inscriptions sont ouvertes.");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"Inscriptions\",\"debut\":\"2026-11-21\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e2, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.ia_utilisee, 1);
+    VERIFIER_EGAL_ENTIER(r.nb, 1);
+    VERIFIER_EGAL_ENTIER(k.nb, 2);
+    VERIFIER_EGAL_ENTIER(k.ecritures, 2);
     VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 2);
+    banc_ia_repondre(&b, "{\"evenements\":[]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e2, envoi() + 360 * 86400LL, 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.demande.issue, IA_ISSUE_ACCEPTEE);
+    VERIFIER_EGAL_ENTIER(r.demande.depuis_cache, 0);
+    VERIFIER_EGAL_ENTIER(r.nb, 0);
+    VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 3);
+    VERIFIER_EGAL_ENTIER(k.nb, 2);          /* même clé : valeur remplacée */
+    VERIFIER_EGAL_ENTIER(k.ecritures, 3);
     banc_cache_liberer(&k);
     banc_ia_fermer(&b);
 }
