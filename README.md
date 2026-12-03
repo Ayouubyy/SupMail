@@ -147,6 +147,85 @@ Les e-mails piégés (les sept du §13, plus un `.eml` joint en `application/oct
 `tests/fixtures/pieges/` (voir [tests/fixtures/README.md](tests/fixtures/README.md)) ;
 `make pieges` les régénère.
 
+## IA locale
+
+SupMail peut s'aider d'un petit modèle de langage qui tourne **sur votre ordinateur** :
+`llama-server` (llama.cpp) avec Qwen2.5-3B-Instruct quantifié en 4 bits (Q4_K_M, environ 2 Go).
+Il n'écoute que sur `http://127.0.0.1:8081` (le port 8080 est celui du tableau de bord) : aucun
+e-mail ne quitte la machine. L'IA est facultative : sans elle, SupMail reste utilisable (voir
+[Sans l'IA](#sans-lia)).
+
+### Installer et démarrer le serveur
+
+Les trois scripts sont dans `scripts/`, pour Windows PowerShell 5.1 (celui de Windows 10 et 11).
+Rien n'est téléchargé tant que vous ne lancez pas vous-même le premier.
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\installer-ia.ps1
+powershell -ExecutionPolicy Bypass -File scripts\lancer-ia.ps1
+powershell -ExecutionPolicy Bypass -File scripts\mesurer-ia.ps1
+```
+
+- `installer-ia.ps1` télécharge l'archive Windows officielle de llama.cpp (version « cpu », depuis
+  github.com) et le modèle (depuis le dépôt `Qwen/Qwen2.5-3B-Instruct-GGUF` de huggingface.co) dans
+  `%LOCALAPPDATA%\SupMail\ia`. Chaque fichier est vérifié par son empreinte SHA-256 (celle que
+  vous donnez avec `-Sha256Llama` / `-Sha256Modele`, sinon celle que publient GitHub et Hugging
+  Face) ; sans empreinte, ou si elle ne correspond pas, le fichier est supprimé. Options :
+  `-Modele 1.5b` (Qwen2.5-1.5B, pour un PC lent ou avec peu de mémoire), `-VersionLlama b6500`
+  (une version précise), `-BloquerSortie` (en administrateur : le pare-feu interdit à
+  `llama-server.exe` toute connexion sortante).
+- `lancer-ia.ps1` démarre `llama-server -m <modèle local> --host 127.0.0.1 --port 8081 -c 4096
+  -np 1`, sans outils ni téléchargement au démarrage. Il tourne dans la fenêtre (Ctrl+C pour
+  l'arrêter), ou caché avec `-ArrierePlan` (journal dans `llama-server.log`, arrêt avec
+  `-Arreter`).
+- `mesurer-ia.ps1` envoie quelques demandes de classement sur un e-mail inventé et affiche la
+  durée de chaque requête et la mémoire vive de `llama-server` (et de `supmail`), face aux
+  objectifs du cahier des charges : moins de 10 s par e-mail et moins de 4 Go au total.
+
+### Ce que fait l'IA
+
+Les agents du §8 sont dans `src/agents/` :
+
+| Agent | Rôle | IA |
+|---|---|---|
+| a. règles (`regles.c`) | catégorie d'après les expéditeurs connus et les mots-clés ; drapeau « règle très sûre » (expéditeur connu + mot-clé) | non |
+| b. catégorie (`agent_categorie.c`) | catégorie, étiquettes (liste fermée de 34), confiance et justification | oui |
+| c. événements (`agent_evenements.c`) | dates du texte : d'abord l'extracteur à règles (`dates_texte.c`), puis l'IA complète (heure, lieu, fin, type) ou ajoute ce qu'il n'a pas vu | règles + IA |
+| d. échéances (`echeances.c`) | priorité selon le type et le délai restant | non |
+| e. sentinelle (`sentinelle.c`) | vérifie que les cinq couches de sécurité ont été appliquées ; sinon une relance, puis la quarantaine | non |
+| f. relecteur (`relecteur.c`) | désaccord entre a et b (règle pas très sûre) : b est relu, deux fois au plus ; date de c contredite par les règles : c est relu, deux fois au plus | oui |
+
+Protections : le prompt place l'e-mail entre des délimiteurs aléatoires tirés à chaque requête
+(`<email_7f3a9c>`), avec seulement l'objet et le texte nettoyés et masqués (1 500 caractères au
+plus), le domaine de l'expéditeur et les **noms** des pièces jointes, jamais leur contenu. Un
+e-mail signalé par la sécurité (SUSPECT) n'est jamais envoyé à l'IA. Chaque réponse passe par le
+garde-fou du §7.6 (JSON strict, catégorie et étiquettes autorisées, confiance entre 0 et 1, dates
+à moins d'un an, justification de 120 caractères au plus sans lien) ; une réponse rejetée donne
+une seule nouvelle tentative avec un nouveau délimiteur, puis le résultat des règles est gardé,
+« à vérifier », avec une alerte `ia_rejet`. Chaque appel a 10 s au plus, et un e-mail a 10 s en
+tout pour toutes ses demandes (relectures comprises).
+
+Règles de décision (`decision.c`) :
+
+- e-mail signalé par la sécurité : SUSPECT, quoi que réponde l'IA ;
+- a et b d'accord : la réponse de l'IA, confiance augmentée de 0,1 (au plus 0,99) ;
+- règle très sûre et IA en désaccord : la règle l'emporte, la note du relecteur est ajoutée à la
+  justification ;
+- sinon : la réponse de l'IA acceptée par le garde-fou ;
+- confiance finale inférieure à 0,6 : « à vérifier » (F9).
+
+### Sans l'IA
+
+Si le serveur n'est pas démarré, ne répond pas (10 s au plus), ou si l'IA est désactivée, SupMail
+passe en **mode sans IA** : classement par les règles (agent a), invitations `.ics`, dates écrites
+dans le texte lues par l'extracteur à règles, priorités des échéances et sentinelle. Le tri est un
+peu moins précis, mais rien n'est bloqué. Une seule ligne `INFO` est écrite au journal quand le mode
+change (avec la cause, jamais le contenu d'un e-mail) ; la disponibilité du serveur est revérifiée
+au plus une fois par minute.
+
+Les agents sont prêts et testés contre un faux `llama-server` ; leur branchement dans le traitement
+des e-mails (orchestrateur) et la table `cache_ia` arrivent avec l'étape suivante.
+
 ## Capture dans Outlook
 
 Voir [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) pour installer la macro dans Outlook classique.

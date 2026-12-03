@@ -12,7 +12,7 @@
   - **Model**: Qwen2.5-3B-Instruct Q4_K_M (~2 GB; French and English). Fallback for slow PCs: Qwen2.5-1.5B-Instruct Q4_K_M (risk R3).
   - It is started by the user with `scripts/installer-ia.ps1` and `scripts/lancer-ia.ps1`: `--host 127.0.0.1 --port 8081 -c 4096`, no tools, no `--api-key` needed.
 - **HTTP client** (`src/ai_client/client_ia.{h,c}`): mongoose's client, not libcurl (roadmap decision 2).
-  - Calls: `GET /health` (200 → available), and `POST /v1/chat/completions` with `{"messages":[system,user],"temperature":0,"max_tokens":300,"cache_prompt":true,"response_format":{"type":"json_object","schema":<schema>}}`.
+  - Calls: `GET /health` (200 → available), and `POST /v1/chat/completions` with `{"messages":[system,user],"temperature":0,"max_tokens":<prompt_max_tokens(agent)>,"cache_prompt":true,"response_format":{"type":"json_object","schema":<schema>}}`. max_tokens is 300 for agent b and 1280 for agent c (`prompt_max_tokens`).
   - Every call has a hard **10 s** limit (§8). Responses are capped at 64 KB.
   - The answer is `choices[0].message.content`. Availability is checked again at most every 60 s.
 - **Prompt protection (§8)** (`src/agents/prompt.{h,c}`):
