@@ -170,9 +170,9 @@ int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant,
  *       . ou seuls, un nom de domaine dont le dernier label est un domaine de premier niveau
  *         possible (« xn--… », ou deux lettres au moins qui ne sont pas une extension de fichier
  *         courante comme pdf, docx, ics, js : « rapport.pdf », « Node.js » passent, « malware.zip »
- *         non), sauf si
- *         c'est l'un des domaines_permis ou l'un de leurs sous-domaines (« supcom.tn »,
- *         « etudiants.supcom.tn » ; pas « supcom.tn.evil.tk », « xsupcom.tn », « supсom.tn »).
+ *         non), sauf si c'est l'un des domaines_permis ou l'un de leurs sous-domaines
+ *         (« supcom.tn », « etudiants.supcom.tn » ; pas « supcom.tn.evil.tk », « xsupcom.tn »,
+ *         « supсom.tn »).
  *         Un domaine permis suivi d'un chemin ou d'un port reste un lien.
  * domaines_permis : nb_domaines entrées (casse ignorée, points aux bouts ignorés, entrées NULL
  * ou vides ignorées) ; NULL : aucun. Y mettre les domaines de l'école, jamais le domaine d'un
