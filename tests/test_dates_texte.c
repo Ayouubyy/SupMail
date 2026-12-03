@@ -192,6 +192,11 @@ static void test_dates_texte_heure_apres_signe(void)
     UNE_DATE("Jeudi 10 décembre - 14h", JEU3, tunis(2026, 12, 10, 14, 0), 0, 1, "", "");
     UNE_DATE("Jeudi 10 décembre – 14h-16h, amphi A", JEU3, tunis(2026, 12, 10, 14, 0),
              tunis(2026, 12, 10, 16, 0), 1, "amphi A", "");
+    /* « matin », « soir », « après-midi » entre la date et l'heure. */
+    UNE_DATE("Réunion demain matin à 9h", JEU3, tunis(2026, 12, 4, 9, 0), 0, 1, "", "Réunion");
+    UNE_DATE("Le 4 décembre après-midi, 14h-16h", JEU3, tunis(2026, 12, 4, 14, 0),
+             tunis(2026, 12, 4, 16, 0), 1, "", "");
+    UNE_DATE("Lundi 7 décembre soir : 20h", JEU3, tunis(2026, 12, 7, 20, 0), 0, 1, "", "");
     /* L'heure avant la date, sur une autre ligne : rien ne les relie. */
     UNE_DATE("Permanence à 14h\nle 4 décembre", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
 }

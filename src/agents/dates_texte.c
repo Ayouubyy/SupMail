@@ -823,11 +823,24 @@ static const char *const AVANT_LIEU[] = { "en", "au", "a", "l", "dans", "la", NU
 
 /* L'heure qui suit la date (dont le dernier jeton est dernier), éventuellement après un lieu :
  * « le 3 décembre à 9h », « le 3 décembre en amphi A à 9h », « le 3 décembre, amphi A, 9h »,
- * « le 3 décembre : 9h-11h », « jeudi 10 décembre - 14h ». */
+ * « le 3 décembre : 9h-11h », « jeudi 10 décembre - 14h », « demain matin à 9h »,
+ * « le 4 décembre après-midi, 14h-16h ». */
 static int heure_apres(const Texte *x, const Jeton *dernier, Horaire *h)
 {
     Jeton k;
     suivant(x, dernier, &k);
+    if (est_mot(&k, "matin") || est_mot(&k, "soir")) {
+        suivant(x, &k, &k);
+    } else if (est_mot(&k, "apres")) {
+        Jeton t, m;
+        suivant(x, &k, &t);
+        if (est_tiret(&t))
+            suivant(x, &t, &m);
+        else
+            m = t;
+        if (est_mot(&m, "midi"))
+            suivant(x, &m, &k);
+    }
     if (est_signe(&k, ',') || est_signe(&k, ':') || est_tiret(&k))
         suivant(x, &k, &k);
     if (lire_horaire(x, &k, h))

@@ -15,7 +15,8 @@
  *     de demain ») n'est retenu que si une heure suit, ou après « à partir », « à compter » ou
  *     une séance (« le TP de demain », « l'examen de demain ») ;
  *   - l'heure juste après la date (un lieu peut s'intercaler : « le 3 décembre en amphi A à
- *     9h » ; « : » ou un tiret aussi : « lundi 7 décembre : 9h-11h »), ou juste avant, sur la
+ *     9h » ; « : » ou un tiret aussi : « lundi 7 décembre : 9h-11h » ; « matin », « soir » ou
+ *     « après-midi » aussi : « demain matin à 9h »), ou juste avant, sur la
  *     même ligne : « à 9h », « 9h30 », « 9 h 30 », « 14:30 », « à midi », « jusqu'à 23h59 »,
  *     « de 10h à 12h », « 14h-16h », « entre 14h et 16h », « de 8 à 10h » (un nombre sans « h »
  *     ne commence une plage qu'après « de » ou « entre » : « salle 2 à 14h » vaut 14h) ;
