@@ -390,7 +390,7 @@ static GardeMotif verifier_classification(const cJSON *racine, Classification *c
     double confiance = v[B_CONFIANCE]->valuedouble;
     if (!isfinite(confiance) || confiance < 0.0 || confiance > 1.0)
         return GARDE_CONFIANCE;
-    c->confiance = (float)confiance;
+    c->confiance = confiance == 0.0 ? 0.0f : (float)confiance;   /* -0 devient 0 */
 
     return texte_propre(v[B_JUSTIFICATION]->valuestring, CLASSIFICATION_JUSTIFICATION_POINTS,
                         c->justification, sizeof c->justification);

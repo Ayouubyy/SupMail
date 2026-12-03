@@ -9,6 +9,7 @@
 #include "util/temps.h"
 #include "util/utf8.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -214,6 +215,7 @@ static void test_garde_confiance(void)
     for (size_t i = 0; i < sizeof BONNES / sizeof BONNES[0]; i++) {
         VERIFIER_EGAL_ENTIER(categorie(reponse_b(NULL, NULL, BONNES[i], NULL), &c, NULL), SM_OK);
         VERIFIER(c.confiance >= 0.0f && c.confiance <= 1.0f);
+        VERIFIER(!signbit(c.confiance));   /* -0 serait affiché « -0,00 » */
     }
     static const char *const HORS[] = { "-0.01", "1.01", "2", "-1", "1e308", "1e999", "-1e999",
                                         "100", "1.0000001" };
