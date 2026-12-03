@@ -562,6 +562,64 @@ static void test_ressources_sans_puits_ni_gestionnaire(void)
     chaine_liberer(&c);
 }
 
+/* Caractère qui ne se voit pas ou qui change le sens d'affichage du code source (« Trojan
+ * Source ») : contrôles C0 (sauf tabulation et saut de ligne), DEL, C1, espace insécable,
+ * U+200B–U+200F, U+202A–U+202E, U+2060–U+2069, U+FEFF. Les fichiers livrés les écrivent en
+ * échappement (\u00A0…). Renvoie la position du premier trouvé, ou -1. */
+static long invisible_present(const char *t, size_t n)
+{
+    const unsigned char *o = (const unsigned char *)t;
+    for (size_t i = 0; i < n; i++) {
+        if ((o[i] < 0x20 && o[i] != '\t' && o[i] != '\n') || o[i] == 0x7F)
+            return (long)i;
+        if (o[i] == 0xC2 && i + 1 < n && o[i + 1] >= 0x80 && o[i + 1] <= 0xA0)
+            return (long)i;                                      /* C1 et U+00A0 */
+        if (o[i] == 0xE2 && i + 2 < n &&
+            ((o[i + 1] == 0x80 && ((o[i + 2] >= 0x8B && o[i + 2] <= 0x8F) ||
+                                   (o[i + 2] >= 0xAA && o[i + 2] <= 0xAE))) ||
+             (o[i + 1] == 0x81 && o[i + 2] >= 0xA0 && o[i + 2] <= 0xA9)))
+            return (long)i;
+        if (o[i] == 0xEF && i + 2 < n && o[i + 1] == 0xBB && o[i + 2] == 0xBF)
+            return (long)i;
+    }
+    return -1;
+}
+
+static void test_ressources_controle_invisibles(void)
+{
+    static const char *const refuses[] = {
+        "var a = \"\xE2\x80\xAE\";\n",                  /* U+202E RLO */
+        "/* \xE2\x81\xA6 */\n",                         /* U+2066 LRI */
+        "x = 1;\xE2\x80\x8B\n",                         /* U+200B */
+        "n + \"\xC2\xA0\" + s\n",                       /* U+00A0 */
+        "\xEF\xBB\xBF\"use strict\";\n",                /* BOM */
+        "a\rb\n",
+        "a\x1B[31mb\n",
+    };
+    for (size_t i = 0; i < sizeof refuses / sizeof refuses[0]; i++)
+        VERIFIER(invisible_present(refuses[i], strlen(refuses[i])) >= 0);
+    static const char *const admis[] = {
+        "const NBSP = \"\\u00A0\"; // « É » à côté\n",
+        "\tif (a) { b(); }\n",
+        "<h2>\xC3\x80 faire \xE2\x80\x93 7 jours\xE2\x80\xA6</h2>\n",   /* À, tiret, points */
+    };
+    for (size_t i = 0; i < sizeof admis / sizeof admis[0]; i++)
+        VERIFIER(invisible_present(admis[i], strlen(admis[i])) < 0);
+}
+
+static void test_ressources_sans_invisibles(void)
+{
+    for (size_t i = 0; i < NB_SOURCES; i++) {
+        Chaine c;
+        contenu_livre(SOURCES[i].chemin, &c);
+        long pos = invisible_present(c.donnees, c.taille);
+        if (pos >= 0)
+            printf("    caractère invisible dans %s, octet %ld\n", SOURCES[i].chemin, pos);
+        VERIFIER(pos < 0);
+        chaine_liberer(&c);
+    }
+}
+
 void suite_ressources(void)
 {
     LANCER(test_ressources_les_trois_fichiers);
@@ -573,4 +631,6 @@ void suite_ressources(void)
     LANCER(test_ressources_marque_du_jeton);
     LANCER(test_ressources_controle_puits);
     LANCER(test_ressources_sans_puits_ni_gestionnaire);
+    LANCER(test_ressources_controle_invisibles);
+    LANCER(test_ressources_sans_invisibles);
 }
