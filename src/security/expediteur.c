@@ -327,9 +327,10 @@ static size_t punycode_decoder(const char *s, size_t n, uint32_t *sortie, size_t
 }
 
 /* Points de code du domaine src[0..n) dans cp, qui a n places (chaque point consomme au moins un
- * octet) : UTF-8 décodé, points de séparation changés en '.', labels « xn-- » d'au plus LABEL_MAX
- * octets décodés (un label invalide reste tel quel). Renvoie le nombre de points. */
-static size_t decoder_domaine(const char *src, size_t n, uint32_t *cp)
+ * octet) : UTF-8 décodé, points de séparation changés en '.' (seul le point ASCII sépare les labels
+ * si points_idna vaut 0), labels « xn-- » d'au plus LABEL_MAX octets décodés (un label invalide
+ * reste tel quel). Renvoie le nombre de points. */
+static size_t decoder_domaine(const char *src, size_t n, uint32_t *cp, int points_idna)
 {
     const unsigned char *s = (const unsigned char *)src;
     size_t nb = 0, i = 0;
@@ -338,7 +339,7 @@ static size_t decoder_domaine(const char *src, size_t n, uint32_t *cp)
         int ascii = 1;
         while (i < n) {
             uint32_t c = lire_point(s + i, n - i, &lg);
-            if (est_point(c))
+            if (c == '.' || (points_idna && est_point(c)))
                 break;
             ascii &= c < 0x80;
             cp[nb++] = c;
@@ -397,7 +398,9 @@ static uint32_t minuscule_point(uint32_t c)
 }
 
 /* Forme canonique du domaine dans dst : rogné, labels « xn-- » décodés, en minuscules, en UTF-8.
- * 0 si le domaine est vide ou fait plus de DOMAINE_MAX octets. */
+ * Seul le point ASCII sépare les labels : « supcom．tn » (point pleine chasse) n'est pas
+ * « supcom.tn », et finit chez les sosies. 0 si le domaine est vide ou fait plus de DOMAINE_MAX
+ * octets. */
 static int forme_canonique(const char *domaine, char dst[CANON_MAX])
 {
     size_t n;
@@ -405,7 +408,7 @@ static int forme_canonique(const char *domaine, char dst[CANON_MAX])
     if (n == 0 || n > DOMAINE_MAX)
         return 0;
     uint32_t cp[DOMAINE_MAX];
-    size_t nb = decoder_domaine(d, n, cp);
+    size_t nb = decoder_domaine(d, n, cp, 0);
     if (nb > 0 && cp[nb - 1] == '.')
         nb--;
     size_t lg = 0;
@@ -760,7 +763,7 @@ static int squelette_domaine(const char *src, size_t n, Chaine *out)
     uint32_t *cp = malloc(n * sizeof *cp);
     if (cp == NULL)
         return SM_ERR_MEMOIRE;
-    size_t nb = decoder_domaine(src, n, cp);
+    size_t nb = decoder_domaine(src, n, cp, 1);
     for (size_t i = 0; i < nb; i++)
         ajouter_replie(out, cp[i]);
     free(cp);

@@ -25,7 +25,9 @@
  *      Marque de moins de 4 caractères : seule l'égalité des squelettes compte ; de 4 ou 5 :
  *      distance 1 au plus ; recherche de la marque à partir de 5 caractères.
  *      Les sous-domaines d'un domaine de confiance sont de confiance, quelle que soit leur forme
- *      (Punycode ou UTF-8) ; un domaine de plus de 253 octets ou à label vide ne l'est jamais.
+ *      (Punycode ou UTF-8) ; un domaine de plus de 253 octets ou à label vide ne l'est jamais, ni
+ *      un domaine dont les labels sont séparés par un point IDNA (supcom．tn) : seul le point
+ *      ASCII compte pour la confiance, ces formes sont des sosies.
  *   3. Faux noms affichés, pour une adresse d'un domaine qui n'est pas de confiance : le nom affiché
  *      contient un nom protégé (« Scolarité », un professeur…), ou une adresse (@ ou ＠) d'un domaine
  *      de confiance ou sosie autre que le domaine réel (« dsi@supcom.tn » <x@gmail.com>). Les noms
@@ -94,7 +96,7 @@ void expediteur_lire_authentification(const char *valeur, ResultatExpediteur *r)
  * remplace celle par défaut (elle ne s'y ajoute pas). */
 
 /* 1 si le domaine est un domaine de confiance ou l'un de ses sous-domaines (casse, point final et
- * forme Punycode ou UTF-8 ignorés), 0 sinon. */
+ * forme Punycode ou UTF-8 ignorés ; labels séparés par des points ASCII seulement), 0 sinon. */
 int expediteur_domaine_confiance(const char *domaine, const ConfigExpediteur *c);
 
 /* 1 si le domaine, qui n'est pas de confiance, en imite un (*imite reçoit alors son rang dans

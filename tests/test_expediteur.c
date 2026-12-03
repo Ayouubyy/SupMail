@@ -519,16 +519,47 @@ static void test_sosie_caracteres_non_replies(void)
     alertes_liberer(&l);
 }
 
+static void test_sosie_points_idna(void)
+{
+    /* Points IDNA (idéographique, pleine chasse, demi-chasse) : le vrai courrier de SUP'COM ne les
+     * emploie jamais. Un domaine qui en contient n'est pas de confiance, c'est un sosie (revue :
+     * les deux assertions qui les tenaient pour de vrais séparateurs sont inversées). */
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("supcom\xEF\xBC\x8Etn", NULL), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("supcom\xE3\x80\x82tn", NULL), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("supcom\xEF\xBD\xA1tn", NULL), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("etud\xEF\xBC\x8Esupcom.tn", NULL), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("supcom.tn\xE3\x80\x82", NULL), 0);
+    VERIFIER_EGAL_ENTIER(sosie("supcom\xEF\xBC\x8Etn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supcom\xE3\x80\x82tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supcom\xEF\xBD\xA1tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("etud\xEF\xBC\x8Esupcom.tn"), 1);
+    VERIFIER_EGAL_ENTIER(sosie("supcom.tn\xE3\x80\x82"), 1);
+    /* Les points ASCII restent les seuls séparateurs de confiance. */
+    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("etud.supcom.tn", NULL), 1);
+
+    /* Dans un e-mail, avec dmarc=none : domaine_sosie et faux_nom, plus de passe-droit. */
+    ResultatExpediteur r;
+    ListeAlertes l;
+    verifier_eml("Authentication-Results: spf=none smtp.mailfrom=supcom\xEF\xBC\x8Etn; dmarc=none "
+                 "header.from=supcom\xEF\xBC\x8Etn\r\n"
+                 "From: \"Scolarit\xC3\xA9 SUP'COM\" <scolarite@supcom\xEF\xBC\x8Etn>\r\n" SUITE_ENTETES,
+                 &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER(alerte(&l, "domaine_sosie") != NULL);
+    VERIFIER_EGAL_ENTIER(alertes_max(&l), GRAV_HAUTE);
+    alertes_liberer(&l);
+    verifier_eml("From: <scolarite@supcom\xE3\x80\x82tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    alertes_liberer(&l);
+}
+
 static void test_sosie_non_signales(void)
 {
     VERIFIER_EGAL_ENTIER(sosie("supcom.tn"), 0);
     VERIFIER_EGAL_ENTIER(sosie("SUPCOM.TN"), 0);
     VERIFIER_EGAL_ENTIER(sosie("etud.supcom.tn"), 0);
     VERIFIER_EGAL_ENTIER(sosie("supcom.tn."), 0);
-    /* Points IDNA (idéographique, pleine chasse) : de vrais séparateurs de labels. */
-    VERIFIER_EGAL_ENTIER(sosie("supcom.tn\xE3\x80\x82"), 0);
-    VERIFIER_EGAL_ENTIER(sosie("etud\xEF\xBC\x8Esupcom.tn"), 0);
-    VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("etud\xEF\xBC\x8Esupcom.tn", NULL), 1);
     VERIFIER_EGAL_ENTIER(expediteur_domaine_confiance("etud..supcom.tn", NULL), 0);
     const char *legitimes[] = {
         "gmail.com", "outlook.com", "hotmail.fr", "yahoo.fr", "meetup.com", "group.com",
@@ -1112,6 +1143,7 @@ void suite_expediteur(void)
     LANCER(test_domaine_confiance);
     LANCER(test_sosie_signales);
     LANCER(test_sosie_caracteres_non_replies);
+    LANCER(test_sosie_points_idna);
     LANCER(test_sosie_non_signales);
     LANCER(test_sosie_liste_configuree);
     LANCER(test_sosie_domaines_longs);
