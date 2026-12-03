@@ -54,8 +54,8 @@ void zip_budget_init(BudgetZip *b)
 typedef enum {
     R_MALFORME, R_ZIP64, R_MULTIVOLUME, R_METHODE,
     R_RATIO, R_TOTAL, R_NB, R_IMBRICATION, R_CHEVAUCHEMENT, R_CHEMIN, R_DEPASSEMENT,
-    R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO, R_TROP_GROS,
-    R_CHIFFRE, R_NON_INSPECTABLE,
+    R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO, R_TROP_GROS, R_TYPE,
+    R_CHIFFRE, R_NON_INSPECTABLE, R_TYPE_MOYEN,
     R_NB_REGLES
 } Regle;
 
@@ -84,8 +84,12 @@ static const struct {
     [R_CONTENU_EXEC]   = { "contenu_executable", GRAV_HAUTE, SM_ERR_LIMITE },
     [R_MACRO]          = { "macro_office", GRAV_HAUTE, SM_ERR_LIMITE },
     [R_TROP_GROS]      = { "zip_trop_gros", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_TYPE]           = { "type_incoherent", GRAV_HAUTE, SM_ERR_LIMITE },
     [R_CHIFFRE]        = { "zip_chiffre", GRAV_MOYENNE, SM_OK },
     [R_NON_INSPECTABLE] = { "non_inspectable", GRAV_MOYENNE, SM_OK },
+    /* Règle R3 des revues : un contenu qui n'est que du texte ou un format inconnu n'est pas
+     * dangereux sous une extension qui en attend un autre. */
+    [R_TYPE_MOYEN]     = { "type_incoherent", GRAV_MOYENNE, SM_OK },
 };
 
 typedef struct {
@@ -247,27 +251,43 @@ typedef struct {
     int      chiffre;
 } Entree;
 
-/* Cherche la fin du répertoire central dans les 64 Kio + 22 derniers octets. Une seule fin doit
- * se terminer exactement à la fin des données (commentaire compris) : sinon deux lecteurs
- * pourraient voir deux archives différentes. */
-static int trouver_fin(const unsigned char *d, size_t n, size_t *pos, const char **raison)
+/* Compte, dans les 64 Kio + 22 derniers octets, les signatures de fin du répertoire central
+ * (*signatures) et celles qui se terminent exactement à la fin des données, commentaire compris
+ * (renvoyé ; *pos reçoit la plus haute). */
+static size_t compter_fins(const unsigned char *d, size_t n, size_t *pos, size_t *signatures)
 {
-    *raison = "fin du r\xC3\xA9pertoire central introuvable";
+    size_t valides = 0;
+    *signatures = 0;
     if (n < TAILLE_FIN)
         return 0;
     size_t haut = n - TAILLE_FIN;
     size_t bas = haut > COMMENTAIRE_MAX ? haut - COMMENTAIRE_MAX : 0;
-    size_t valides = 0, signatures = 0;
     for (size_t p = haut + 1; p-- > bas;) {
         if (d[p] != 'P' || d[p + 1] != 'K' || d[p + 2] != 5 || d[p + 3] != 6)
             continue;
-        signatures++;
+        (*signatures)++;
         if (p + TAILLE_FIN + lire16(d + p + 20) == n) {
             if (valides == 0)
                 *pos = p;
             valides++;
         }
     }
+    return valides;
+}
+
+int zip_fin_presente(const unsigned char *d, size_t n)
+{
+    size_t pos, signatures;
+    return d != NULL && compter_fins(d, n, &pos, &signatures) > 0;
+}
+
+/* Cherche la fin du répertoire central. Une seule fin doit se terminer exactement à la fin des
+ * données : sinon deux lecteurs pourraient voir deux archives différentes. */
+static int trouver_fin(const unsigned char *d, size_t n, size_t *pos, const char **raison)
+{
+    *raison = "fin du r\xC3\xA9pertoire central introuvable";
+    size_t signatures;
+    size_t valides = compter_fins(d, n, pos, &signatures);
     if (valides == 1)
         return 1;
     if (valides > 1)
@@ -496,6 +516,7 @@ static void verifier_plages(Contexte *c, const unsigned char *d, uint32_t debut_
     for (size_t i = 0; i < nb; i++)
         tri[i] = &e[i];
     qsort(tri, nb, sizeof *tri, comparer_decalages);
+    uint32_t premier = tri[0]->decalage;
 
     int chevauche = 0;
     for (size_t i = 0; i < nb && !chevauche; i++) {
@@ -525,6 +546,12 @@ static void verifier_plages(Contexte *c, const unsigned char *d, uint32_t debut_
     free(tri);
     if (chevauche) {
         signaler(c, R_CHEVAUCHEMENT, "fichiers qui se chevauchent dans l'archive ZIP");
+        return;
+    }
+    /* L'archive commence par sa première entrée : rien devant (données ajoutées, marque
+     * PK\x07\x08, en-tête local que seuls les extracteurs en flux verraient). */
+    if (premier != 0) {
+        signaler(c, R_MALFORME, MAL_FORME "donn\xC3\xA9" "es avant la premi\xC3\xA8re entr\xC3\xA9" "e");
         return;
     }
 
@@ -712,9 +739,8 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
         free(tampon);
         return;
     }
-    const char *autre = NULL;
-    if (strcmp(type, "inconnu") == 0 || strcmp(type, "texte") == 0)
-        autre = pieces_archive_autre(apercu, lg);
+    int texte_ou_inconnu = strcmp(type, "inconnu") == 0 || strcmp(type, "texte") == 0;
+    const char *autre = texte_ou_inconnu ? pieces_archive_autre(apercu, lg) : NULL;
     int archive = autre != NULL || dans(type, ARCHIVES, sizeof ARCHIVES / sizeof ARCHIVES[0]);
     if (archive && strcmp(type, "zip") != 0) {
         if (c->profondeur + 1 > ZIP_PROFONDEUR_MAX)
@@ -730,8 +756,43 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
         signaler_imbrication(c);
         return;
     }
-    if (!archive && strcmp(type, "ole") != 0)
+
+    /* Une archive ZIP précédée d'autres données (décalages ajustés comme par « zip -A », marque
+     * PK\x07\x08…) ne commence pas par sa signature, mais les lecteurs la trouvent par sa fin et
+     * l'ouvrent. Sous un nom d'archive ou de document ZIP, le membre est lu en entier pour la
+     * chercher ; sous un autre nom, seulement s'il l'est déjà. */
+    ExamenNom ex;
+    pieces_examiner_nom((const char *)x->nom, x->lg_nom, &ex);
+    int nom_zip = pieces_ext_zip(ex.ext);
+    int ole = strcmp(type, "ole") == 0;
+    if (!archive && !ole) {
+        if (!nom_zip) {
+            if (complet && zip_fin_presente(apercu, lg))
+                signaler(c, R_MALFORME, MAL_FORME "archive ZIP pr\xC3\xA9" "c\xC3\xA9" "d\xC3\xA9" "e "
+                         "d'autres donn\xC3\xA9" "es");
+            return;
+        }
+        const unsigned char *t;
+        size_t n;
+        unsigned char *tampon;
+        if (!contenu_entier(c, d, x, apercu, lg, complet, &t, &n, &tampon))
+            return;
+        char e[PIECES_EXT_MAX];
+        pieces_ext_sure(ex.ext, e);
+        if (zip_fin_presente(t, n))
+            signaler(c, R_MALFORME, MAL_FORME "archive ZIP pr\xC3\xA9" "c\xC3\xA9" "d\xC3\xA9" "e "
+                     "d'autres donn\xC3\xA9" "es");
+        else if (!pieces_type_compatible(ex.ext, type))
+            signaler(c, texte_ou_inconnu ? R_TYPE_MOYEN : R_TYPE, "extension .%s mais contenu %s "
+                     "dans l'archive ZIP", e, strcmp(type, "inconnu") == 0 ? "non reconnu" : type);
+        free(tampon);
         return;
+    }
+    if (nom_zip && !pieces_type_compatible(ex.ext, type)) {
+        char e[PIECES_EXT_MAX];
+        pieces_ext_sure(ex.ext, e);
+        signaler(c, R_TYPE, "extension .%s mais contenu %s dans l'archive ZIP", e, type);
+    }
 
     /* ZIP ou OLE2 imbriqué : il faut le membre entier. */
     const unsigned char *contenu;
@@ -835,6 +896,10 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
     }
     if ((uint64_t)debut_cd + taille_cd != fin) {
         signaler(&c, R_MALFORME, MAL_FORME "r\xC3\xA9pertoire central mal plac\xC3\xA9");
+        return c.code;
+    }
+    if (nb == 0 && fin != 0) {
+        signaler(&c, R_MALFORME, MAL_FORME "donn\xC3\xA9" "es avant une archive vide");
         return c.code;
     }
     if (nb > budget->entrees) {

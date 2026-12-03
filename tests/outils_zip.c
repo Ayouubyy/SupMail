@@ -194,6 +194,52 @@ size_t mt_zip_extra_unicode(unsigned char *dst, size_t cap, const char *nom, con
     return 4 + bloc;
 }
 
+static uint32_t lu16(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+}
+
+static uint32_t lu32(const unsigned char *p)
+{
+    return lu16(p) | (lu16(p + 2) << 16);
+}
+
+static void pose32(unsigned char *p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        p[i] = (unsigned char)(v >> (8 * i));
+}
+
+int mt_zip_prefixer(Chaine *zip, const void *prefixe, size_t lg)
+{
+    if (zip->taille < 22)
+        return -1;
+    unsigned char *z = (unsigned char *)zip->donnees;
+    unsigned char *f = z + zip->taille - 22;
+    if (lu32(f) != 0x06054b50)
+        return -1;
+    uint32_t nb = lu16(f + 10), debut_cd = lu32(f + 16);
+    size_t p = debut_cd;
+    for (uint32_t i = 0; i < nb; i++) {
+        if (p + 46 > zip->taille || lu32(z + p) != 0x02014b50)
+            return -1;
+        pose32(z + p + 42, lu32(z + p + 42) + (uint32_t)lg);
+        p += 46 + lu16(z + p + 28) + lu16(z + p + 30) + lu16(z + p + 32);
+    }
+    pose32(f + 16, debut_cd + (uint32_t)lg);
+    Chaine t;
+    chaine_init(&t);
+    chaine_ajouter(&t, prefixe, lg);
+    chaine_ajouter(&t, zip->donnees, zip->taille);
+    if (t.echec) {
+        chaine_liberer(&t);
+        return -1;
+    }
+    chaine_liberer(zip);
+    *zip = t;
+    return 0;
+}
+
 /* Une entrée de répertoire OLE2 : nom UTF-16LE, longueur en octets (NUL compris), type, couleur. */
 static void entree_ole(Chaine *c, const char *nom, int type)
 {

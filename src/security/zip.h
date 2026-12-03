@@ -79,4 +79,9 @@ int zip_inspecter(const unsigned char *d, size_t n, int profondeur, InfoZip *inf
 int zip_inspecter_budget(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
                          InfoZip *info, ListeAlertes *alertes);
 
+/* Une fin de répertoire central se termine-t-elle exactement à la fin de d[0..n) ? Les lecteurs
+ * ZIP cherchent l'archive par sa fin : ils ouvrent alors ces données comme une archive, même si
+ * elles ne commencent pas par une signature ZIP (données ajoutées devant, « zip -A »). */
+int zip_fin_presente(const unsigned char *d, size_t n);
+
 #endif

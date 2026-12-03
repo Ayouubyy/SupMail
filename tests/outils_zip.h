@@ -45,6 +45,11 @@ MtEntreeZip mt_zip_entree(const char *nom, const void *donnees, size_t taille);
  * nom, puis nom_unicode. Renvoie sa taille, 0 si cap est trop petit. */
 size_t mt_zip_extra_unicode(unsigned char *dst, size_t cap, const char *nom, const char *nom_unicode);
 
+/* Ajoute lg octets devant l'archive zip (fabriquée par mt_zip_fabriquer, sans commentaire) et
+ * décale ses décalages absolus d'autant, comme « zip -A » : les lecteurs l'ouvrent toujours.
+ * Renvoie 0 si tout va bien. */
+int mt_zip_prefixer(Chaine *zip, const void *prefixe, size_t lg);
+
 /* Options par défaut : aucun commentaire, rien après l'EOCD. */
 MtOptionsZip mt_zip_options(void);
 

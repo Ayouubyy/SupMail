@@ -30,6 +30,17 @@ static const char *const EXT_DOCUMENTS[] = {
     "mov", "mkv", "wav", "htm", "html", "ics", "eml", "msg", "xml", "json", "epub", "vsd", "vsdx",
 };
 
+/* Extensions qu'un lecteur ouvre comme une archive ZIP : archives et paquets, documents OOXML et
+ * OpenDocument. */
+static const char *const EXT_ZIP[] = {
+    "zip", "zipx", "jar", "war", "ear", "apk", "aab", "xpi", "epub", "cbz", "kmz", "whl", "nupkg",
+    "vsix", "ipa", "xps", "oxps", "3mf",
+    "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlsb", "xlam",
+    "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam", "sldx", "sldm", "thmx",
+    "vsdx", "vsdm", "vstx", "vstm",
+    "odt", "ods", "odp", "odg", "odf", "ott", "ots", "otp", "otg",
+};
+
 static int dans_liste(const char *ext, const char *const *liste, size_t nb)
 {
     if (ext[0] == '\0')
@@ -271,13 +282,19 @@ static int type_dans(const char *type, const char *liste)
     return 0;
 }
 
-/* Le contenu de type « type » est-il attendu sous l'extension ext ? */
-static int type_compatible(const char *ext, const char *type)
+int pieces_type_compatible(const char *ext, const char *type)
 {
+    if (ext == NULL || type == NULL)
+        return 1;
     for (size_t i = 0; i < NB(ATTENDUS); i++)
         if (strcmp(ext, ATTENDUS[i].ext) == 0)
             return type_dans(type, ATTENDUS[i].types);
     return 1;
+}
+
+int pieces_ext_zip(const char *ext)
+{
+    return ext != NULL && dans_liste(ext, EXT_ZIP, NB(EXT_ZIP));
 }
 
 typedef struct {
@@ -327,7 +344,9 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
         ajouter(&an, "extension_executable", GRAV_HAUTE, "pi\xC3\xA8" "ce ex\xC3\xA9" "cutable .%s",
                 ext);
 
-    /* Le contenu, comparé à l'extension (inutile si l'extension est déjà bloquée). */
+    /* Le contenu, comparé à l'extension (inutile si l'extension est déjà bloquée). Une archive ZIP
+     * précédée d'autres données (décalages ajustés, marque PK\x07\x08…) ne commence pas par sa
+     * signature, mais 7-Zip, WinRAR et l'Explorateur la trouvent par sa fin et l'ouvrent. */
     int contenu_executable = strcmp(type, "exe") == 0 || strcmp(type, "elf") == 0;
     if (!ex.executable && contenu_executable) {
         if (ext[0] != '\0')
@@ -335,7 +354,10 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
                     "l'extension .%s", type, ext);
         else
             ajouter(&an, "contenu_executable", GRAV_HAUTE, "contenu ex\xC3\xA9" "cutable (%s)", type);
-    } else if (!ex.executable && n > 0 && !type_compatible(ex.ext, type)) {
+    } else if (!contenu_executable && strcmp(type, "zip") != 0 && zip_fin_presente(d, n)) {
+        ajouter(&an, "zip_malforme", GRAV_HAUTE, "archive ZIP pr\xC3\xA9" "c\xC3\xA9" "d\xC3\xA9" "e "
+                "d'autres donn\xC3\xA9" "es");
+    } else if (!ex.executable && n > 0 && !pieces_type_compatible(ex.ext, type)) {
         ajouter(&an, "type_incoherent", GRAV_HAUTE, "extension .%s mais contenu %s", ext,
                 strcmp(type, "inconnu") == 0 ? "non reconnu" : type);
     }

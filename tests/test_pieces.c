@@ -1613,6 +1613,99 @@ static void test_pieces_analyse_bombe(void)
     chaine_liberer(&c);
 }
 
+/* zip contenant facture.exe, précédé de prefixe[0..lg) avec ses décalages ajustés. */
+static int zip_prefixe(const void *prefixe, size_t lg, Chaine *c)
+{
+    MtEntreeZip f = mt_zip_entree("facture.exe", MZ_COURT, sizeof MZ_COURT - 1);
+    if (mt_zip_fabriquer(&f, 1, NULL, c) != 0)
+        return -1;
+    return mt_zip_prefixer(c, prefixe, lg);
+}
+
+static void test_pieces_zip_archive_prefixee(void)
+{
+    /* Un ZIP précédé d'autres données, décalages ajustés (« zip -A ») : 7-Zip, WinRAR et
+     * l'Explorateur le trouvent par sa fin et l'ouvrent, alors que ses magic bytes ne disent pas
+     * « zip ». */
+    static const char BONJOUR[] = "Bonjour tout le monde\n";
+    Chaine interne, c;
+    chaine_init(&interne);
+    chaine_init(&c);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    VERIFIER_EGAL_ENTIER(zip_prefixe(BONJOUR, sizeof BONJOUR - 1, &interne), 0);
+    VERIFIER_EGAL_TEXTE(magic_type_reel((const unsigned char *)interne.donnees, interne.taille),
+                        "inconnu");
+    MtEntreeZip m = mt_zip_entree("td.zip", interne.donnees, interne.taille);
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    /* Sous un autre nom aussi, quand le membre est lu en entier. */
+    m.nom = "notes.txt";
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Préfixe plus long que l'aperçu : un nom d'archive ou de document OOXML fait lire le membre
+     * en entier. */
+    char prefixe[ZIP_APERCU + 1000];
+    for (size_t i = 0; i < sizeof prefixe; i++)
+        prefixe[i] = TEXTE[i % LG_TEXTE];
+    VERIFIER_EGAL_ENTIER(zip_prefixe(prefixe, sizeof prefixe, &interne), 0);
+    VERIFIER_EGAL_TEXTE(magic_type_reel((const unsigned char *)interne.donnees, interne.taille),
+                        "texte");
+    m = mt_zip_entree("td.zip", interne.donnees, interne.taille);
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    m.nom = "cours/rapport.docx";
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Marque de segmentation PK\x07\x08 en tête : refusée explicitement. */
+    VERIFIER_EGAL_ENTIER(zip_prefixe("PK\x07\x08", 4, &interne), 0);
+    m = mt_zip_entree("td.zip", interne.donnees, interne.taille);
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* PK\x03\x04 au début, mais le premier en-tête du répertoire central est plus loin : l'en-tête
+     * de l'octet 0 n'est vu que des extracteurs en flux. */
+    static const unsigned char cache[30] = { 'P', 'K', 3, 4, 20 };
+    MtEntreeZip a = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&a, 1, NULL, &c), 0);
+    VERIFIER_EGAL_ENTIER(mt_zip_prefixer(&c, cache, sizeof cache), 0);
+    VERIFIER_EGAL_TEXTE(magic_type_reel((const unsigned char *)c.donnees, c.taille), "zip");
+    VERIFIER_EGAL_ENTIER(inspecter(&c, &info, &l), SM_ERR_FORMAT);
+    VERIFIER(alerte(&l, "zip_malforme") != NULL);
+    alertes_liberer(&l);
+    /* Archive vide précédée de données. */
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(NULL, 0, NULL, &c), 0);
+    VERIFIER_EGAL_ENTIER(mt_zip_prefixer(&c, cache, sizeof cache), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&c, &info, &l), SM_ERR_FORMAT);
+    VERIFIER(alerte(&l, "zip_malforme") != NULL);
+    alertes_liberer(&l);
+
+    /* Nom d'archive sans archive : extension et contenu incohérents, comme pour une pièce ; du
+     * texte n'est pas dangereux (règle R3 : moyenne), un PDF sous .docx l'est davantage. */
+    m = mt_zip_entree("td.zip", TEXTE, LG_TEXTE);
+    VERIFIER_ZIP(&m, 1, NULL, SM_OK, "type_incoherent", GRAV_MOYENNE);
+    static const char PDF_COURT[] = "%PDF-1.7\n%%EOF\n";
+    m = mt_zip_entree("rapport.docx", PDF_COURT, sizeof PDF_COURT - 1);
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_LIMITE, "type_incoherent", GRAV_HAUTE);
+
+    /* Pièces jointes. */
+    VERIFIER_EGAL_ENTIER(zip_prefixe(BONJOUR, sizeof BONJOUR - 1, &interne), 0);
+    VerdictPiece v = ANALYSER("td.zip", interne.donnees, interne.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "zip_malforme") != NULL);
+    alertes_liberer(&l);
+    v = ANALYSER("notes.txt", interne.donnees, interne.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "zip_malforme") != NULL);
+    alertes_liberer(&l);
+    VERIFIER_EGAL_ENTIER(zip_prefixe("PK\x07\x08", 4, &interne), 0);
+    v = ANALYSER("td.zip", interne.donnees, interne.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "zip_malforme") != NULL);
+    alertes_liberer(&l);
+
+    chaine_liberer(&interne);
+    chaine_liberer(&c);
+}
+
 static void test_pieces_analyse_non_inspectables(void)
 {
     ListeAlertes l;
@@ -1817,6 +1910,7 @@ void suite_pieces(void)
     LANCER(test_pieces_analyse_contenu);
     LANCER(test_pieces_analyse_macros);
     LANCER(test_pieces_analyse_bombe);
+    LANCER(test_pieces_zip_archive_prefixee);
     LANCER(test_pieces_analyse_non_inspectables);
     LANCER(test_pieces_analyse_budget_et_arguments);
     LANCER(test_pieces_analyse_robustesse);

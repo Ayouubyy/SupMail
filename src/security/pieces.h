@@ -69,6 +69,14 @@ void pieces_examiner_nom(const char *nom, size_t n, ExamenNom *ex);
  * deviennent '?') : sûr pour un détail d'alerte. */
 void pieces_ext_sure(const char *ext, char *dst);
 
+/* ext (minuscules, comme ExamenNom.ext) est-elle ouverte comme une archive ZIP : zip, jar, docx,
+ * xlsx, pptx, odt, epub… ? */
+int pieces_ext_zip(const char *ext);
+
+/* Le type réel « type » (magic_type_reel) est-il attendu sous l'extension ext ? Une extension
+ * sans attente connue accepte tout. */
+int pieces_type_compatible(const char *ext, const char *type);
+
 typedef struct {
     int macro;        /* entrée _VBA_PROJECT, _VBA_PROJECT_CUR, VBA ou Macros */
     int chiffre;      /* entrée EncryptedPackage ou EncryptionInfo (Office protégé par mot de passe) */
