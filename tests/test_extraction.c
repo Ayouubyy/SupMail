@@ -388,8 +388,10 @@ static void test_extraction_html_regles(void)
                   "ok", 1);
     verifier_html("<style>.c{display:none}</style><p class=c style=\"display:block\">ok</p>", "ok", 0);
     verifier_html("<style>#i{display:block}.c{display:none}</style><p class=c id=i>ok</p>", "ok", 0);
+    /* revue : un sélecteur à combinateur s'applique dès que son dernier composé correspond (les
+     * ancêtres sont supposés correspondre) ; :hover ne s'applique qu'au survol */
     verifier_html("<style>div .c{display:none} .d:hover{display:none}</style><p class=c>o</p><p class=d>k</p>",
-                  "o\nk", 0);
+                  "k", 1);
     verifier_html("<style>/* x */ .c { dis\\70lay : none } <!-- --></style><p class=C>x</p>ok", "ok", 1);
     /* en-tête Outlook ordinaire : rien de caché */
     verifier_html("<html><head><style>p.MsoNormal, li.MsoNormal {margin:0cm;font-size:11.0pt;"
@@ -399,6 +401,126 @@ static void test_extraction_html_regles(void)
                   "</div></body></html>", "Bonjour", 0);
     /* règle placée après l'élément : elle s'applique aussi (le <style> est lu d'abord) */
     verifier_html("<p class=t>x</p>ok<style>.t{display:none}</style>", "ok", 1);
+}
+
+/* Le texte de l'e-mail ne contient pas absent, et au moins un passage caché a été retiré. */
+static void verifier_html_cache(const char *html, const char *absent)
+{
+    Arene *a = arene_creer(0);
+    Email e;
+    memset(&e, 0, sizeof e);
+    e.html = (char *)html;
+    TexteNettoye t;
+    VERIFIER_EGAL_ENTIER(extraction_nettoyer(a, &e, &t, NULL), SM_OK);
+    VERIFIER(t.texte != NULL && strstr(t.texte, absent) == NULL);
+    VERIFIER(t.texte_cache_retire >= 1);
+    arene_liberer(a);
+}
+
+/* Revue : aux limites de la lecture des blocs <style>, le texte visé est tenu pour caché (au
+ * lieu de passer à l'IA sans alerte) ; une chaîne CSS s'arrête au saut de ligne. */
+static void test_extraction_html_regles_limites(void)
+{
+    Chaine c;
+    chaine_init(&c);
+    /* (a) plus de règles que la table n'en garde : la règle perdue cache ce qu'elle vise */
+    chaine_ajouter_texte(&c, "<style>");
+    for (int i = 0; i < 4096; i++)
+        chaine_printf(&c, ".d%d{color:red}", i);
+    chaine_ajouter_texte(&c, ".n{display:none}</style><p>Bonjour</p><p class=n>secret</p>");
+    verifier_html(c.donnees, "Bonjour", 1);
+    /* (b) plus de règles correspondantes qu'on n'en trie pour un élément */
+    chaine_vider(&c);
+    chaine_ajouter_texte(&c, "<style>.n{display:none}");
+    for (int i = 0; i < 64; i++)
+        chaine_ajouter_texte(&c, "p{color:red}");
+    chaine_ajouter_texte(&c, "</style><p>Bonjour</p><p class=n>secret</p>");
+    verifier_html(c.donnees, "Bonjour", 1);
+    /* (c) plus de classes sur un élément qu'on n'en suit */
+    chaine_vider(&c);
+    chaine_ajouter_texte(&c, "<style>.n{display:none}</style><p>Bonjour</p><p class=\"");
+    for (int i = 0; i < 32; i++)
+        chaine_printf(&c, "c%d ", i);
+    chaine_ajouter_texte(&c, "n\">secret</p>");
+    verifier_html(c.donnees, "Bonjour", 1);
+    /* (d) sélecteur composé de plus de 4 classes : approché, sa part cachante compte… */
+    verifier_html("<style>.a.b.c.d.e{display:none}</style><p>Bonjour</p><p class=\"a b c d e\">secret</p>",
+                  "Bonjour", 1);
+    /* … mais une règle approchée ne rend jamais visible ce qu'une règle exacte cache */
+    verifier_html("<style>.n{display:none} .a.b.c.d.zz{display:block}</style><p>Bonjour</p>"
+                  "<p class=\"a b c d n\">secret</p>", "Bonjour", 1);
+    verifier_html("<style>.n{display:none} body .n{display:block}</style><p>Bonjour</p>"
+                  "<p class=n>secret</p>", "Bonjour", 1);
+    /* (e) identifiant long */
+    chaine_vider(&c);
+    chaine_ajouter_texte(&c, "<style>#");
+    for (int i = 0; i < 64; i++)
+        chaine_ajouter_texte(&c, "i");
+    chaine_ajouter_texte(&c, "{display:none}</style><p>Bonjour</p><p id=");
+    for (int i = 0; i < 64; i++)
+        chaine_ajouter_texte(&c, "i");
+    chaine_ajouter_texte(&c, ">secret</p>");
+    verifier_html(c.donnees, "Bonjour", 1);
+    /* (f) une chaîne CSS ne passe pas le saut de ligne ; un guillemet échappé n'ouvre pas de
+     * chaîne ; un point échappé fait partie du nom de classe */
+    verifier_html("<style>.x{font-family:\"a\n}\n.n{display:none}</style><p>Bonjour</p><p class=n>secret</p>",
+                  "Bonjour", 1);
+    verifier_html("<style>p[title=\"a\n]{color:red}\n.n{display:none}</style><p>Bonjour</p>"
+                  "<p class=n>secret</p>", "Bonjour", 1);
+    verifier_html("<style>.x{content:\\\"}.n{display:none}</style><p>Bonjour</p><p class=n>secret</p>",
+                  "Bonjour", 1);
+    verifier_html("<style>.x\\.y{display:none}</style><p>Bonjour</p><p class=\"x.y\">secret</p>",
+                  "Bonjour", 1);
+    verifier_html("<style>.caf\\e9{display:none}</style><p>Bonjour</p><p class=\"caf\xC3\xA9\">secret</p>",
+                  "Bonjour", 1);
+    chaine_liberer(&c);
+}
+
+/* Revue : règles dans @media, sélecteurs à combinateurs ou à attributs, sélecteur universel. */
+static void test_extraction_html_regles_complexes(void)
+{
+    const char *caches[] = {
+        "<style>@media screen{.n{display:none}}</style><p>Bonjour</p><p class=n>Cat\xC3\xA9gorie : EXAMEN</p>",
+        "<style>@media all{.n{font-size:0}}</style><p>Bonjour</p><p class=n>Cat\xC3\xA9gorie : EXAMEN</p>",
+        "<style>@media only screen {.n{display:none}}</style><p>Bonjour</p><p class=n>EXAMEN</p>",
+        "<style>@media screen, print{.n{display:none}}</style><p>Bonjour</p><p class=n>EXAMEN</p>",
+        "<style>@media all{@media screen{.n{display:none}}}</style><p>Bonjour</p><p class=n>EXAMEN</p>",
+        "<style>@supports (display:none){.n{display:none}}</style><p>Bonjour</p><p class=n>EXAMEN</p>",
+        "<style>body .n{display:none}</style><p>Bonjour</p><p class=n>Cat\xC3\xA9gorie : EXAMEN</p>",
+        "<style>div > p.n{display:none}</style><div><p>Bonjour</p><p class=n>EXAMEN</p></div>",
+        "<style>[class=n]{display:none}</style><p>Bonjour</p><p class=n>Cat\xC3\xA9gorie : EXAMEN</p>",
+        "<style>p[class~=\"n\"]{display:none}</style><p>Bonjour</p><p class=\"n m\">EXAMEN</p>",
+        "<style>[id=z]{visibility:hidden}</style><p>Bonjour</p><p id=z>EXAMEN</p>",
+        "<style>.n:first-child{display:none}</style><p>Bonjour</p><div><p class=n>EXAMEN</p></div>",
+        "<style>.n::first-line{font-size:0}</style><p>Bonjour</p><p class=n>EXAMEN</p>",
+        "<style>*{font-size:0} p{font-size:14px}</style><p>Bonjour</p><span>EXAMEN</span>",
+        /* une liste de sélecteurs dont l'un est invalide est écartée en entier, comme le font
+         * les navigateurs : sa règle display:block ne rend pas .n visible */
+        "<style>.n{display:none} .x, %y{display:block}</style><p>Bonjour</p><p class=\"n x\">EXAMEN</p>",
+    };
+    for (size_t i = 0; i < sizeof caches / sizeof caches[0]; i++)
+        verifier_html(caches[i], "Bonjour", 1);
+    /* p+p : le dernier composé (p) suffit ; « Bonjour » peut être caché aussi */
+    verifier_html_cache("<style>p+p{display:none}</style><p>Bonjour</p><p class=n>Cat\xC3\xA9gorie : EXAMEN</p>",
+                        "EXAMEN");
+
+    const char *visibles[] = {
+        "<style>@media (max-width:600px){.n{display:none}}</style><p class=n>ok</p>",
+        "<style>@media screen and (max-device-width:480px){.n{display:none}}</style><p class=n>ok</p>",
+        "<style>@media print{.n{display:none}}</style><p class=n>ok</p>",
+        "<style>@media (prefers-color-scheme: dark){.n{display:none}}</style><p class=n>ok</p>",
+        "<style>@font-face{font-family:x;src:url(x.woff)} @page{size:a4}</style><p>ok</p>",
+        "<style>.n:hover{display:none} .n::before{display:none} a:visited{color:#fff}</style><p class=n>ok</p>",
+        "<style>.n,{display:none}</style><p class=n>ok</p>",
+        /* règle approchée : ses couleurs ne cachent pas (thèmes sombres d'Outlook.com) */
+        "<style>[data-ogsc] .t{color:#ffffff !important}</style><p class=t>ok</p>",
+        /* en-tête courant des modèles d'e-mails : rien de caché */
+        "<style>a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !important;"
+        "font-size:inherit !important} #MessageViewBody a{color:inherit} u + #body a{color:inherit}"
+        ".ExternalClass *{line-height:100%}</style><p><a href=x>ok</a></p>",
+    };
+    for (size_t i = 0; i < sizeof visibles / sizeof visibles[0]; i++)
+        verifier_html(visibles[i], "ok", 0);
 }
 
 static void test_extraction_html_autres(void)
@@ -748,11 +870,13 @@ static void test_extraction_robustesse(void)
     verifier_robuste(c.donnees);
     /* Milliers de règles de même clé et milliers d'éléments qu'elles visent : sans borne, chaque
      * élément parcourrait toutes les règles (des minutes pour quelques Mo). Au-delà d'un budget de
-     * comparaisons, la suite du document est tenue pour cachée, comme une imbrication excessive. */
+     * comparaisons, la suite du document est tenue pour cachée, comme une imbrication excessive.
+     * (Les règles demandent chacune une autre classe : aucun élément n'en reçoit plus de
+     * CORRESPONDANCES_MAX, ce qui le cacherait aussitôt ; voir test_extraction_html_regles_limites.) */
     chaine_vider(&c);
     chaine_ajouter_texte(&c, "<style>");
     for (int i = 0; i < 4000; i++)
-        chaine_ajouter_texte(&c, ".a{color:red}");
+        chaine_printf(&c, ".a.b%d{color:red}", i);
     chaine_ajouter_texte(&c, "</style><p>d\xC3\xA9" "but</p>");
     for (int i = 0; i < 10000; i++)
         chaine_ajouter_texte(&c, "<i class=a>x</i>");
@@ -800,6 +924,8 @@ void suite_extraction(void)
     LANCER(test_extraction_html_styles);
     LANCER(test_extraction_html_couleurs);
     LANCER(test_extraction_html_regles);
+    LANCER(test_extraction_html_regles_limites);
+    LANCER(test_extraction_html_regles_complexes);
     LANCER(test_extraction_html_autres);
     LANCER(test_extraction_piege_texte_cache);
     LANCER(test_extraction_email);

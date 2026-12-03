@@ -8,11 +8,18 @@
  *      couleur égale (ou presque) à celle du fond, ou transparente (color, bgcolor, background,
  *      <font color>, <body text>), bloc de hauteur ou de largeur nulle avec overflow:hidden,
  *      texte rejeté hors de l'écran (text-indent, left/top négatifs) ; styles en ligne et
- *      règles simples des blocs <style> (balise, .classe, #id et leurs combinaisons, listes
- *      « a, b » ; les règles dans @media et les sélecteurs à combinateurs sont ignorés) ;
+ *      règles des blocs <style> : seul le dernier composé d'un sélecteur est vérifié (balise,
+ *      *, .classe, #id, [class~=…], [id=…] et leurs combinaisons, listes « a, b ») ; une règle
+ *      sous un combinateur, avec une pseudo-classe ou un autre attribut, ou dans un bloc
+ *      @media, @supports… conditionnel, est « approchée » : on n'en garde que ce qui cache,
+ *      jamais ce qui ferait réapparaître du texte, et ses couleurs seulement si elles sont
+ *      transparentes ; les blocs @media de taille, d'orientation, de thème (clair ou
+ *      sombre) ou d'impression sont ignorés, comme les sélecteurs :hover, ::before… ;
  *      commentaires HTML retirés, commentaires conditionnels d'Outlook compris. Au-delà de
  *      512 éléments imbriqués, ou d'un budget de 2^24 comparaisons de règles par document,
  *      la suite est tenue pour cachée (l'analyse reste linéaire sur une entrée hostile) ;
+ *      un élément qui dépasse les limites de la lecture des styles (plus de 4 096 règles,
+ *      64 règles qui s'appliquent, 32 classes) est tenu pour caché ;
  *   2. caractères invisibles retirés : largeur nulle, contrôles bidi, tiret conditionnel,
  *      sélecteurs de variante, caractères « tag », caractères de contrôle ; espaces
  *      spéciales ramenées à l'espace ;
