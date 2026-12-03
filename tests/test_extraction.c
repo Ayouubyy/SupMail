@@ -670,6 +670,34 @@ static void test_extraction_robustesse(void)
         chaine_printf(&c, "c%d ", i);
     chaine_ajouter_texte(&c, "\">ok</p>");
     verifier_robuste(c.donnees);
+    /* Milliers de règles de même clé et milliers d'éléments qu'elles visent : sans borne, chaque
+     * élément parcourrait toutes les règles (des minutes pour quelques Mo). Au-delà d'un budget de
+     * comparaisons, la suite du document est tenue pour cachée, comme une imbrication excessive. */
+    chaine_vider(&c);
+    chaine_ajouter_texte(&c, "<style>");
+    for (int i = 0; i < 4000; i++)
+        chaine_ajouter_texte(&c, ".a{color:red}");
+    chaine_ajouter_texte(&c, "</style><p>d\xC3\xA9" "but</p>");
+    for (int i = 0; i < 10000; i++)
+        chaine_ajouter_texte(&c, "<i class=a>x</i>");
+    chaine_ajouter_texte(&c, "<p>fin</p>");
+    {
+        Arene *a = arene_creer(0);
+        Email e;
+        memset(&e, 0, sizeof e);
+        e.html = c.donnees;
+        TexteNettoye t;
+        ListeAlertes l;
+        alertes_init(&l);
+        VERIFIER_EGAL_ENTIER(extraction_nettoyer(a, &e, &t, &l), SM_OK);
+        VERIFIER(t.texte != NULL && strncmp(t.texte, "d\xC3\xA9" "but\nxxx", 10) == 0);
+        VERIFIER(t.texte != NULL && strstr(t.texte, "fin") == NULL);
+        VERIFIER_EGAL_ENTIER(t.texte_cache_retire, 1);
+        const AlerteSecu *cache = trouver_alerte(&l, "texte_cache");
+        VERIFIER(cache != NULL && strstr(cache->detail, "r\xC3\xA8gles de style") != NULL);
+        alertes_liberer(&l);
+        arene_liberer(a);
+    }
     /* octets pseudo-aléatoires riches en caractères HTML */
     static const char ALPHABET[] = "<>/=\"' &#;:!-.{}abcdisplaynoe0123456789x\n\xC3\xA9\xE2\x80\x8B\xFF";
     uint32_t graine = 12345;

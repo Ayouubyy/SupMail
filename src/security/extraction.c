@@ -1459,16 +1459,21 @@ static void css_nettoyer(const char *s, size_t n, Chaine *sortie)
 #define NOM_MAX             16
 #define NOMS_TABLE          1024   /* puissance de 2, ≥ 2 × PILE_MAX */
 #define PORTEE_IMPLICITE    32     /* éléments examinés pour une fermeture implicite */
+/* Comparaisons de règles permises pour tout le document (une par règle parcourue et par paire
+ * de classes comparée) : un e-mail ordinaire en fait quelques milliers. Sans borne, des
+ * milliers de règles de même clé visant des milliers d'éléments coûteraient des minutes. */
+#define BUDGET_REGLES       (1u << 24)
 
 /* Raisons pour lesquelles un texte est caché (détail de l'alerte). */
 enum {
     R_DISPLAY = 1 << 0, R_VISIBILITE = 1 << 1, R_POLICE = 1 << 2, R_COULEUR = 1 << 3,
-    R_OPACITE = 1 << 4, R_HORS_ECRAN = 1 << 5, R_IMBRICATION = 1 << 6,
+    R_OPACITE = 1 << 4, R_HORS_ECRAN = 1 << 5, R_IMBRICATION = 1 << 6, R_REGLES = 1 << 7,
 };
 
 static const char *const NOMS_RAISONS[] = {
     "display:none", "visibility:hidden", "police minuscule", "couleur du fond",
     "opacit\xC3\xA9 nulle", "hors de l'\xC3\xA9" "cran", "imbrication excessive",
+    "r\xC3\xA8gles de style trop co\xC3\xBB" "teuses",
 };
 
 typedef struct {
@@ -1537,6 +1542,8 @@ typedef struct {
     int         dernier;         /* dernier texte non blanc : -1 aucun, 0 visible, 1 caché */
     int         fin_simple;      /* une balise est restée ouverte jusqu'au bout malgré ses
                                     guillemets : désormais, toute balise finit au premier '>' */
+    size_t      budget_regles;   /* comparaisons de règles restantes (BUDGET_REGLES) */
+    int         regles_epuisees; /* budget épuisé : la suite du document est tenue pour cachée */
 } AnalyseHtml;
 
 static uint32_t hacher(char prefixe, const char *s, size_t n)
@@ -1871,12 +1878,26 @@ static int classe_presente(const char *const *classes, size_t nb, const char *c)
     return 0;
 }
 
-static void chercher_regles(const AnalyseHtml *h, char prefixe, const char *cle, const char *nom,
+/* Dépense cout comparaisons du budget ; 0 (et budget épuisé pour de bon) s'il n'y suffit pas. */
+static int depenser(AnalyseHtml *h, size_t cout)
+{
+    if (h->regles_epuisees || h->budget_regles < cout) {
+        h->budget_regles = 0;
+        h->regles_epuisees = 1;
+        return 0;
+    }
+    h->budget_regles -= cout;
+    return 1;
+}
+
+static void chercher_regles(AnalyseHtml *h, char prefixe, const char *cle, const char *nom,
                             const char *id, const char *const *classes, size_t nb_classes,
                             const Regle **trouvees, size_t *nb)
 {
     for (int k = h->seaux[hacher(prefixe, cle, strlen(cle))]; k >= 0; k = h->regles[k].suivante) {
         const Regle *r = &h->regles[k];
+        if (!depenser(h, 1 + r->nb_classes * nb_classes))
+            return;
         if ((prefixe != 0 ? r->cle[0] != prefixe || strcmp(r->cle + 1, cle) != 0
                           : strcmp(r->cle, cle) != 0)
             || (r->balise[0] != '\0' && strcmp(r->balise, nom) != 0)
@@ -1996,7 +2017,7 @@ static void style_element(AnalyseHtml *h, const char *nom, const Attributs *at, 
     }
 
     const Regle *trouvees[CORRESPONDANCES_MAX];
-    size_t nb = h->nb_regles > 0 ? regles_element(h, nom, at, trouvees) : 0;
+    size_t nb = h->nb_regles > 0 && !h->regles_epuisees ? regles_element(h, nom, at, trouvees) : 0;
     for (size_t k = 0; k < nb; k++)
         style_fusionner(st, trouvees[k]->normal);
     Style en_ligne, en_ligne_important;
@@ -2058,6 +2079,8 @@ static unsigned raison_cache(const AnalyseHtml *h)
 {
     if (h->excedent > 0)
         return R_IMBRICATION;
+    if (h->regles_epuisees)
+        return R_REGLES;
     const Etat *e = &h->pile[h->profondeur - 1];
     if (e->raisons != 0)
         return e->raisons;
@@ -2579,6 +2602,7 @@ static int analyser_corps_html(Arene *tmp, const char *html, TexteHtml *r)
     pile[0].couleur = 0x000000;
     pile[0].fond = 0xFFFFFF;
     h->dernier = -1;
+    h->budget_regles = BUDGET_REGLES;
     chaine_init(&h->visible);
     chaine_init(&h->cache);
     chaine_init(&h->commentaires);
