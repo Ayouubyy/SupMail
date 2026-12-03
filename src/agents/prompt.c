@@ -65,8 +65,9 @@ char *prompt_neutraliser(Arene *a, const char *texte, int une_ligne, size_t poin
     while (n < PROMPT_LECTURE_MAX && u[n] != '\0')
         n++;
     /* Coupe à la limite : ne pas trancher une séquence UTF-8 (elle deviendrait U+FFFD). */
-    for (int k = 0; k < 3 && n == PROMPT_LECTURE_MAX && n > 0 && (u[n] & 0xC0) == 0x80; k++)
-        n--;
+    if (n == PROMPT_LECTURE_MAX)
+        for (int k = 0; k < 3 && n > 0 && (u[n] & 0xC0) == 0x80; k++)
+            n--;
 
     Chaine c;
     chaine_init(&c);

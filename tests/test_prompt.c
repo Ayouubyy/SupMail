@@ -290,6 +290,18 @@ static void test_prompt_neutraliser(void)
     gros[n] = '\0';
     char *r = prompt_neutraliser(a, gros, 0, SIZE_MAX);
     VERIFIER(r != NULL && strlen(r) == PROMPT_LECTURE_MAX);
+    /* Un caractère de 3 ou 4 octets à cheval sur la limite n'est pas tranché (pas de U+FFFD). */
+    memcpy(gros + PROMPT_LECTURE_MAX - 2, "\xE2\x82\xAC", 3);
+    r = prompt_neutraliser(a, gros, 0, SIZE_MAX);
+    VERIFIER(r != NULL && strlen(r) == PROMPT_LECTURE_MAX - 2 && strstr(r, "\xEF\xBF\xBD") == NULL);
+    memset(gros, 'x', n);
+    memcpy(gros + PROMPT_LECTURE_MAX - 1, "\xF0\x9F\x93\x9A", 4);
+    r = prompt_neutraliser(a, gros, 0, SIZE_MAX);
+    VERIFIER(r != NULL && strlen(r) == PROMPT_LECTURE_MAX - 1 && strstr(r, "\xEF\xBF\xBD") == NULL);
+    memset(gros, 'x', n);
+    memcpy(gros + PROMPT_LECTURE_MAX - 3, "\xF0\x9F\x93\x9A", 4);
+    r = prompt_neutraliser(a, gros, 0, SIZE_MAX);
+    VERIFIER(r != NULL && strlen(r) == PROMPT_LECTURE_MAX - 3 && strstr(r, "\xEF\xBF\xBD") == NULL);
     free(gros);
     arene_liberer(a);
 }
