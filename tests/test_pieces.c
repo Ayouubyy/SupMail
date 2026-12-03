@@ -37,6 +37,16 @@ static void test_pieces_magic_signatures(void)
     VERIFIER_EGAL_TEXTE(TYPE("7z\xBC\xAF\x27\x1C\0\x04"), "7z");
     VERIFIER_EGAL_TEXTE(TYPE("\x1F\x8B\x08\0\0\0\0\0"), "gz");
     VERIFIER_EGAL_TEXTE(TYPE("MSCF\0\0\0\0\x10\0\0\0"), "cab");
+    /* Images d'appareils et de navigateurs récents (règle R3). */
+    VERIFIER_EGAL_TEXTE(TYPE("RIFF\x24\0\0\0WEBPVP8 \x18\0\0\0"), "webp");
+    VERIFIER_EGAL_TEXTE(TYPE("\0\0\0\x18" "ftypheic\0\0\0\0mif1heic"), "heic");
+    VERIFIER_EGAL_TEXTE(TYPE("\0\0\0\x18" "ftypmif1\0\0\0\0mif1heic"), "heic");
+    VERIFIER_EGAL_TEXTE(TYPE("\0\0\0\x1C" "ftypavif\0\0\0\0avifmif1"), "avif");
+    VERIFIER_EGAL_TEXTE(TYPE("II*\0\x08\0\0\0\x0E\0"), "tiff");
+    VERIFIER_EGAL_TEXTE(TYPE("MM\0*\0\0\0\x08\0\x0E"), "tiff");
+    /* Vidéo MP4 (même boîte ftyp), fichier RIFF d'un autre format : pas des images. */
+    VERIFIER_EGAL_TEXTE(TYPE("\0\0\0\x18" "ftypisom\0\0\x02\0isomiso2"), "inconnu");
+    VERIFIER_EGAL_TEXTE(TYPE("RIFF\x24\0\0\0WAVEfmt \x10\0\0\0"), "inconnu");
 }
 
 static void test_pieces_magic_bmp(void)
@@ -76,7 +86,11 @@ static void test_pieces_magic_texte_html_ics(void)
     VERIFIER_EGAL_TEXTE(TYPE("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"), "ics");
     VERIFIER_EGAL_TEXTE(TYPE("\r\nbegin:vcalendar\r\n"), "ics");
     VERIFIER_EGAL_TEXTE(TYPE("binaire\0\x01\x02"), "inconnu");
-    VERIFIER_EGAL_TEXTE(TYPE("texte puis \x1B[31m rouge"), "inconnu");
+    /* Codes couleur ANSI (ESC) d'une sortie de programme, fin de fichier DOS (0x1A) : du texte.
+     * (Revue : l'ancienne attente « inconnu » mettait ces sorties en quarantaine sous .txt.) */
+    VERIFIER_EGAL_TEXTE(TYPE("texte puis \x1B[31m rouge\x1B[0m"), "texte");
+    VERIFIER_EGAL_TEXTE(TYPE("ancien fichier DOS\r\n\x1A"), "texte");
+    VERIFIER_EGAL_TEXTE(TYPE("cloche\x07"), "inconnu");
     VERIFIER_EGAL_TEXTE(magic_type_reel((const unsigned char *)"", 0), "inconnu");
     VERIFIER_EGAL_TEXTE(magic_type_reel(NULL, 0), "inconnu");
 }
@@ -787,12 +801,20 @@ static void test_pieces_zip_chemins(void)
     static const char *const dangereux[] = {
         "../evil.txt", "a/../../evil.txt", "C:\\x.txt", "c:x.txt", "/etc/passwd",
         "\\\\serveur\\partage\\x.txt", "dossier\\..\\..\\x.txt", "a/.. /b.txt", "a/.../b.txt",
-        "flux.txt:cache", "nom\x01.txt", "",
+        "flux.txt:cache", "",
     };
     for (size_t i = 0; i < sizeof dangereux / sizeof dangereux[0]; i++) {
         MtEntreeZip e = mt_zip_entree(dangereux[i], TEXTE, LG_TEXTE);
         e.methode = 0;
         VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "zip_chemin", GRAV_HAUTE);
+    }
+    /* Caractère de contrôle (hors octet nul) : Windows le refuse et 7-Zip le remplace, sans
+     * danger ; le fichier « Icon\r » d'un dossier macOS en est un. Moyenne, d'après la revue (il
+     * figurait avant dans la liste des chemins dangereux, gravité haute). */
+    static const char *const controle[] = { "nom\x01.txt", "projet/Icon\r", "a\x1B[0m.txt" };
+    for (size_t i = 0; i < sizeof controle / sizeof controle[0]; i++) {
+        MtEntreeZip e = mt_zip_entree(controle[i], TEXTE, LG_TEXTE);
+        VERIFIER_ZIP(&e, 1, NULL, SM_OK, "zip_chemin", GRAV_MOYENNE);
     }
     static const char *const sains[] = {
         "..fichier.txt", "dossier/fichier..txt", "a/./b.txt", "a/b/", "x.y/z.txt",
@@ -1829,6 +1851,36 @@ static void test_pieces_analyse_saines(void)
     /* Une image d'un autre format que son extension reste une image. */
     v = ANALYSER("photo.jpg", PNG, sizeof PNG - 1, &l);
     VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    /* Formats d'image récents (règle R3) : WebP, HEIC d'iPhone, AVIF, TIFF. */
+    static const struct {
+        const char *nom;
+        const char *octets;
+        size_t      lg;
+    } IMAGES_RECENTES[] = {
+        { "photo.jpg", "RIFF\x24\0\0\0WEBPVP8 \x18\0\0\0", 20 },
+        { "IMG_0042.jpg", "\0\0\0\x18" "ftypheic\0\0\0\0mif1heic", 24 },
+        { "IMG_0042.heic", "\0\0\0\x18" "ftypheic\0\0\0\0mif1heic", 24 },
+        { "image.avif", "\0\0\0\x1C" "ftypavif\0\0\0\0avifmif1", 24 },
+        { "scan.tif", "II*\0\x08\0\0\0\x0E\0", 10 },
+        { "scan.png", "MM\0*\0\0\0\x08\0\x0E", 10 },
+        { "image.webp", "RIFF\x24\0\0\0WEBPVP8 \x18\0\0\0", 20 },
+    };
+    for (size_t i = 0; i < sizeof IMAGES_RECENTES / sizeof IMAGES_RECENTES[0]; i++) {
+        v = ANALYSER(IMAGES_RECENTES[i].nom, IMAGES_RECENTES[i].octets, IMAGES_RECENTES[i].lg, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    }
+    /* PDF précédé d'une marque UTF-8 ou d'une fin de ligne : les lecteurs cherchent « %PDF- »
+     * dans les 1 024 premiers octets. */
+    static const char PDF_BOM[] = "\xEF\xBB\xBF%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n";
+    static const char PDF_CRLF[] = "\r\n%PDF-1.4\n%\xE2\xE3\xCF\xD3\n1 0 obj\n<<>>\nendobj\n";
+    v = ANALYSER("attestation.pdf", PDF_BOM, sizeof PDF_BOM - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    v = ANALYSER("attestation.pdf", PDF_CRLF, sizeof PDF_CRLF - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    /* Sortie de programme avec des couleurs ANSI. */
+    v = ANALYSER("sortie.txt", "make: \x1B[32mok\x1B[0m\n", 18, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
 
     Chaine c;
     chaine_init(&c);
@@ -1939,16 +1991,67 @@ static void test_pieces_analyse_contenu(void)
     alertes_liberer(&l);
     unsigned char alea[256];
     remplir_alea(alea, sizeof alea, 5);
+    /* Règle R3 : un contenu qui n'est que du texte ou un format inconnu n'est pas dangereux sous
+     * une extension qui en attend un autre ; alerte moyenne, verdict suspect (à vérifier). Cette
+     * attente était « bloque » avant la décision R3. */
     v = ANALYSER("photo.jpg", alea, sizeof alea, &l);
-    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
-    VERIFIER(alerte(&l, "type_incoherent") != NULL);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SUSPECT);
+    a = alerte(&l, "type_incoherent");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_MOYENNE);
     alertes_liberer(&l);
+    static const char HTML_WORD[] = "<style>td{border:1px}</style><table><tr><td>12</td></tr>";
+    v = ANALYSER("releve.doc", HTML_WORD, sizeof HTML_WORD - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SUSPECT);
+    alertes_liberer(&l);
+    v = ANALYSER("cours.pdf", TEXTE, LG_TEXTE, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SUSPECT);
+    alertes_liberer(&l);
+    /* « %PDF- » au-delà des 1 024 premiers octets : les lecteurs ne le trouvent pas. */
+    char loin[1100 + sizeof PDF];
+    memset(loin, ' ', 1100);
+    memcpy(loin + 1100, PDF, sizeof PDF);
+    v = ANALYSER("cours.pdf", loin, sizeof loin - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SUSPECT);
+    alertes_liberer(&l);
+    /* Contenu d'un type reconnu (et dangereux sous ce nom) : toujours bloqué. */
     v = ANALYSER("rapport.docx", PDF, sizeof PDF - 1, &l);
     VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
     alertes_liberer(&l);
     v = ANALYSER("notes.txt", PDF, sizeof PDF - 1, &l);
     VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
     alertes_liberer(&l);
+    v = ANALYSER("cours.pdf", "<html><body>x</body></html>", 27, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    alertes_liberer(&l);
+    /* Une archive tar sous .pdf : contenu non reconnu (moyenne) et archive non inspectable ; le
+     * verdict dit ce qui manque, non inspectable. */
+    unsigned char tar[512] = { 'a', '.', 't', 'x', 't' };
+    memcpy(tar + 257, "ustar\0" "00", 8);
+    v = ANALYSER("cours.pdf", tar, sizeof tar, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    VERIFIER(alerte(&l, "type_incoherent") != NULL);
+    VERIFIER(alerte(&l, "non_inspectable") != NULL);
+    alertes_liberer(&l);
+
+    /* TP web zippé (règle R1) : script dans un dossier d'un projet de plus de 3 entrées, lu en
+     * entier ; à vérifier, mais pas « non inspectable ». */
+    MtEntreeZip projet[4] = { mt_zip_entree("tp/index.html", "<p>TP</p>", 9),
+                              mt_zip_entree("tp/style.css", "p{}", 3),
+                              mt_zip_entree("tp/js/script.js", "alert(1);", 9),
+                              mt_zip_entree("tp/README.txt", TEXTE, LG_TEXTE) };
+    Chaine zip;
+    chaine_init(&zip);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(projet, 4, NULL, &zip), 0);
+    v = ANALYSER("tp_web.zip", zip.donnees, zip.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SUSPECT);
+    a = alerte(&l, "extension_executable");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_MOYENNE);
+    alertes_liberer(&l);
+    chaine_liberer(&zip);
 }
 
 static void test_pieces_analyse_macros(void)

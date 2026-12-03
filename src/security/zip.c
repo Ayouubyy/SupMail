@@ -56,6 +56,7 @@ typedef enum {
     R_RATIO, R_TOTAL, R_NB, R_IMBRICATION, R_CHEVAUCHEMENT, R_CHEMIN, R_DEPASSEMENT,
     R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO, R_TROP_GROS, R_TYPE,
     R_CHIFFRE, R_NON_INSPECTABLE, R_TYPE_MOYEN, R_EXT_EXEC_MOYEN, R_CONTENU_EXEC_MOYEN,
+    R_CHEMIN_MOYEN,
     R_NB_REGLES
 } Regle;
 
@@ -94,6 +95,9 @@ static const struct {
      * (projet de TP), contenu MZ sous un dossier de compilation ou de dépendances. */
     [R_EXT_EXEC_MOYEN] = { "extension_executable", GRAV_MOYENNE, SM_OK },
     [R_CONTENU_EXEC_MOYEN] = { "contenu_executable", GRAV_MOYENNE, SM_OK },
+    /* Caractère de contrôle dans un nom (« Icon\r » des dossiers macOS) : sans danger pour le
+     * chemin, Windows le refuse et 7-Zip le remplace. */
+    [R_CHEMIN_MOYEN]   = { "zip_chemin", GRAV_MOYENNE, SM_OK },
 };
 
 /* Au-delà de ce nombre d'entrées, une archive est un projet plutôt qu'un leurre (règle R1). */
@@ -227,8 +231,6 @@ static const char *chemin_dangereux(const unsigned char *s, size_t n)
     for (size_t i = 0; i < n; i++) {
         if (s[i] == 0)
             return "octet nul";
-        if (s[i] < 0x20 || s[i] == 0x7F)
-            return "caract\xC3\xA8re de contr\xC3\xB4le";
         if (s[i] == ':')
             return "lecteur ou flux de donn\xC3\xA9" "es";
     }
@@ -377,6 +379,12 @@ static void examiner_nom_membre(Contexte *c, const Entree *x, uint32_t systeme, 
         raison = "lien symbolique";
     if (raison != NULL)
         signaler(c, R_CHEMIN, "chemin dangereux dans l'archive ZIP (%s)", raison);
+    for (size_t i = 0; i < x->lg_nom; i++)
+        if ((x->nom[i] > 0 && x->nom[i] < 0x20) || x->nom[i] == 0x7F) {
+            signaler(c, R_CHEMIN_MOYEN, "caract\xC3\xA8re de contr\xC3\xB4le dans un nom de "
+                     "l'archive ZIP");
+            break;
+        }
 
     ExamenNom ex;
     pieces_examiner_nom((const char *)x->nom, x->lg_nom, &ex);

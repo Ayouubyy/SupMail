@@ -7,8 +7,10 @@
  * Office (OOXML : vbaProject.bin ; OLE2 : répertoire _VBA_PROJECT / VBA / Macros) ; formats
  * qu'on ne sait pas ouvrir (entrée chiffrée, RAR, 7z, ISO, gz, CAB, Office protégé).
  *
- * Gravités (décisions de la phase 2) : tout ce qui bloque est « haute » (quarantaine) ; une
- * pièce non inspectable est « moyenne » (à vérifier). Le détail des alertes et la raison ne
+ * Gravités (décisions de la phase 2 et des revues R1, R2, R3) : tout ce qui bloque est « haute »
+ * (quarantaine) ; une pièce non inspectable, un exécutable rangé dans un projet zippé, un contenu
+ * seulement textuel ou inconnu sous une extension qui en attend un autre sont « moyenne » (à
+ * vérifier). Le détail des alertes et la raison ne
  * contiennent jamais le nom du fichier (donnée personnelle), seulement ses extensions.
  */
 #ifndef SUPMAIL_PIECES_H
@@ -33,9 +35,11 @@ const char *verdict_texte(Verdict v);
 
 /*
  * Analyse une pièce : nom (UTF-8, peut être NULL) et ses n octets décodés. Remplit *v et ajoute
- * les alertes de la couche "pj". Verdict : une alerte haute → bloque ; sinon une alerte moyenne
- * (pièce non inspectable) → non_inspectable ; sinon une autre alerte → suspect ; sinon sain. La
- * raison est le détail de la première alerte la plus grave.
+ * les alertes de la couche "pj". Verdict : une alerte haute → bloque ; sinon une partie non
+ * inspectée (alerte non_inspectable ou zip_chiffre) → non_inspectable ; sinon une autre alerte
+ * (moyenne : exécutable dans un projet zippé, contenu non reconnu sous l'extension, caractère de
+ * contrôle dans un nom…) → suspect ; sinon sain. La raison est le détail de la première alerte
+ * qui décide du verdict.
  * Renvoie SM_OK (archive rejetée comprise : c'est un verdict, pas une erreur), SM_ERR_ARGUMENT,
  * ou SM_ERR_MEMOIRE (alors *v vaut bloque : on échoue fermé).
  * Budget de décompression propre à cette pièce (zip_budget_init).

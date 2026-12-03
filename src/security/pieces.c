@@ -535,8 +535,10 @@ const char *pieces_archive_autre(const unsigned char *d, size_t n)
  * virgules. Une extension absente de la table n'a pas d'attente (on ne sait pas lire son type).
  * Tolérances voulues : une image d'un autre format reste une image ; un OOXML protégé par mot de
  * passe est un conteneur OLE2 ; Word et Excel ouvrent aussi du RTF, du HTML ou du CSV nommés
- * .doc / .xls (exports courants des applications web). */
-#define IMAGES "png,jpeg,gif,bmp"
+ * .doc / .xls (exports courants des applications web). Un contenu qui n'est que du texte ou
+ * un format inconnu sous une extension qui en attend un autre donne une alerte moyenne (règle
+ * R3) ; un PDF dont « %PDF- » est décalé (magic_pdf_decale) est accepté sous .pdf. */
+#define IMAGES "png,jpeg,gif,bmp,webp,tiff,heic,avif"
 #define OOXML  "zip,ole"
 
 static const struct {
@@ -545,7 +547,9 @@ static const struct {
 } ATTENDUS[] = {
     { "pdf", "pdf" },
     { "png", IMAGES }, { "jpg", IMAGES }, { "jpeg", IMAGES }, { "jpe", IMAGES },
-    { "jfif", IMAGES }, { "gif", IMAGES }, { "bmp", IMAGES },
+    { "jfif", IMAGES }, { "gif", IMAGES }, { "bmp", IMAGES }, { "webp", IMAGES },
+    { "tif", IMAGES }, { "tiff", IMAGES }, { "heic", IMAGES }, { "heif", IMAGES },
+    { "avif", IMAGES },
     { "zip", "zip" },
     { "docx", OOXML }, { "docm", OOXML }, { "dotx", OOXML }, { "dotm", OOXML },
     { "xlsx", OOXML }, { "xlsm", OOXML }, { "xltx", OOXML }, { "xltm", OOXML }, { "xlsb", OOXML },
@@ -688,8 +692,10 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
         ajouter(&an, "zip_malforme", GRAV_HAUTE, "archive ZIP pr\xC3\xA9" "c\xC3\xA9" "d\xC3\xA9" "e "
                 "d'autres donn\xC3\xA9" "es");
     } else if (!ex.executable && n > 0 && !pieces_type_compatible(ex.ext, type)) {
-        ajouter(&an, "type_incoherent", GRAV_HAUTE, "extension .%s mais contenu %s", ext,
-                strcmp(type, "inconnu") == 0 ? "non reconnu" : type);
+        int faible = strcmp(type, "inconnu") == 0 || strcmp(type, "texte") == 0;
+        if (!(faible && strcmp(ex.ext, "pdf") == 0 && magic_pdf_decale(d, n)))
+            ajouter(&an, "type_incoherent", faible ? GRAV_MOYENNE : GRAV_HAUTE, "extension .%s "
+                    "mais contenu %s", ext, strcmp(type, "inconnu") == 0 ? "non reconnu" : type);
     }
 
     /* Conteneurs. */
@@ -744,15 +750,28 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
         ajouter(&an, "non_inspectable", GRAV_MOYENNE, "archive ou image disque .%s non "
                 "inspectable", ext);
 
-    /* Verdict : la plus grave des alertes ajoutées pour cette pièce. */
-    const AlerteSecu *pire = NULL;
-    for (size_t i = debut; i < alertes->nb; i++)
-        if (pire == NULL || alertes->liste[i].gravite > pire->gravite)
-            pire = &alertes->liste[i];
+    /* Verdict : la plus grave des alertes ajoutées pour cette pièce. Sans alerte haute, une
+     * partie non inspectée (non_inspectable, zip_chiffre) l'emporte : la pièce est
+     * non inspectable ; les autres alertes (exécutable dans un projet, contenu non reconnu…)
+     * la rendent suspecte. */
+    const AlerteSecu *pire = NULL, *non_lu = NULL;
+    for (size_t i = debut; i < alertes->nb; i++) {
+        const AlerteSecu *a = &alertes->liste[i];
+        if (pire == NULL || a->gravite > pire->gravite)
+            pire = a;
+        if (non_lu == NULL && (strcmp(a->regle, "non_inspectable") == 0
+                               || strcmp(a->regle, "zip_chiffre") == 0))
+            non_lu = a;
+    }
     if (pire != NULL) {
-        v->verdict = pire->gravite == GRAV_HAUTE     ? VERDICT_BLOQUE
-                   : pire->gravite == GRAV_MOYENNE   ? VERDICT_NON_INSPECTABLE
-                                                     : VERDICT_SUSPECT;
+        if (pire->gravite == GRAV_HAUTE) {
+            v->verdict = VERDICT_BLOQUE;
+        } else if (non_lu != NULL) {
+            v->verdict = VERDICT_NON_INSPECTABLE;
+            pire = non_lu;
+        } else {
+            v->verdict = VERDICT_SUSPECT;
+        }
         snprintf(v->raison, sizeof v->raison, "%s", pire->detail);
     }
     if (an.code == SM_ERR_MEMOIRE) {

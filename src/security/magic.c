@@ -50,17 +50,44 @@ int magic_est_iso(const unsigned char *d, size_t n)
     return memcmp(d + pos, "CD001", 5) == 0 || memcmp(d + pos, "BEA01", 5) == 0;
 }
 
-/* Aucun caractère de contrôle (hors \t \n \v \f \r) dans la fenêtre : texte, en UTF-8 ou dans un
- * jeu de caractères 8 bits. */
+/* Aucun caractère de contrôle (hors \t \n \v \f \r, ESC des codes couleur ANSI et 0x1A, fin de
+ * fichier DOS) dans la fenêtre : texte, en UTF-8 ou dans un jeu de caractères 8 bits. */
 static int semble_texte(const unsigned char *d, size_t n)
 {
     size_t m = n < FENETRE_TEXTE ? n : FENETRE_TEXTE;
     for (size_t i = 0; i < m; i++) {
         unsigned char c = d[i];
-        if ((c < 0x20 && (c < 0x09 || c > 0x0D)) || c == 0x7F)
+        if ((c < 0x20 && (c < 0x09 || c > 0x0D) && c != 0x1A && c != 0x1B) || c == 0x7F)
             return 0;
     }
     return 1;
+}
+
+/* Boîte « ftyp » d'ISO BMFF (octets 4 à 7) : marque principale d'image HEIF ou AVIF. Une vidéo
+ * MP4 ou QuickTime a la même boîte avec une autre marque. */
+static const char *image_heif(const unsigned char *d, size_t n)
+{
+    if (n < 12 || memcmp(d + 4, "ftyp", 4) != 0)
+        return NULL;
+    static const char *const HEIC[] = { "heic", "heix", "hevc", "hevx", "heim", "heis", "mif1",
+                                        "msf1" };
+    for (size_t i = 0; i < sizeof HEIC / sizeof HEIC[0]; i++)
+        if (memcmp(d + 8, HEIC[i], 4) == 0)
+            return "heic";
+    if (memcmp(d + 8, "avif", 4) == 0 || memcmp(d + 8, "avis", 4) == 0)
+        return "avif";
+    return NULL;
+}
+
+int magic_pdf_decale(const unsigned char *d, size_t n)
+{
+    if (d == NULL)
+        return 0;
+    size_t m = n < 1024 ? n : 1024;
+    for (size_t i = 0; i + 5 <= m; i++)
+        if (memcmp(d + i, "%PDF-", 5) == 0)
+            return 1;
+    return 0;
 }
 
 const char *magic_type_reel(const unsigned char *d, size_t n)
@@ -84,6 +111,10 @@ const char *magic_type_reel(const unsigned char *d, size_t n)
     if (commence_par(d, n, "\x1F\x8B", 2))                             return "gz";
     if (commence_par(d, n, "MSCF\0\0\0\0", 8))                         return "cab";
     if (est_bmp(d, n))                                                 return "bmp";
+    if (n >= 12 && commence_par(d, n, "RIFF", 4) && memcmp(d + 8, "WEBP", 4) == 0) return "webp";
+    if (commence_par(d, n, "II*\0", 4) || commence_par(d, n, "MM\0*", 4)) return "tiff";
+    const char *heif = image_heif(d, n);
+    if (heif != NULL)                                                  return heif;
     if (magic_est_iso(d, n))                                           return "iso";
 
     /* Texte UTF-16 (marque d'ordre des octets) : il contient des octets nuls. */
