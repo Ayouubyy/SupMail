@@ -31,6 +31,7 @@ void suite_pieces(void);
 void suite_masquage(void);
 void suite_extraction(void);
 void suite_expediteur(void);
+void suite_regles(void);
 
 int main(int argc, char **argv)
 {
@@ -64,6 +65,7 @@ int main(int argc, char **argv)
     suite_masquage();
     suite_extraction();
     suite_expediteur();
+    suite_regles();
 
     return mt_resume();
 }

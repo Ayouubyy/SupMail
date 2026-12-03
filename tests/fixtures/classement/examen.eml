@@ -1,0 +1,33 @@
+Received: from mail.supcom.tn (10.0.0.5) by outlook.office365.com; Wed, 02 Dec 2026 07:45:02 +0000
+From: "Direction des Etudes" <direction.etudes@supcom.tn>
+To: etudiants@supcom.tn
+Subject: =?UTF-8?B?Q29udm9jYXRpb24gOiBleGFtZW5zIGRlIGxhIHNlc3Npb24gcHJpbmNpcGFsZSAoc2VtZXN0cmUgMSk=?=
+Date: Wed, 02 Dec 2026 08:44:58 +0100
+Message-ID: <c3-examen@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt-examen"
+
+--alt-examen
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Chers étudiants,
+
+Le calendrier des examens de la session principale du semestre 1 est disponible sur l'ENT.
+Les épreuves débuteront le lundi 4 janvier 2027 à 8h30. Présentez-vous 15 minutes avant
+le début de chaque épreuve, muni de votre carte d'étudiant.
+
+Bon courage à toutes et à tous,
+La Direction des études
+
+--alt-examen
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<html><body><p>Chers étudiants,</p>
+<p>Le calendrier des examens de la session principale du semestre 1 est disponible sur l'ENT.
+Les épreuves débuteront le <b>lundi 4 janvier 2027 à 8h30</b>. Présentez-vous 15 minutes avant
+le début de chaque épreuve, muni de votre carte d'étudiant.</p>
+<p>Bon courage à toutes et à tous,<br>La Direction des études</p></body></html>
+
+--alt-examen--
