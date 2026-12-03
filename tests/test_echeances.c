@@ -124,10 +124,36 @@ static void test_echeances_type_numerote(void)
     VERIFIER_EGAL_ENTIER(evenement_type("a1é2ß3æ4Œ5 ds6", NULL), EVT_EXAMEN);
 }
 
+/* Expressions qui ne sont ni un examen ni un devoir (décision R7) : une séance ou un cours de
+ * rattrapage est un cours, une remise des diplômes ou des prix une cérémonie. Elles décident
+ * pour tout le texte, même s'il cite un autre mot-clé. */
+static void test_echeances_type_exclusions(void)
+{
+    VERIFIER_EGAL_ENTIER(evenement_type("Cérémonie de remise des diplômes – Promotion 2026", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("Remise des prix du hackathon", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("REMISE DES DIPLOMES", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("Cérémonie d'ouverture de l'atelier", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("Cérémonies de fin d'année", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("Séance de rattrapage – cours d'Électronique", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("Séances de rattrapage", NULL), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("Cours de rattrapage avant l'examen", NULL), EVT_AUTRE);
+    /* Le rattrapage d'un examen reste un examen ; la remise d'un travail reste un devoir. */
+    VERIFIER_EGAL_ENTIER(evenement_type("Session de rattrapage", NULL), EVT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(evenement_type("Examen de rattrapage – Réseaux", NULL), EVT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(evenement_type("Rattrapage DS2", NULL), EVT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(evenement_type("Remise des rapports", NULL), EVT_DEVOIR);
+    /* Une exclusion dans le titre décide : la description n'est pas lue. */
+    VERIFIER_EGAL_ENTIER(evenement_type("Cours de rattrapage", "Apportez vos TP"), EVT_AUTRE);
+    /* Sans mot-clé dans le titre, la description décide, exclusions comprises. */
+    VERIFIER_EGAL_ENTIER(evenement_type("Électronique 2A", "Séance de rattrapage, avant l'examen"), EVT_AUTRE);
+    VERIFIER_EGAL_ENTIER(evenement_type("Électronique 2A", "Session de rattrapage"), EVT_EXAMEN);
+}
+
 /* L'ordre décide : examen avant devoir avant atelier. */
 static void test_echeances_type_ordre(void)
 {
-    VERIFIER_EGAL_ENTIER(evenement_type("Séance de rattrapage", NULL), EVT_EXAMEN);
+    /* Inversé par la décision R7 : une séance de rattrapage est un cours, pas un examen. */
+    VERIFIER_EGAL_ENTIER(evenement_type("Séance de rattrapage", NULL), EVT_AUTRE);
     VERIFIER_EGAL_ENTIER(evenement_type("Séance de TP", NULL), EVT_DEVOIR);
     VERIFIER_EGAL_ENTIER(evenement_type("Atelier : préparer le partiel", NULL), EVT_EXAMEN);
 }
@@ -181,6 +207,7 @@ void suite_echeances(void)
     LANCER(test_echeances_type_titre);
     LANCER(test_echeances_type_mots_entiers);
     LANCER(test_echeances_type_numerote);
+    LANCER(test_echeances_type_exclusions);
     LANCER(test_echeances_type_ordre);
     LANCER(test_echeances_type_description);
     LANCER(test_echeances_type_hostile);

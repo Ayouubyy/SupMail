@@ -10,6 +10,14 @@
 
 /* Mots-clés normalisés (minuscules, sans accents, un espace entre les mots). Le pluriel en -s
  * est accepté pour le dernier mot ; les pluriels des deux mots sont écrits à part. */
+
+/* Exclusions, cherchées d'abord (décision R7) : à SUP'COM, une séance ou un cours de rattrapage
+ * est un cours, pas l'examen de rattrapage ; une remise de diplômes ou de prix est une
+ * cérémonie, pas la remise d'un travail. */
+static const char *const MOTS_AUTRE[] = {
+    "seance de rattrapage", "seances de rattrapage", "cours de rattrapage",
+    "remise des diplomes", "remise des prix", "ceremonie", NULL
+};
 static const char *const MOTS_EXAMEN[] = {
     "examen", "ds", "devoir surveille", "devoirs surveilles", "controle", "partiel",
     "rattrapage", "exam", "midterm", NULL
@@ -131,29 +139,36 @@ static int contient(const char *normalise, const char *const *mots)
     return 0;
 }
 
-/* Type d'après un seul texte ; EVT_AUTRE si aucun mot-clé (ou mémoire insuffisante). */
-static TypeEvenement type_texte(const char *texte)
+/* 1 si le texte contient un mot-clé ou une exclusion, et *t reçoit le type qu'il donne ; 0 sinon
+ * (texte NULL, aucun mot-clé, mémoire insuffisante), *t inchangé. */
+static int type_texte(const char *texte, TypeEvenement *t)
 {
     if (texte == NULL)
-        return EVT_AUTRE;
+        return 0;
     char *normalise = normaliser(texte);
     if (normalise == NULL)
-        return EVT_AUTRE;
-    TypeEvenement t = EVT_AUTRE;
-    if (contient(normalise, MOTS_EXAMEN))
-        t = EVT_EXAMEN;
+        return 0;
+    int trouve = 1;
+    if (contient(normalise, MOTS_AUTRE))
+        *t = EVT_AUTRE;
+    else if (contient(normalise, MOTS_EXAMEN))
+        *t = EVT_EXAMEN;
     else if (contient(normalise, MOTS_DEVOIR))
-        t = EVT_DEVOIR;
+        *t = EVT_DEVOIR;
     else if (contient(normalise, MOTS_ATELIER))
-        t = EVT_ATELIER;
+        *t = EVT_ATELIER;
+    else
+        trouve = 0;
     free(normalise);
-    return t;
+    return trouve;
 }
 
 TypeEvenement evenement_type(const char *titre, const char *description)
 {
-    TypeEvenement t = type_texte(titre);
-    return t != EVT_AUTRE ? t : type_texte(description);
+    TypeEvenement t = EVT_AUTRE;
+    if (!type_texte(titre, &t))
+        type_texte(description, &t);
+    return t;
 }
 
 Priorite echeance_priorite(TypeEvenement t, int64_t debut, int64_t maintenant)

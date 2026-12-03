@@ -16,13 +16,17 @@ typedef enum { PRIO_HAUTE, PRIO_NORMALE, PRIO_BASSE } Priorite;
 /*
  * Type d'après les mots-clés (sans accents ni casse, mots entiers, pluriel en -s accepté ; des
  * chiffres collés séparent les mots : « DS1 », « TP2 » sont reconnus, « DSP2 » non) :
+ *   séance(s) de rattrapage, cours de rattrapage, remise des diplômes,
+ *   remise des prix, cérémonie                                                    → EVT_AUTRE
  *   examen, DS, devoir surveillé, contrôle, partiel, rattrapage, exam, midterm    → EVT_EXAMEN
  *   TP, devoir, rendu, remise, compte rendu, date limite, homework, assignment,
  *   deadline, submission                                                          → EVT_DEVOIR
  *   atelier, workshop, formation, séance, training                                → EVT_ATELIER
  *   sinon                                                                         → EVT_AUTRE
- * Dans cet ordre : « séance de rattrapage » est un examen. Le titre décide s'il contient un
- * mot-clé ; sinon la description. titre et description peuvent être NULL.
+ * Dans cet ordre : la première ligne (exclusions) l'emporte sur tout autre mot-clé du même
+ * texte, si bien qu'une séance de rattrapage (un cours) est « autre » alors qu'une session ou
+ * un examen de rattrapage est un examen. Le titre décide s'il contient un mot-clé ou une
+ * exclusion ; sinon la description. titre et description peuvent être NULL.
  */
 TypeEvenement evenement_type(const char *titre, const char *description);
 
