@@ -24,7 +24,9 @@ typedef struct {
     int64_t              decalage;      /* < 0 : réel ; sinon décalage de l'en-tête local annoncé */
     const unsigned char *extra;         /* champ extra, écrit dans le CD et l'en-tête local */
     size_t               taille_extra;
-    uint8_t              systeme;       /* système d'origine (octet haut de « version made by ») : 3 = Unix */
+    const unsigned char *extra_local;   /* non NULL : champ extra de l'en-tête local (au lieu d'extra) */
+    size_t               taille_extra_local;
+    uint8_t             systeme;       /* système d'origine (octet haut de « version made by ») : 3 = Unix */
     uint32_t             attributs;     /* attributs externes (mode Unix dans les 16 bits hauts) */
 } MtEntreeZip;
 
@@ -38,6 +40,10 @@ typedef struct {
 
 /* Entrée par défaut : deflate réel, tailles et décalage réels, aucun extra. */
 MtEntreeZip mt_zip_entree(const char *nom, const void *donnees, size_t taille);
+
+/* Écrit dans dst (cap octets) un bloc extra 0x7075 (nom Unicode d'Info-ZIP) : version 1, CRC32 de
+ * nom, puis nom_unicode. Renvoie sa taille, 0 si cap est trop petit. */
+size_t mt_zip_extra_unicode(unsigned char *dst, size_t cap, const char *nom, const char *nom_unicode);
 
 /* Options par défaut : aucun commentaire, rien après l'EOCD. */
 MtOptionsZip mt_zip_options(void);

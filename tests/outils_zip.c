@@ -115,11 +115,13 @@ int mt_zip_fabriquer(const MtEntreeZip *e, size_t nb, const MtOptionsZip *o, Cha
         ecrire32(sortie, descripteur ? 0 : crc);
         ecrire32(sortie, descripteur ? 0 : csize);
         ecrire32(sortie, descripteur ? 0 : usize);
+        const unsigned char *extra_local = x->extra_local ? x->extra_local : x->extra;
+        size_t taille_extra_local = x->extra_local ? x->taille_extra_local : x->taille_extra;
         ecrire16(sortie, (uint32_t)strlen(nom_local));
-        ecrire16(sortie, (uint32_t)x->taille_extra);
+        ecrire16(sortie, (uint32_t)taille_extra_local);
         chaine_ajouter(sortie, nom_local, strlen(nom_local));
-        if (x->taille_extra)
-            chaine_ajouter(sortie, x->extra, x->taille_extra);
+        if (taille_extra_local)
+            chaine_ajouter(sortie, extra_local, taille_extra_local);
         if (taille_donnees)
             chaine_ajouter(sortie, donnees, taille_donnees);
         if (descripteur) {
@@ -172,6 +174,24 @@ int mt_zip_fabriquer(const MtEntreeZip *e, size_t nb, const MtOptionsZip *o, Cha
         chaine_ajouter_octet(sortie, 'J');
     free(ecrits);
     return sortie->echec ? -1 : 0;
+}
+
+size_t mt_zip_extra_unicode(unsigned char *dst, size_t cap, const char *nom, const char *nom_unicode)
+{
+    size_t lg = strlen(nom_unicode);
+    if (lg > 0xFFFF - 5 || cap < 9 + lg)
+        return 0;
+    uint32_t crc = (uint32_t)crc32(0L, (const Bytef *)nom, (uInt)strlen(nom));
+    size_t bloc = 5 + lg;
+    dst[0] = 0x75;
+    dst[1] = 0x70;
+    dst[2] = (unsigned char)bloc;
+    dst[3] = (unsigned char)(bloc >> 8);
+    dst[4] = 1;
+    for (int i = 0; i < 4; i++)
+        dst[5 + i] = (unsigned char)(crc >> (8 * i));
+    memcpy(dst + 9, nom_unicode, lg);
+    return 4 + bloc;
 }
 
 /* Une entrée de répertoire OLE2 : nom UTF-16LE, longueur en octets (NUL compris), type, couleur. */

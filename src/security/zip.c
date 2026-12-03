@@ -331,6 +331,61 @@ static void examiner_nom_membre(Contexte *c, const Entree *x, uint32_t systeme, 
         info->ooxml = 1;
 }
 
+/* Noms équivalents : identiques ; ou, pour un nom principal non ASCII (page de code OEM, comme
+ * l'écrit Info-ZIP sous Windows), mêmes octets ASCII aux mêmes places, chaque suite d'octets non
+ * ASCII de l'un répondant à une suite non ASCII de l'autre. Extension, dossiers et points restent
+ * donc identiques. */
+static int noms_equivalents(const unsigned char *a, size_t na, const unsigned char *b, size_t nb)
+{
+    size_t i = 0, j = 0;
+    while (i < na && j < nb) {
+        if (a[i] < 0x80) {
+            if (b[j] != a[i])
+                return 0;
+            i++;
+            j++;
+        } else {
+            if (b[j] < 0x80)
+                return 0;
+            while (i < na && a[i] >= 0x80)
+                i++;
+            while (j < nb && b[j] >= 0x80)
+                j++;
+        }
+    }
+    return i == na && j == nb;
+}
+
+/* Blocs 0x7075 (nom Unicode d'Info-ZIP) du champ extra ex[0..n) de l'entrée x : 7-Zip, WinRAR et
+ * libarchive affichent et extraient ce nom à la place du nom principal. Il doit lui être
+ * équivalent, et il subit les mêmes contrôles. */
+#define EXTRA_NOM_UNICODE 0x7075u
+
+static void examiner_noms_unicode(Contexte *c, const Entree *x, const unsigned char *ex, size_t n,
+                                  InfoZip *info)
+{
+    size_t p = 0;
+    while (n - p >= 4) {
+        size_t lg = lire16(ex + p + 2);
+        if (n - p - 4 < lg)
+            break;
+        if (lire16(ex + p) == EXTRA_NOM_UNICODE) {
+            if (lg < 5) {
+                signaler(c, R_MALFORME, MAL_FORME "nom Unicode tronqu\xC3\xA9");
+            } else {
+                Entree u = *x;
+                u.nom = ex + p + 9;   /* après l'en-tête du bloc, la version et le CRC32 */
+                u.lg_nom = (uint32_t)(lg - 5);
+                if (!noms_equivalents(x->nom, x->lg_nom, u.nom, u.lg_nom))
+                    signaler(c, R_MALFORME, MAL_FORME "nom Unicode diff\xC3\xA9rent du nom de "
+                             "l'entr\xC3\xA9" "e");
+                examiner_nom_membre(c, &u, 0, 0, info);
+            }
+        }
+        p += 4 + lg;
+    }
+}
+
 /* Lit les nb entrées du répertoire central d[debut, debut + taille). Renvoie 0 si la structure
  * est illisible (alerte ajoutée), 1 sinon (d'autres alertes ont pu être ajoutées). */
 static int lire_repertoire(Contexte *c, const unsigned char *d, uint32_t debut, uint32_t taille,
@@ -396,6 +451,7 @@ static int lire_repertoire(Contexte *c, const unsigned char *d, uint32_t debut, 
         }
         info->total_annonce += x->usize;   /* au plus 1 000 × 4 Gio : pas de débordement */
         examiner_nom_membre(c, x, systeme, attributs, info);
+        examiner_noms_unicode(c, x, h + TAILLE_CENTRAL + lg_nom, lg_extra, info);
     }
     if (p != fin) {
         signaler(c, R_MALFORME, MAL_FORME "taille du r\xC3\xA9pertoire central incoh\xC3\xA9rente");
@@ -423,9 +479,9 @@ static int comparer_decalages(const void *a, const void *b)
 
 /* Relit chaque en-tête local : plages [en-tête, fin des données et du descripteur) disjointes et
  * avant le répertoire central, puis en-tête local identique au répertoire central (nom, méthode,
- * chiffrement, tailles). */
+ * chiffrement, tailles) ; son nom Unicode éventuel (0x7075) est examiné aussi. */
 static void verifier_plages(Contexte *c, const unsigned char *d, uint32_t debut_cd, Entree *e,
-                            size_t nb)
+                            size_t nb, InfoZip *info)
 {
     if (nb == 0)
         return;
@@ -483,6 +539,8 @@ static void verifier_plages(Contexte *c, const unsigned char *d, uint32_t debut_
                      "r\xC3\xA9pertoire central");
             return;
         }
+        /* Le champ extra local finit avant les données, donc avant le répertoire central. */
+        examiner_noms_unicode(c, x, h + TAILLE_LOCAL + x->lg_nom, lire16(h + 28), info);
     }
 }
 
@@ -774,7 +832,7 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
         if (c.profondeur > ZIP_PROFONDEUR_MAX) {
             signaler_imbrication(&c);
         } else {
-            verifier_plages(&c, d, debut_cd, e, nb);
+            verifier_plages(&c, d, debut_cd, e, nb, info);
             if (c.code == SM_OK)
                 inspecter_contenu(&c, d, e, nb, info);
         }

@@ -935,6 +935,59 @@ static void test_pieces_zip_entetes_incoherents(void)
     VERIFIER_ZIP(e, 1, NULL, SM_ERR_LIMITE, "zip_chevauchement", GRAV_HAUTE);
 }
 
+static void test_pieces_zip_nom_unicode(void)
+{
+    /* Champ extra 0x7075 (nom Unicode d'Info-ZIP) : 7-Zip, WinRAR et libarchive affichent et
+     * extraient ce nom au lieu du nom principal. Un script sans contenu reconnaissable passerait
+     * sous un nom de texte. */
+    static const char JSCRIPT[] = "WScript.Echo(\"bonjour\");\r\n";
+    unsigned char x[128];
+    MtEntreeZip e = mt_zip_entree("notes.txt", JSCRIPT, sizeof JSCRIPT - 1);
+    e.taille_extra = mt_zip_extra_unicode(x, sizeof x, "notes.txt", "notes.js");
+    e.extra = x;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Même nom : accepté. */
+    e.taille_extra = mt_zip_extra_unicode(x, sizeof x, "notes.txt", "notes.txt");
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
+
+    /* Seulement dans l'en-tête local (lu par les extracteurs en flux). */
+    static const unsigned char rien[1] = { 0 };
+    e.extra_local = x;
+    e.taille_extra_local = mt_zip_extra_unicode(x, sizeof x, "notes.txt", "notes.js");
+    e.extra = rien;
+    e.taille_extra = 0;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    e.extra_local = NULL;
+    e.taille_extra_local = 0;
+
+    /* Zip d'Info-ZIP sous Windows : nom principal dans la page de code OEM (é = 0x82), nom Unicode
+     * en UTF-8. Mêmes caractères : accepté. */
+    e = mt_zip_entree("r\x82sum\x82.txt", TEXTE, LG_TEXTE);
+    e.taille_extra = mt_zip_extra_unicode(x, sizeof x, "r\x82sum\x82.txt",
+                                          "r\xC3\xA9sum\xC3\xA9.txt");
+    e.extra = x;
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
+    /* Les caractères non ASCII du nom Unicode sont examinés : U+202E. */
+    e = mt_zip_entree("rapport\x82.txt", TEXTE, LG_TEXTE);
+    e.taille_extra = mt_zip_extra_unicode(x, sizeof x, "rapport\x82.txt",
+                                          "rapport\xE2\x80\xAE.txt");
+    e.extra = x;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "nom_bidi", GRAV_HAUTE);
+    /* Extension ou chemin différents derrière un nom OEM. */
+    e.taille_extra = mt_zip_extra_unicode(x, sizeof x, "rapport\x82.txt", "rapport\xC3\xA9.exe");
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    e.taille_extra = mt_zip_extra_unicode(x, sizeof x, "rapport\x82.txt", "../rapport\xC3\xA9.txt");
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Bloc 0x7075 trop court pour sa version et son CRC. */
+    static const unsigned char court[7] = { 0x75, 0x70, 3, 0, 1, 0, 0 };
+    e = mt_zip_entree("notes.txt", TEXTE, LG_TEXTE);
+    e.extra = court;
+    e.taille_extra = sizeof court;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+}
+
 static const char TYPES_DOCX[] =
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
     "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
@@ -1661,6 +1714,7 @@ void suite_pieces(void)
     LANCER(test_pieces_zip_fin_repertoire);
     LANCER(test_pieces_zip_zip64);
     LANCER(test_pieces_zip_entetes_incoherents);
+    LANCER(test_pieces_zip_nom_unicode);
     LANCER(test_pieces_zip_ooxml_macros);
     LANCER(test_pieces_zip_non_inspectable);
     LANCER(test_pieces_zip_budget);
