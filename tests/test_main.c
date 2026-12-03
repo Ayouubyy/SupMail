@@ -23,6 +23,7 @@ void suite_traitement(void);
 void suite_surveillance(void);
 void suite_cli(void);
 void suite_robustesse(void);
+void suite_rapport(void);
 
 int main(int argc, char **argv)
 {
@@ -48,6 +49,7 @@ int main(int argc, char **argv)
     suite_surveillance();
     suite_cli();
     suite_robustesse();
+    suite_rapport();
 
     return mt_resume();
 }
