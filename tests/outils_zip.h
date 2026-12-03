@@ -23,6 +23,8 @@ typedef struct {
     int64_t              decalage;      /* < 0 : réel ; sinon décalage de l'en-tête local annoncé */
     const unsigned char *extra;         /* champ extra, écrit dans le CD et l'en-tête local */
     size_t               taille_extra;
+    uint8_t              systeme;       /* système d'origine (octet haut de « version made by ») : 3 = Unix */
+    uint32_t             attributs;     /* attributs externes (mode Unix dans les 16 bits hauts) */
 } MtEntreeZip;
 
 typedef struct {

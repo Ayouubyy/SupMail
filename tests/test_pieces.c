@@ -7,9 +7,11 @@
 #include "outils_zip.h"
 #include "security/magic.h"
 #include "security/pieces.h"
+#include "security/zip.h"
 #include "util/chaine.h"
 #include "util/erreurs.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -260,6 +262,871 @@ static void test_pieces_ole_texte_vba_ignore(void)
     chaine_liberer(&c);
 }
 
+static void test_pieces_ole_message_outlook(void)
+{
+    /* Élément Outlook (.msg) : ses pièces jointes sont des stockages __attach_version1.0_#… */
+    Chaine c;
+    chaine_init(&c);
+    const char *msg[] = { "__substg1.0_0037001F", "__attach_version1.0_#00000000",
+                          "__properties_version1.0" };
+    const int types[] = { 2, 1, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(msg, types, 3, &c), 0);
+    InfoOle io;
+    pieces_ole_examiner((const unsigned char *)c.donnees, c.taille, &io);
+    VERIFIER(io.pieces_msg);
+    VERIFIER(!io.macro && !io.chiffre);
+    /* Sans pièce jointe : rien à signaler. */
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(msg, types, 1, &c), 0);
+    pieces_ole_examiner((const unsigned char *)c.donnees, c.taille, &io);
+    VERIFIER(!io.pieces_msg);
+    chaine_liberer(&c);
+}
+
+/* ---------- autres conteneurs ---------- */
+
+static void test_pieces_archives_autres(void)
+{
+    unsigned char tar[600];
+    memset(tar, 0, sizeof tar);
+    memcpy(tar, "devoir.txt", 10);
+    memcpy(tar + 257, "ustar\0" "00", 8);
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre(tar, sizeof tar), "tar");
+    VERIFIER(pieces_archive_autre(tar, 261) == NULL);
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre((const unsigned char *)"BZh91AY&SY\0\0", 12), "bz2");
+    VERIFIER(pieces_archive_autre((const unsigned char *)"BZh bonjour", 11) == NULL);
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre((const unsigned char *)"\xFD" "7zXZ\0\0\x04", 8), "xz");
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre((const unsigned char *)"\x78\x9F\x3E\x22\x01\0", 6),
+                        "tnef");
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre((const unsigned char *)"\x28\xB5\x2F\xFD\0", 5), "zst");
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre((const unsigned char *)"vhdxfile\0\0", 10), "vhdx");
+    VERIFIER(pieces_archive_autre((const unsigned char *)"Bonjour", 7) == NULL);
+    VERIFIER(pieces_archive_autre(NULL, 0) == NULL);
+}
+
+/* ---------- archives ZIP ---------- */
+
+static const char TEXTE[] =
+    "Compte rendu du TP de traitement du signal : mesures, courbes et conclusions.\n";
+#define LG_TEXTE (sizeof TEXTE - 1)
+
+static const AlerteSecu *alerte(const ListeAlertes *l, const char *regle)
+{
+    for (size_t i = 0; i < l->nb; i++)
+        if (strcmp(l->liste[i].regle, regle) == 0)
+            return &l->liste[i];
+    return NULL;
+}
+
+/* Octets pseudo-aléatoires (incompressibles), reproductibles. */
+static void remplir_alea(unsigned char *t, size_t n, uint32_t graine)
+{
+    for (size_t i = 0; i < n; i++) {
+        graine = graine * 1103515245u + 12345u;
+        t[i] = (unsigned char)(graine >> 16);
+    }
+}
+
+/* Inspecte une copie exacte de c (ASan voit le moindre débordement). */
+static int inspecter_budget(const Chaine *c, int profondeur, BudgetZip *b, InfoZip *info,
+                            ListeAlertes *l)
+{
+    unsigned char *copie = malloc(c->taille ? c->taille : 1);
+    if (copie == NULL)
+        return -1;
+    memcpy(copie, c->donnees, c->taille);
+    int r = zip_inspecter_budget(copie, c->taille, profondeur, b, info, l);
+    free(copie);
+    return r;
+}
+
+static int inspecter(const Chaine *c, InfoZip *info, ListeAlertes *l)
+{
+    BudgetZip b;
+    zip_budget_init(&b);
+    return inspecter_budget(c, 1, &b, info, l);
+}
+
+/* Fabrique l'archive, l'inspecte et vérifie le code et l'alerte attendus (regle NULL : aucune
+ * alerte). Aucun détail d'alerte ne contient de nom d'entrée (donnée personnelle). */
+#define VERIFIER_ZIP(e, nb, o, code, regle, g) verifier_zip((e), (nb), (o), (code), (regle), (g), __LINE__)
+
+static void verifier_zip(const MtEntreeZip *e, size_t nb, const MtOptionsZip *o, int code,
+                         const char *regle, Gravite g, int ligne)
+{
+    Chaine c;
+    chaine_init(&c);
+    mt_verifier(mt_zip_fabriquer(e, nb, o, &c) == 0, "mt_zip_fabriquer", __FILE__, ligne);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    int r = inspecter(&c, &info, &l);
+    mt_egal_entier(r, code, "zip_inspecter", "code attendu", __FILE__, ligne);
+    if (regle == NULL) {
+        mt_egal_entier((long long)l.nb, 0, "nombre d'alertes", "0", __FILE__, ligne);
+    } else {
+        const AlerteSecu *a = alerte(&l, regle);
+        mt_verifier(a != NULL, regle, __FILE__, ligne);
+        if (a != NULL) {
+            mt_egal_texte(a->couche, "pj", "couche", "\"pj\"", __FILE__, ligne);
+            mt_egal_entier(a->gravite, g, "gravite", "gravite attendue", __FILE__, ligne);
+        }
+    }
+    for (size_t i = 0; i < l.nb; i++)
+        for (size_t k = 0; k < nb; k++)
+            if (strlen(e[k].nom) >= 4)
+                mt_verifier(strstr(l.liste[i].detail, e[k].nom) == NULL,
+                            "nom d'entr\xC3\xA9" "e absent du d\xC3\xA9tail", __FILE__, ligne);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+}
+
+static void test_pieces_zip_propre(void)
+{
+    MtEntreeZip e[4] = {
+        mt_zip_entree("cours/", "", 0),
+        mt_zip_entree("cours/chapitre1.txt", TEXTE, LG_TEXTE),
+        mt_zip_entree("notes.txt", TEXTE, LG_TEXTE),
+        mt_zip_entree("annexe.txt", TEXTE, LG_TEXTE),
+    };
+    e[0].methode = 0;
+    e[2].methode = 0;
+    e[3].drapeaux = 8;   /* descripteur de données après le contenu */
+    VERIFIER_ZIP(e, 4, NULL, SM_OK, NULL, 0);
+
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(e, 4, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    VERIFIER_EGAL_ENTIER(inspecter(&c, &info, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(info.nb_entrees, 4);
+    VERIFIER_EGAL_ENTIER(info.total_annonce, 3 * LG_TEXTE);
+    VERIFIER(!info.ooxml && !info.a_macro_vba);
+
+    /* Interface du plan : budget propre à l'appel. */
+    VERIFIER_EGAL_ENTIER(zip_inspecter((const unsigned char *)c.donnees, c.taille, 1, &info, &l),
+                         SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+
+    /* Archive vide : seulement la fin du répertoire central. */
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(NULL, 0, NULL, &c), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&c, &info, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(info.nb_entrees, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+
+    VERIFIER_EGAL_ENTIER(zip_inspecter(NULL, 10, 1, &info, &l), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(zip_inspecter((const unsigned char *)c.donnees, c.taille, 1, NULL, &l),
+                         SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(zip_inspecter((const unsigned char *)c.donnees, c.taille, 1, &info, NULL),
+                         SM_ERR_ARGUMENT);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+}
+
+static void test_pieces_zip_ratio(void)
+{
+    /* Taux annoncé de 1 200 pour 1 : rejet avant toute décompression. */
+    static unsigned char brut[1000];
+    memset(brut, 'x', sizeof brut);
+    MtEntreeZip e = mt_zip_entree("donnees.bin", brut, sizeof brut);
+    e.brut = 1;
+    e.usize = 1200000;
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    const AlerteSecu *a = alerte(&l, "zip_ratio");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER_EGAL_TEXTE(a->detail, "archive ZIP 1 200 pour 1");
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+    }
+    VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS);   /* rien n'a été décompressé */
+    alertes_liberer(&l);
+
+    /* Vraie bombe : 1 Mio de zéros compressés (taux d'environ 1 000). */
+    unsigned char *zeros = calloc(1, 1u << 20);
+    VERIFIER(zeros != NULL);
+    e = mt_zip_entree("zeros.txt", zeros, 1u << 20);
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "zip_ratio", GRAV_HAUTE);
+    free(zeros);
+
+    /* Taille compressée nulle pour un contenu annoncé : taux infini. */
+    e = mt_zip_entree("vide.txt", NULL, 0);
+    e.brut = 1;
+    e.usize = 5000;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "zip_ratio", GRAV_HAUTE);
+
+    /* Exactement 100 pour 1 : accepté (entrée chiffrée, donc jamais décompressée). */
+    e = mt_zip_entree("cent.bin", brut, sizeof brut);
+    e.brut = 1;
+    e.usize = 100000;
+    e.drapeaux = 1;
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &c), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&c, &info, &l), SM_OK);
+    VERIFIER(alerte(&l, "zip_ratio") == NULL);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+}
+
+static void test_pieces_zip_taille_totale(void)
+{
+    /* 6 entrées de 1 Mio qui annoncent 100 Mio chacune (taux exactement 100) : 600 Mio. */
+    size_t m = (size_t)1 << 20;
+    unsigned char *bloc = malloc(m);
+    VERIFIER(bloc != NULL);
+    if (bloc == NULL)
+        return;
+    memset(bloc, 'a', m);
+    static const char *const noms[6] = { "p1.bin", "p2.bin", "p3.bin", "p4.bin", "p5.bin", "p6.bin" };
+    MtEntreeZip e[6];
+    for (size_t i = 0; i < 6; i++) {
+        e[i] = mt_zip_entree(noms[i], bloc, m);
+        e[i].brut = 1;
+        e[i].usize = 100 * (int64_t)m;
+    }
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(e, 6, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    const AlerteSecu *a = alerte(&l, "zip_taille_totale");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+        VERIFIER(strstr(a->detail, "600") != NULL);
+    }
+    VERIFIER(alerte(&l, "zip_ratio") == NULL);
+    VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+    free(bloc);
+}
+
+static void test_pieces_zip_nb_fichiers(void)
+{
+    size_t nb = 1500;
+    MtEntreeZip *e = malloc(nb * sizeof *e);
+    char (*noms)[16] = malloc(nb * sizeof *noms);
+    VERIFIER(e != NULL && noms != NULL);
+    if (e == NULL || noms == NULL) {
+        free(e);
+        free(noms);
+        return;
+    }
+    for (size_t i = 0; i < nb; i++) {
+        snprintf(noms[i], sizeof noms[i], "f%04u.txt", (unsigned)i);
+        e[i] = mt_zip_entree(noms[i], "", 0);
+        e[i].methode = 0;
+    }
+    VERIFIER_ZIP(e, 1500, NULL, SM_ERR_LIMITE, "zip_nb_fichiers", GRAV_HAUTE);
+    VERIFIER_ZIP(e, 1001, NULL, SM_ERR_LIMITE, "zip_nb_fichiers", GRAV_HAUTE);
+    VERIFIER_ZIP(e, 1000, NULL, SM_OK, NULL, 0);
+    free(e);
+    free(noms);
+}
+
+static void test_pieces_zip_chevauchement(void)
+{
+    MtEntreeZip e[2] = { mt_zip_entree("a.txt", TEXTE, LG_TEXTE),
+                         mt_zip_entree("b.txt", TEXTE, LG_TEXTE) };
+    /* Deux entrées qui désignent le même en-tête local. */
+    e[1].decalage = 0;
+    VERIFIER_ZIP(e, 2, NULL, SM_ERR_LIMITE, "zip_chevauchement", GRAV_HAUTE);
+
+    /* La première entrée annonce plus de données qu'elle n'en a : elle recouvre la seconde (bombe
+     * à fichiers chevauchants). */
+    e[1].decalage = -1;
+    e[0].methode = 0;
+    e[0].csize = e[0].usize = (int64_t)LG_TEXTE + 40;
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(e, 2, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "zip_chevauchement") != NULL);
+    VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+
+    /* La dernière entrée déborde sur le répertoire central. */
+    e[0].methode = 8;
+    e[0].csize = e[0].usize = -1;
+    e[1].methode = 0;
+    e[1].csize = e[1].usize = (int64_t)LG_TEXTE + 10;
+    VERIFIER_ZIP(e, 2, NULL, SM_ERR_LIMITE, "zip_chevauchement", GRAV_HAUTE);
+}
+
+static void test_pieces_zip_chemins(void)
+{
+    static const char *const dangereux[] = {
+        "../evil.txt", "a/../../evil.txt", "C:\\x.txt", "c:x.txt", "/etc/passwd",
+        "\\\\serveur\\partage\\x.txt", "dossier\\..\\..\\x.txt", "a/.. /b.txt", "a/.../b.txt",
+        "flux.txt:cache", "nom\x01.txt", "",
+    };
+    for (size_t i = 0; i < sizeof dangereux / sizeof dangereux[0]; i++) {
+        MtEntreeZip e = mt_zip_entree(dangereux[i], TEXTE, LG_TEXTE);
+        e.methode = 0;
+        VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "zip_chemin", GRAV_HAUTE);
+    }
+    static const char *const sains[] = {
+        "..fichier.txt", "dossier/fichier..txt", "a/./b.txt", "a/b/", "x.y/z.txt",
+        "r\xC3\xA9sum\xC3\xA9.txt",
+    };
+    for (size_t i = 0; i < sizeof sains / sizeof sains[0]; i++) {
+        MtEntreeZip e = mt_zip_entree(sains[i], TEXTE, LG_TEXTE);
+        VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
+    }
+
+    /* Lien symbolique Unix (mode 0120000 dans les attributs externes). */
+    MtEntreeZip e = mt_zip_entree("raccourci", "../../etc", 9);
+    e.methode = 0;
+    e.systeme = 3;
+    e.attributs = 0120777u << 16;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "zip_chemin", GRAV_HAUTE);
+    /* Mêmes bits venant de Windows (système 0) : ce ne sont pas des modes Unix. */
+    e.systeme = 0;
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
+}
+
+static void test_pieces_zip_noms_membres(void)
+{
+    MtEntreeZip e = mt_zip_entree("setup.exe", TEXTE, LG_TEXTE);
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+    e.nom = "dossier/script.vbs";
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+    e.nom = "devoir.pdf.exe";
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "double_extension", GRAV_HAUTE);
+    e.nom = "rapport\xE2\x80\xAE" "fdp.exe";
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "nom_bidi", GRAV_HAUTE);
+    e.nom = "cours.pdf";
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
+}
+
+static void test_pieces_zip_contenu_executable(void)
+{
+    static const unsigned char mz[] = "MZ\x90\0\x03\0\0\0\x04\0\0\0\xFF\xFF\0\0";
+    MtEntreeZip e = mt_zip_entree("photo.jpg", mz, sizeof mz - 1);
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "contenu_executable", GRAV_HAUTE);
+    e.methode = 0;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "contenu_executable", GRAV_HAUTE);
+    static const unsigned char elf[] = "\x7F" "ELF\x02\x01\x01\0\0\0";
+    e = mt_zip_entree("lisezmoi", elf, sizeof elf - 1);
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "contenu_executable", GRAV_HAUTE);
+}
+
+static void test_pieces_zip_imbrication(void)
+{
+    Chaine interne, milieu, externe;
+    chaine_init(&interne);
+    chaine_init(&milieu);
+    chaine_init(&externe);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+
+    MtEntreeZip e = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &interne), 0);
+    MtEntreeZip m = mt_zip_entree("interne.zip", interne.donnees, interne.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&m, 1, NULL, &milieu), 0);
+
+    /* Deux niveaux : accepté. */
+    VERIFIER_EGAL_ENTIER(inspecter(&milieu, &info, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+
+    /* Trois niveaux : rejeté. */
+    MtEntreeZip x = mt_zip_entree("milieu.zip", milieu.donnees, milieu.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&x, 1, NULL, &externe), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&externe, &info, &l), SM_ERR_LIMITE);
+    const AlerteSecu *a = alerte(&l, "zip_imbrication");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+    alertes_liberer(&l);
+
+    /* Archive déguisée sous un autre nom : reconnue par ses magic bytes. */
+    x.nom = "photo.jpg";
+    x.methode = 0;
+    VERIFIER_ZIP(&x, 1, NULL, SM_ERR_LIMITE, "zip_imbrication", GRAV_HAUTE);
+
+    /* Profondeur de départ déjà trop grande. */
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&interne, ZIP_PROFONDEUR_MAX + 1, &b, &info, &l),
+                         SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "zip_imbrication") != NULL);
+    alertes_liberer(&l);
+
+    /* Contenu interdit dans une archive imbriquée. */
+    e.nom = "setup.exe";
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &interne), 0);
+    m = mt_zip_entree("interne.zip", interne.donnees, interne.taille);
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+
+    /* Archive imbriquée de plus de ZIP_APERCU octets : son répertoire central est au-delà de
+     * l'aperçu, elle est décompressée en entier pour être inspectée. */
+    size_t grand = 100 * 1024;
+    unsigned char *alea = malloc(grand);
+    VERIFIER(alea != NULL);
+    if (alea != NULL) {
+        remplir_alea(alea, grand, 7);
+        MtEntreeZip g[2] = { mt_zip_entree("donnees.bin", alea, grand),
+                             mt_zip_entree("setup.exe", TEXTE, LG_TEXTE) };
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(g, 2, NULL, &interne), 0);
+        VERIFIER(interne.taille > ZIP_APERCU);
+        m = mt_zip_entree("gros.zip", interne.donnees, interne.taille);
+        VERIFIER_ZIP(&m, 1, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+        g[1].nom = "fin.txt";
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(g, 2, NULL, &interne), 0);
+        m = mt_zip_entree("gros.zip", interne.donnees, interne.taille);
+        VERIFIER_ZIP(&m, 1, NULL, SM_OK, NULL, 0);
+        free(alea);
+    }
+    chaine_liberer(&interne);
+    chaine_liberer(&milieu);
+    chaine_liberer(&externe);
+}
+
+static void test_pieces_zip_depassement(void)
+{
+    /* 2 000 octets réels, 100 annoncés : la décompression s'arrête au 101e octet. */
+    char texte[2000];
+    for (size_t i = 0; i < sizeof texte; i++)
+        texte[i] = TEXTE[i % LG_TEXTE];
+    MtEntreeZip e = mt_zip_entree("a.txt", texte, sizeof texte);
+    e.usize = 100;
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    const AlerteSecu *a = alerte(&l, "zip_depassement");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+    VERIFIER(ZIP_BUDGET_OCTETS - b.octets <= 101);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+
+    /* Contenu plus petit qu'annoncé : archive mal formée. */
+    e = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    e.usize = 5000;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Flux deflate invalide (bloc de type 3). */
+    e = mt_zip_entree("a.txt", "\xFF\xFF\xFF\xFF", 4);
+    e.brut = 1;
+    e.usize = 10;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Flux deflate tronqué. */
+    e = mt_zip_entree("a.txt", "\x02", 1);
+    e.brut = 1;
+    e.usize = 10;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Archive imbriquée de plus de ZIP_APERCU octets dont la taille annoncée est trop petite : le
+     * dépassement est vu pendant la décompression complète. */
+    size_t grand = 100 * 1024;
+    unsigned char *alea = malloc(grand);
+    VERIFIER(alea != NULL);
+    if (alea != NULL) {
+        remplir_alea(alea, grand, 11);
+        MtEntreeZip g = mt_zip_entree("donnees.bin", alea, grand);
+        g.methode = 0;
+        Chaine interne;
+        chaine_init(&interne);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&g, 1, NULL, &interne), 0);
+        MtEntreeZip m = mt_zip_entree("interne.zip", interne.donnees, interne.taille);
+        m.usize = (int64_t)interne.taille - 10;
+        VERIFIER_ZIP(&m, 1, NULL, SM_ERR_LIMITE, "zip_depassement", GRAV_HAUTE);
+        chaine_liberer(&interne);
+        free(alea);
+    }
+}
+
+static void test_pieces_zip_chiffre_et_methode(void)
+{
+    unsigned char alea[64];
+    remplir_alea(alea, sizeof alea, 3);
+    MtEntreeZip e = mt_zip_entree("sujet.pdf", alea, sizeof alea);
+    e.brut = 1;
+    e.drapeaux = 1;
+    e.usize = 500;
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_OK);
+    const AlerteSecu *a = alerte(&l, "zip_chiffre");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+
+    /* Le nom reste visible quand le contenu est chiffré. */
+    e.nom = "setup.exe";
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_LIMITE, "extension_executable", GRAV_HAUTE);
+    /* Chiffrement AES (méthode 99). */
+    e.nom = "sujet.pdf";
+    e.methode = 99;
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, "zip_chiffre", GRAV_MOYENNE);
+
+    /* Méthode non prise en charge (bzip2). */
+    e = mt_zip_entree("a.txt", alea, sizeof alea);
+    e.brut = 1;
+    e.methode = 12;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip_methode", GRAV_HAUTE);
+}
+
+static void test_pieces_zip_fin_repertoire(void)
+{
+    MtEntreeZip e = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    MtOptionsZip o = mt_zip_options();
+
+    /* Commentaire de 65 535 octets (le maximum) : la fin du répertoire central est trouvée. */
+    unsigned char *com = malloc(65535);
+    VERIFIER(com != NULL);
+    if (com == NULL)
+        return;
+    memset(com, 'c', 65535);
+    o.commentaire = com;
+    o.taille_commentaire = 65535;
+    VERIFIER_ZIP(&e, 1, &o, SM_OK, NULL, 0);
+
+    /* Plus de 64 Kio après la fin du répertoire central : introuvable, archive rejetée. */
+    o.taille_commentaire = 100;
+    o.queue = 70000;
+    VERIFIER_ZIP(&e, 1, &o, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Quelques octets après le commentaire annoncé. */
+    o.queue = 5;
+    VERIFIER_ZIP(&e, 1, &o, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Une seconde fin de répertoire (vide) cachée dans le commentaire : deux lectures possibles,
+     * archive rejetée. */
+    unsigned char faux[22];
+    memset(faux, 0, sizeof faux);
+    memcpy(faux, "PK\x05\x06", 4);
+    o.commentaire = faux;
+    o.taille_commentaire = sizeof faux;
+    o.queue = 0;
+    VERIFIER_ZIP(&e, 1, &o, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    free(com);
+
+    /* Trop court pour une fin de répertoire central. */
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    VERIFIER_EGAL_ENTIER(zip_inspecter((const unsigned char *)"PK\x05\x06", 4, 1, &info, &l),
+                         SM_ERR_FORMAT);
+    VERIFIER(alerte(&l, "zip_malforme") != NULL);
+    alertes_liberer(&l);
+
+    /* Plusieurs volumes. */
+    o = mt_zip_options();
+    o.disque = 1;
+    VERIFIER_ZIP(&e, 1, &o, SM_ERR_FORMAT, "zip_multivolume", GRAV_HAUTE);
+}
+
+static void test_pieces_zip_zip64(void)
+{
+    MtEntreeZip e = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    e.methode = 0;
+    e.usize = e.csize = 0xFFFFFFFF;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip64", GRAV_HAUTE);
+
+    static const unsigned char extra64[20] = { 0x01, 0x00, 16, 0 };
+    e = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    e.extra = extra64;
+    e.taille_extra = sizeof extra64;
+    VERIFIER_ZIP(&e, 1, NULL, SM_ERR_FORMAT, "zip64", GRAV_HAUTE);
+
+    /* Un autre champ extra (horodatage) est accepté. */
+    static const unsigned char extra_ut[9] = { 0x55, 0x54, 5, 0, 1, 0x10, 0x20, 0x30, 0x40 };
+    e.extra = extra_ut;
+    e.taille_extra = sizeof extra_ut;
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
+}
+
+static void test_pieces_zip_entetes_incoherents(void)
+{
+    /* Nom différent dans l'en-tête local : deux extracteurs verraient deux fichiers différents. */
+    MtEntreeZip e[2] = { mt_zip_entree("rapport.txt", TEXTE, LG_TEXTE),
+                         mt_zip_entree("annexe.txt", TEXTE, LG_TEXTE) };
+    e[0].nom_local = "rapport.exe";
+    VERIFIER_ZIP(e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    e[0].nom_local = NULL;
+
+    /* Nombre d'entrées annoncé différent du répertoire central. */
+    MtOptionsZip o = mt_zip_options();
+    o.nb_annonce = 3;
+    VERIFIER_ZIP(e, 2, &o, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+    o.nb_annonce = 1;
+    VERIFIER_ZIP(e, 2, &o, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* Entrée stockée dont les deux tailles diffèrent. */
+    e[0].methode = 0;
+    e[0].usize = (int64_t)LG_TEXTE + 1;
+    VERIFIER_ZIP(e, 1, NULL, SM_ERR_FORMAT, "zip_malforme", GRAV_HAUTE);
+
+    /* En-tête local hors de l'archive. */
+    e[0] = mt_zip_entree("rapport.txt", TEXTE, LG_TEXTE);
+    e[0].decalage = 0x7FFFFFF0;
+    VERIFIER_ZIP(e, 1, NULL, SM_ERR_LIMITE, "zip_chevauchement", GRAV_HAUTE);
+}
+
+static const char TYPES_DOCX[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+    "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+    "<Override PartName=\"/word/document.xml\" ContentType=\"application/"
+    "vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>";
+static const char TYPES_DOCM[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+    "<Default Extension=\"bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/>"
+    "<Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>";
+static const char RELS[] = "<?xml version=\"1.0\"?><Relationships/>";
+static const char DOCUMENT[] = "<?xml version=\"1.0\"?><w:document><w:body/></w:document>";
+
+/* docx minimal ; supplement (nom, contenu) ajouté s'il n'est pas NULL. */
+static int fabriquer_docx(const char *types, const char *nom_sup, const Chaine *sup, Chaine *c)
+{
+    MtEntreeZip e[4] = { mt_zip_entree("[Content_Types].xml", types, strlen(types)),
+                         mt_zip_entree("_rels/.rels", RELS, sizeof RELS - 1),
+                         mt_zip_entree("word/document.xml", DOCUMENT, sizeof DOCUMENT - 1),
+                         mt_zip_entree("", "", 0) };
+    size_t nb = 3;
+    if (nom_sup != NULL) {
+        e[3] = mt_zip_entree(nom_sup, sup->donnees, sup->taille);
+        nb = 4;
+    }
+    return mt_zip_fabriquer(e, nb, NULL, c);
+}
+
+static void test_pieces_zip_ooxml_macros(void)
+{
+    Chaine docx, ole;
+    chaine_init(&docx);
+    chaine_init(&ole);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+
+    /* docx propre. */
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, NULL, NULL, &docx), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&docx, &info, &l), SM_OK);
+    VERIFIER(info.ooxml);
+    VERIFIER(!info.a_macro_vba);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+
+    /* docm : word/vbaProject.bin, repéré dans le répertoire central sans rien décompresser. */
+    const char *vba[] = { "VBA", "_VBA_PROJECT", "dir" };
+    const int types_vba[] = { 1, 2, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(vba, types_vba, 3, &ole), 0);
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/vbaProject.bin", &ole, &docx), 0);
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&docx, 1, &b, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(info.ooxml && info.a_macro_vba);
+    const AlerteSecu *a = alerte(&l, "macro_office");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+    VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS);
+    alertes_liberer(&l);
+
+    /* Projet VBA renommé : retrouvé par le contenu (conteneur OLE2 avec _VBA_PROJECT). */
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/donnees.bin", &ole, &docx), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&docx, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(info.a_macro_vba);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+
+    /* Type de contenu vbaProject déclaré dans [Content_Types].xml. */
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCM, NULL, NULL, &docx), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&docx, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+
+    /* Feuille de macros Excel 4.0 (xlsm). */
+    Chaine feuille;
+    chaine_init(&feuille);
+    chaine_ajouter_texte(&feuille, "<xm:macrosheet/>");
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "xl/macrosheets/sheet1.xml", &feuille, &docx),
+                         0);
+    VERIFIER_EGAL_ENTIER(inspecter(&docx, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+    chaine_liberer(&feuille);
+
+    /* Objet OLE incorporé sans macro : accepté. */
+    const char *objet[] = { "\x01" "CompObj", "Contents" };
+    const int types_objet[] = { 2, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(objet, types_objet, 2, &ole), 0);
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/embeddings/oleObject1.bin", &ole, &docx),
+                         0);
+    VERIFIER_EGAL_ENTIER(inspecter(&docx, &info, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+
+    /* Archive imbriquée qui contient un docm : la macro remonte. */
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(vba, types_vba, 3, &ole), 0);
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/vbaProject.bin", &ole, &docx), 0);
+    MtEntreeZip m = mt_zip_entree("cours.docm", docx.donnees, docx.taille);
+    Chaine externe;
+    chaine_init(&externe);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&m, 1, NULL, &externe), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&externe, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(info.a_macro_vba);
+    VERIFIER(!info.ooxml);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+    chaine_liberer(&externe);
+
+    chaine_liberer(&docx);
+    chaine_liberer(&ole);
+}
+
+static void test_pieces_zip_non_inspectable(void)
+{
+    /* Archive RAR ou tar dans un ZIP : on ne sait pas l'ouvrir. */
+    static const unsigned char rar[] = "Rar!\x1A\x07\x01\0\x33\x92\xB5\xE5\x0A\x01\x05\x06\0\x05";
+    MtEntreeZip e = mt_zip_entree("cours.rar", rar, sizeof rar - 1);
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
+    unsigned char tar[1024];
+    memset(tar, 0, sizeof tar);
+    memcpy(tar, "devoir.txt", 10);
+    memcpy(tar + 257, "ustar\0" "00", 8);
+    e = mt_zip_entree("cours.tar", tar, sizeof tar);
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
+
+    /* Document Office protégé par mot de passe dans l'archive. */
+    const char *chiffre[] = { "EncryptionInfo", "EncryptedPackage" };
+    const int types[] = { 2, 2 };
+    Chaine ole;
+    chaine_init(&ole);
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(chiffre, types, 2, &ole), 0);
+    e = mt_zip_entree("note.docx", ole.donnees, ole.taille);
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
+    chaine_liberer(&ole);
+}
+
+static void test_pieces_zip_budget(void)
+{
+    MtEntreeZip e[2] = { mt_zip_entree("a.txt", TEXTE, LG_TEXTE),
+                         mt_zip_entree("b.txt", TEXTE, LG_TEXTE) };
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(e, 2, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+
+    /* Plus assez d'octets à décompresser : non inspectable, rien n'est décompressé. */
+    BudgetZip b = { 10, ZIP_BUDGET_ENTREES };
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_OK);
+    const AlerteSecu *a = alerte(&l, "non_inspectable");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_MOYENNE);
+    VERIFIER_EGAL_ENTIER(l.nb, 1);   /* une seule alerte par règle et par archive */
+    VERIFIER_EGAL_ENTIER(b.octets, 10);
+    alertes_liberer(&l);
+
+    /* Plus assez d'entrées à examiner. */
+    b.octets = ZIP_BUDGET_OCTETS;
+    b.entrees = 1;
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_OK);
+    VERIFIER(alerte(&l, "non_inspectable") != NULL);
+    alertes_liberer(&l);
+
+    /* Le budget diminue de ce qui est décompressé et examiné. */
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS - 2 * LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(b.entrees, ZIP_BUDGET_ENTREES - 2);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+}
+
+static void test_pieces_zip_robustesse(void)
+{
+    /* Archive riche (imbrication, descripteur, dossier, commentaire), puis chacun de ses préfixes et
+     * des milliers de mutations d'un octet : aucun plantage, aucune lecture hors du tampon. */
+    Chaine interne, c;
+    chaine_init(&interne);
+    chaine_init(&c);
+    MtEntreeZip i1 = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&i1, 1, NULL, &interne), 0);
+    MtEntreeZip e[4] = { mt_zip_entree("[Content_Types].xml", TYPES_DOCX, sizeof TYPES_DOCX - 1),
+                         mt_zip_entree("interne.zip", interne.donnees, interne.taille),
+                         mt_zip_entree("b.txt", TEXTE, LG_TEXTE),
+                         mt_zip_entree("c/", "", 0) };
+    e[2].drapeaux = 8;
+    e[3].methode = 0;
+    MtOptionsZip o = mt_zip_options();
+    o.commentaire = (const unsigned char *)"commentaire";
+    o.taille_commentaire = 11;
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(e, 4, &o, &c), 0);
+
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    VERIFIER_EGAL_ENTIER(inspecter(&c, &info, &l), SM_OK);
+    alertes_liberer(&l);
+
+    Chaine p;
+    chaine_init(&p);
+    int prefixes_rejetes = 1;
+    for (size_t n = 0; n < c.taille; n++) {
+        chaine_vider(&p);
+        chaine_ajouter(&p, c.donnees, n);
+        if (inspecter(&p, &info, &l) == SM_OK)
+            prefixes_rejetes = 0;
+        alertes_liberer(&l);
+    }
+    VERIFIER(prefixes_rejetes);
+
+    static const unsigned char mutations[3] = { 0x00, 0xFF, 0x80 };
+    for (size_t i = 0; i < c.taille; i++)
+        for (size_t k = 0; k < 3; k++) {
+            chaine_vider(&p);
+            chaine_ajouter(&p, c.donnees, c.taille);
+            p.donnees[i] = (char)(mutations[k] ^ (k == 2 ? (unsigned char)p.donnees[i] : 0));
+            inspecter(&p, &info, &l);
+            alertes_liberer(&l);
+        }
+    chaine_liberer(&p);
+    chaine_liberer(&interne);
+    chaine_liberer(&c);
+}
+
 void suite_pieces(void)
 {
     LANCER(test_pieces_magic_signatures);
@@ -273,4 +1140,24 @@ void suite_pieces(void)
     LANCER(test_pieces_nom_ext_sure);
     LANCER(test_pieces_ole_macros);
     LANCER(test_pieces_ole_texte_vba_ignore);
+    LANCER(test_pieces_ole_message_outlook);
+    LANCER(test_pieces_archives_autres);
+    LANCER(test_pieces_zip_propre);
+    LANCER(test_pieces_zip_ratio);
+    LANCER(test_pieces_zip_taille_totale);
+    LANCER(test_pieces_zip_nb_fichiers);
+    LANCER(test_pieces_zip_chevauchement);
+    LANCER(test_pieces_zip_chemins);
+    LANCER(test_pieces_zip_noms_membres);
+    LANCER(test_pieces_zip_contenu_executable);
+    LANCER(test_pieces_zip_imbrication);
+    LANCER(test_pieces_zip_depassement);
+    LANCER(test_pieces_zip_chiffre_et_methode);
+    LANCER(test_pieces_zip_fin_repertoire);
+    LANCER(test_pieces_zip_zip64);
+    LANCER(test_pieces_zip_entetes_incoherents);
+    LANCER(test_pieces_zip_ooxml_macros);
+    LANCER(test_pieces_zip_non_inspectable);
+    LANCER(test_pieces_zip_budget);
+    LANCER(test_pieces_zip_robustesse);
 }

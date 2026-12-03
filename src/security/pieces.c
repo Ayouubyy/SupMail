@@ -142,10 +142,12 @@ void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io)
 {
     io->macro = 0;
     io->chiffre = 0;
+    io->pieces_msg = 0;
     if (d == NULL)
         return;
     static const char *const MACROS[] = { "_vba_project", "_vba_project_cur", "vba", "macros" };
     static const char *const CHIFFRE[] = { "encryptedpackage", "encryptioninfo" };
+    static const char PIECE_MSG[] = "__attach_version1.0_";
 
     for (size_t pos = 512; pos <= n && n - pos >= OLE_ENTREE; pos += OLE_ENTREE) {
         const unsigned char *e = d + pos;
@@ -173,5 +175,35 @@ void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io)
             io->macro = 1;
         if (dans_liste(nom, CHIFFRE, NB(CHIFFRE)))
             io->chiffre = 1;
+        if (type == 1 && strncmp(nom, PIECE_MSG, sizeof PIECE_MSG - 1) == 0)
+            io->pieces_msg = 1;
     }
+}
+
+/* ---------- Autres conteneurs ---------- */
+
+static int commence_par(const unsigned char *d, size_t n, const char *sig, size_t m)
+{
+    return n >= m && memcmp(d, sig, m) == 0;
+}
+
+const char *pieces_archive_autre(const unsigned char *d, size_t n)
+{
+    if (d == NULL)
+        return NULL;
+    if (n >= 262 && memcmp(d + 257, "ustar", 5) == 0)
+        return "tar";
+    /* bzip2 : « BZh » + taille de bloc '1'..'9' + signature de bloc (décimales de pi). */
+    if (n >= 10 && commence_par(d, n, "BZh", 3) && d[3] >= '1' && d[3] <= '9'
+        && memcmp(d + 4, "1AY&SY", 6) == 0)
+        return "bz2";
+    if (commence_par(d, n, "\xFD" "7zXZ\0", 6))
+        return "xz";
+    if (commence_par(d, n, "\x28\xB5\x2F\xFD", 4))
+        return "zst";
+    if (commence_par(d, n, "vhdxfile", 8))
+        return "vhdx";
+    if (commence_par(d, n, "\x78\x9F\x3E\x22", 4))
+        return "tnef";
+    return NULL;
 }

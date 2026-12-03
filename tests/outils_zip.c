@@ -133,7 +133,7 @@ int mt_zip_fabriquer(const MtEntreeZip *e, size_t nb, const MtOptionsZip *o, Cha
     for (size_t i = 0; i < nb; i++) {
         const MtEntreeZip *x = &e[i];
         ecrire32(sortie, 0x02014b50);
-        ecrire16(sortie, 20);
+        ecrire16(sortie, ((uint32_t)x->systeme << 8) | 20);
         ecrire16(sortie, 20);
         ecrire16(sortie, x->drapeaux);
         ecrire16(sortie, x->methode);
@@ -147,7 +147,7 @@ int mt_zip_fabriquer(const MtEntreeZip *e, size_t nb, const MtOptionsZip *o, Cha
         ecrire16(sortie, 0);
         ecrire16(sortie, 0);
         ecrire16(sortie, 0);
-        ecrire32(sortie, 0);
+        ecrire32(sortie, x->attributs);
         ecrire32(sortie, ecrits[i].decalage);
         chaine_ajouter(sortie, x->nom, strlen(x->nom));
         if (x->taille_extra)

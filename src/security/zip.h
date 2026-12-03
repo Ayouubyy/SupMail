@@ -1,0 +1,75 @@
+/*
+ * zip.h — inspection d'une archive ZIP par son répertoire central (cahier des charges §7.2,
+ * §12), couche "pj".
+ *
+ * Le répertoire central est lu à la main, avec des bornes strictes, avant toute décompression :
+ * nombre d'entrées, taille totale annoncée, taux de compression de chaque entrée, chemins
+ * dangereux, noms exécutables, macros Office (vbaProject.bin), chevauchements (chaque en-tête
+ * local est relu et comparé au répertoire central). Une archive rejetée à cette étape n'est
+ * jamais décompressée.
+ *
+ * zlib ne sert qu'à décompresser (deflate brut, windowBits −15), et seulement ce qu'il faut
+ * inspecter : les ZIP_APERCU premiers octets de chaque membre (type réel par les magic bytes) et,
+ * en entier, les archives et conteneurs OLE2 imbriqués. La décompression s'arrête dès que la
+ * taille réelle dépasse la taille annoncée. Le budget (octets décompressés et entrées examinées,
+ * partagé par toutes les pièces d'un e-mail) borne la mémoire et le temps ; un membre hors budget
+ * est « non inspectable ».
+ *
+ * Gravités (décisions de la phase 2) : tout rejet est « haute » ; une entrée chiffrée, une
+ * archive d'un autre format imbriquée ou un budget épuisé sont « moyenne » (non inspectable).
+ * Les détails ne contiennent jamais de nom de fichier, seulement des extensions et des nombres.
+ */
+#ifndef SUPMAIL_ZIP_H
+#define SUPMAIL_ZIP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "security/rapport.h"
+
+/* Seuils de rejet (§7.2). */
+#define ZIP_RATIO_MAX       100u                          /* taux d'une entrée : rejet au-delà */
+#define ZIP_TOTAL_MAX       (500ull * 1024u * 1024u)      /* taille décompressée annoncée */
+#define ZIP_NB_MAX          1000u                         /* entrées de l'archive */
+#define ZIP_PROFONDEUR_MAX  2                             /* niveaux d'archives : rejet au-delà */
+
+/* Décompression contrôlée. */
+#define ZIP_APERCU          (64u * 1024u)                 /* début d'un membre, pour son type */
+#define ZIP_MEMBRE_MAX      (20u * 1024u * 1024u)         /* membre décompressé en entier */
+#define ZIP_BUDGET_OCTETS   (50u * 1024u * 1024u)         /* par e-mail */
+#define ZIP_BUDGET_ENTREES  20000u                        /* par e-mail, archives imbriquées comprises */
+
+typedef struct {
+    uint64_t octets;    /* octets qu'on peut encore décompresser */
+    size_t   entrees;   /* entrées de répertoire central qu'on peut encore examiner */
+} BudgetZip;
+
+/* Budget d'un e-mail : ZIP_BUDGET_OCTETS et ZIP_BUDGET_ENTREES. */
+void zip_budget_init(BudgetZip *b);
+
+typedef struct {
+    size_t   nb_entrees;      /* entrées du répertoire central de cette archive */
+    uint64_t total_annonce;   /* somme des tailles décompressées annoncées */
+    int      a_macro_vba;     /* macro Office trouvée (ici ou dans une archive imbriquée) */
+    int      ooxml;           /* « [Content_Types].xml » à la racine : docx, xlsx, pptx… */
+} InfoZip;
+
+/*
+ * Inspecte l'archive d[0..n). profondeur : 1 pour une pièce jointe, +1 par archive imbriquée ;
+ * au-delà de ZIP_PROFONDEUR_MAX l'archive est rejetée. Ajoute les alertes de la couche "pj"
+ * (au plus une par règle et par archive). Renvoie :
+ *   SM_OK          aucune alerte haute (une alerte moyenne « non inspectable » reste possible) ;
+ *   SM_ERR_FORMAT  archive mal formée ou non prise en charge (ZIP64, plusieurs volumes, méthode) ;
+ *   SM_ERR_LIMITE  seuil dépassé ou contenu interdit (taux, taille, nombre, imbrication,
+ *                  chevauchement, chemin, exécutable, macro…) ;
+ *   SM_ERR_MEMOIRE, SM_ERR_ARGUMENT.
+ * Budget propre à cet appel : zip_budget_init().
+ */
+int zip_inspecter(const unsigned char *d, size_t n, int profondeur, InfoZip *info,
+                  ListeAlertes *alertes);
+
+/* Comme zip_inspecter, avec un budget partagé (diminué de ce qui est décompressé et examiné). */
+int zip_inspecter_budget(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
+                         InfoZip *info, ListeAlertes *alertes);
+
+#endif

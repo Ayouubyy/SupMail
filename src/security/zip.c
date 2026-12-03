@@ -1,0 +1,773 @@
+/* zip.c — inspection d'une archive ZIP par son répertoire central (voir zip.h). */
+#include "security/zip.h"
+#include "security/magic.h"
+#include "security/pieces.h"
+#include "util/erreurs.h"
+#include "util/format.h"
+
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ZLIB_CONST
+#include <zlib.h>
+
+/* Signatures (petit-boutiste) et tailles fixes des structures (APPNOTE 4.3). */
+#define SIG_LOCAL        0x04034b50u
+#define SIG_CENTRAL      0x02014b50u
+#define SIG_DESCRIPTEUR  0x08074b50u
+#define SIG_LOCALISATEUR_ZIP64 0x07064b50u
+#define TAILLE_LOCAL     30u
+#define TAILLE_CENTRAL   46u
+#define TAILLE_FIN       22u
+#define COMMENTAIRE_MAX  65535u
+
+/* Drapeaux : bit 0 chiffré, bit 3 descripteur de données, bit 6 chiffrement fort, bit 13
+ * répertoire central chiffré. */
+#define DRAPEAUX_CHIFFRE (0x0001u | 0x0040u | 0x2000u)
+#define DRAPEAU_DESCRIPTEUR 0x0008u
+
+static uint32_t lire16(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+}
+
+static uint32_t lire32(const unsigned char *p)
+{
+    return lire16(p) | (lire16(p + 2) << 16);
+}
+
+void zip_budget_init(BudgetZip *b)
+{
+    b->octets = ZIP_BUDGET_OCTETS;
+    b->entrees = ZIP_BUDGET_ENTREES;
+}
+
+/* ---------- Règles et alertes ---------- */
+
+typedef enum {
+    R_MALFORME, R_ZIP64, R_MULTIVOLUME, R_METHODE,
+    R_RATIO, R_TOTAL, R_NB, R_IMBRICATION, R_CHEVAUCHEMENT, R_CHEMIN, R_DEPASSEMENT,
+    R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO,
+    R_CHIFFRE, R_NON_INSPECTABLE,
+    R_NB_REGLES
+} Regle;
+
+/* Nom de la règle, gravité, et code renvoyé quand elle est haute. */
+static const struct {
+    const char *nom;
+    Gravite     gravite;
+    int         code;
+} REGLES[R_NB_REGLES] = {
+    [R_MALFORME]       = { "zip_malforme", GRAV_HAUTE, SM_ERR_FORMAT },
+    [R_ZIP64]          = { "zip64", GRAV_HAUTE, SM_ERR_FORMAT },
+    [R_MULTIVOLUME]    = { "zip_multivolume", GRAV_HAUTE, SM_ERR_FORMAT },
+    [R_METHODE]        = { "zip_methode", GRAV_HAUTE, SM_ERR_FORMAT },
+    [R_RATIO]          = { "zip_ratio", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_TOTAL]          = { "zip_taille_totale", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_NB]             = { "zip_nb_fichiers", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_IMBRICATION]    = { "zip_imbrication", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_CHEVAUCHEMENT]  = { "zip_chevauchement", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_CHEMIN]         = { "zip_chemin", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_DEPASSEMENT]    = { "zip_depassement", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_EXT_EXEC]       = { "extension_executable", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_DOUBLE_EXT]     = { "double_extension", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_BIDI]           = { "nom_bidi", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_CONTENU_EXEC]   = { "contenu_executable", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_MACRO]          = { "macro_office", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_CHIFFRE]        = { "zip_chiffre", GRAV_MOYENNE, SM_OK },
+    [R_NON_INSPECTABLE] = { "non_inspectable", GRAV_MOYENNE, SM_OK },
+};
+
+typedef struct {
+    ListeAlertes *alertes;
+    BudgetZip    *budget;
+    int           profondeur;
+    unsigned      vues;   /* bit r : règle r déjà signalée pour cette archive */
+    int           code;   /* le pire code rencontré */
+} Contexte;
+
+/* Ordre de gravité des codes : mémoire > format > limite > OK. */
+static int rang(int code)
+{
+    switch (code) {
+    case SM_OK:         return 0;
+    case SM_ERR_LIMITE: return 1;
+    case SM_ERR_FORMAT: return 2;
+    default:            return 3;
+    }
+}
+
+static void fixer_code(Contexte *c, int code)
+{
+    if (rang(code) > rang(c->code))
+        c->code = code;
+}
+
+static void signaler(Contexte *c, Regle r, const char *fmt, ...) SM_FORMAT_PRINTF(3, 4);
+
+/* Ajoute l'alerte de la règle r, une seule fois par archive. */
+static void signaler(Contexte *c, Regle r, const char *fmt, ...)
+{
+    if (REGLES[r].gravite == GRAV_HAUTE)
+        fixer_code(c, REGLES[r].code);
+    if (c->vues & (1u << r))
+        return;
+    c->vues |= 1u << r;
+    char detail[sizeof(((AlerteSecu *)0)->detail)];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(detail, sizeof detail, fmt, args);
+    va_end(args);
+    if (alertes_ajouter(c->alertes, "pj", REGLES[r].nom, REGLES[r].gravite, "%s", detail) != SM_OK)
+        fixer_code(c, SM_ERR_MEMOIRE);
+}
+
+#define MAL_FORME "archive ZIP mal form\xC3\xA9" "e : "
+
+/* v en décimal, chiffres groupés par trois (« 1 200 ») ; t doit faire au moins 32 octets. */
+static const char *milliers(uint64_t v, char *t)
+{
+    char chiffres[24];
+    int n = 0;
+    do {
+        chiffres[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    size_t k = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        t[k++] = chiffres[i];
+        if (i > 0 && i % 3 == 0)
+            t[k++] = ' ';
+    }
+    t[k] = '\0';
+    return t;
+}
+
+/* ---------- Noms des entrées ---------- */
+
+static unsigned char minuscule(unsigned char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+
+/* s[0..n) vaut-il mot (en minuscules) sans tenir compte de la casse ? */
+static int egal_mot(const unsigned char *s, size_t n, const char *mot)
+{
+    size_t m = strlen(mot);
+    if (n != m)
+        return 0;
+    for (size_t i = 0; i < m; i++)
+        if (minuscule(s[i]) != (unsigned char)mot[i])
+            return 0;
+    return 1;
+}
+
+/* mot (en minuscules) apparaît-il dans s[0..n), sans tenir compte de la casse ? */
+static int contient_mot(const unsigned char *s, size_t n, const char *mot)
+{
+    size_t m = strlen(mot);
+    for (size_t i = 0; m <= n && i <= n - m; i++)
+        if (egal_mot(s + i, m, mot))
+            return 1;
+    return 0;
+}
+
+static int est_separateur(unsigned char c)
+{
+    return c == '/' || c == '\\';
+}
+
+/* Un des composants du chemin vaut-il mot (casse ignorée) ? */
+static int contient_composant(const unsigned char *s, size_t n, const char *mot)
+{
+    size_t debut = 0;
+    for (size_t i = 0; i <= n; i++) {
+        if (i < n && !est_separateur(s[i]))
+            continue;
+        if (egal_mot(s + debut, i - debut, mot))
+            return 1;
+        debut = i + 1;
+    }
+    return 0;
+}
+
+/* Raison pour laquelle le chemin est dangereux à l'extraction, ou NULL. Windows ignore les points
+ * et espaces de fin d'un composant : « .. », « ... » et « .. » suivi d'espaces remontent tous. */
+static const char *chemin_dangereux(const unsigned char *s, size_t n)
+{
+    if (n == 0)
+        return "nom vide";
+    if (est_separateur(s[0]))
+        return "chemin absolu";
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == 0)
+            return "octet nul";
+        if (s[i] < 0x20 || s[i] == 0x7F)
+            return "caract\xC3\xA8re de contr\xC3\xB4le";
+        if (s[i] == ':')
+            return "lecteur ou flux de donn\xC3\xA9" "es";
+    }
+    size_t debut = 0;
+    for (size_t i = 0; i <= n; i++) {
+        if (i < n && !est_separateur(s[i]))
+            continue;
+        size_t points = 0, autres = 0;
+        for (size_t k = debut; k < i; k++) {
+            if (s[k] == '.')
+                points++;
+            else if (s[k] != ' ')
+                autres++;
+        }
+        if (points >= 2 && autres == 0)
+            return "remont\xC3\xA9" "e ..";
+        debut = i + 1;
+    }
+    return NULL;
+}
+
+/* ---------- Répertoire central ---------- */
+
+typedef struct {
+    const unsigned char *nom;
+    uint32_t lg_nom;
+    uint32_t drapeaux, methode, csize, usize, decalage;
+    uint64_t donnees;   /* début des données, après l'en-tête local */
+    uint64_t fin;       /* fin de la plage occupée : données et descripteur éventuel */
+    int      chiffre;
+} Entree;
+
+/* Cherche la fin du répertoire central dans les 64 Kio + 22 derniers octets. Une seule fin doit
+ * se terminer exactement à la fin des données (commentaire compris) : sinon deux lecteurs
+ * pourraient voir deux archives différentes. */
+static int trouver_fin(const unsigned char *d, size_t n, size_t *pos, const char **raison)
+{
+    *raison = "fin du r\xC3\xA9pertoire central introuvable";
+    if (n < TAILLE_FIN)
+        return 0;
+    size_t haut = n - TAILLE_FIN;
+    size_t bas = haut > COMMENTAIRE_MAX ? haut - COMMENTAIRE_MAX : 0;
+    size_t valides = 0, signatures = 0;
+    for (size_t p = haut + 1; p-- > bas;) {
+        if (d[p] != 'P' || d[p + 1] != 'K' || d[p + 2] != 5 || d[p + 3] != 6)
+            continue;
+        signatures++;
+        if (p + TAILLE_FIN + lire16(d + p + 20) == n) {
+            if (valides == 0)
+                *pos = p;
+            valides++;
+        }
+    }
+    if (valides == 1)
+        return 1;
+    if (valides > 1)
+        *raison = "plusieurs fins de r\xC3\xA9pertoire central";
+    else if (signatures > 0)
+        *raison = "donn\xC3\xA9" "es apr\xC3\xA8s la fin de l'archive";
+    return 0;
+}
+
+/* Le champ extra contient-il un bloc ZIP64 (identifiant 0x0001) ? */
+static int extra_zip64(const unsigned char *x, size_t n)
+{
+    size_t p = 0;
+    while (n - p >= 4) {
+        if (lire16(x + p) == 0x0001)
+            return 1;
+        size_t lg = lire16(x + p + 2);
+        if (n - p - 4 < lg)
+            break;
+        p += 4 + lg;
+    }
+    return 0;
+}
+
+/* Contrôles sur le nom d'une entrée : chemin, nom piégé, macros, OOXML. */
+static void examiner_nom_membre(Contexte *c, const Entree *x, uint32_t systeme, uint32_t attributs,
+                                InfoZip *info)
+{
+    const char *raison = chemin_dangereux(x->nom, x->lg_nom);
+    /* Lien symbolique Unix (mode S_IFLNK dans les 16 bits hauts des attributs externes). */
+    if (raison == NULL && systeme == 3 && ((attributs >> 16) & 0xF000u) == 0xA000u)
+        raison = "lien symbolique";
+    if (raison != NULL)
+        signaler(c, R_CHEMIN, "chemin dangereux dans l'archive ZIP (%s)", raison);
+
+    ExamenNom ex;
+    pieces_examiner_nom((const char *)x->nom, x->lg_nom, &ex);
+    char a[PIECES_EXT_MAX], b[PIECES_EXT_MAX];
+    if (ex.bidi != 0)
+        signaler(c, R_BIDI, "caract\xC3\xA8re de direction U+%04X dans un nom de l'archive ZIP",
+                 (unsigned)ex.bidi);
+    if (ex.double_extension) {
+        pieces_ext_sure(ex.ext_avant, a);
+        pieces_ext_sure(ex.ext, b);
+        signaler(c, R_DOUBLE_EXT, "double extension .%s.%s dans l'archive ZIP", a, b);
+    } else if (ex.executable) {
+        pieces_ext_sure(ex.ext, b);
+        signaler(c, R_EXT_EXEC, "fichier ex\xC3\xA9" "cutable .%s dans l'archive ZIP", b);
+    }
+
+    size_t debut = 0;
+    for (size_t i = 0; i < x->lg_nom; i++)
+        if (est_separateur(x->nom[i]))
+            debut = i + 1;
+    if (egal_mot(x->nom + debut, x->lg_nom - debut, "vbaproject.bin")) {
+        info->a_macro_vba = 1;
+        signaler(c, R_MACRO, "macro Office (vbaProject.bin)");
+    }
+    if (contient_composant(x->nom, x->lg_nom, "macrosheets")) {
+        info->a_macro_vba = 1;
+        signaler(c, R_MACRO, "macro Excel 4.0 (feuille de macros)");
+    }
+    if (egal_mot(x->nom, x->lg_nom, "[content_types].xml"))
+        info->ooxml = 1;
+}
+
+/* Lit les nb entrées du répertoire central d[debut, debut + taille). Renvoie 0 si la structure
+ * est illisible (alerte ajoutée), 1 sinon (d'autres alertes ont pu être ajoutées). */
+static int lire_repertoire(Contexte *c, const unsigned char *d, uint32_t debut, uint32_t taille,
+                           Entree *e, size_t nb, InfoZip *info)
+{
+    uint64_t p = debut, fin = (uint64_t)debut + taille;
+    uint64_t ratio_max = 0;
+    int ratio_infini = 0;
+    size_t nb_chiffres = 0;
+    char t1[32], t2[32];
+
+    for (size_t i = 0; i < nb; i++) {
+        if (fin - p < TAILLE_CENTRAL || lire32(d + p) != SIG_CENTRAL) {
+            signaler(c, R_MALFORME, MAL_FORME "entr\xC3\xA9" "e du r\xC3\xA9pertoire central "
+                     "tronqu\xC3\xA9" "e ou absente");
+            return 0;
+        }
+        const unsigned char *h = d + p;
+        uint32_t lg_nom = lire16(h + 28), lg_extra = lire16(h + 30), lg_com = lire16(h + 32);
+        if (fin - p - TAILLE_CENTRAL < (uint64_t)lg_nom + lg_extra + lg_com) {
+            signaler(c, R_MALFORME, MAL_FORME "entr\xC3\xA9" "e du r\xC3\xA9pertoire central "
+                     "tronqu\xC3\xA9" "e ou absente");
+            return 0;
+        }
+        Entree *x = &e[i];
+        x->nom = h + TAILLE_CENTRAL;
+        x->lg_nom = lg_nom;
+        x->drapeaux = lire16(h + 8);
+        x->methode = lire16(h + 10);
+        x->csize = lire32(h + 20);
+        x->usize = lire32(h + 24);
+        x->decalage = lire32(h + 42);
+        uint32_t systeme = h[5], disque = lire16(h + 34), attributs = lire32(h + 38);
+        p += TAILLE_CENTRAL + (uint64_t)lg_nom + lg_extra + lg_com;
+
+        if (x->csize == 0xFFFFFFFFu || x->usize == 0xFFFFFFFFu || x->decalage == 0xFFFFFFFFu
+            || disque == 0xFFFFu || extra_zip64(h + TAILLE_CENTRAL + lg_nom, lg_extra)) {
+            signaler(c, R_ZIP64, "archive ZIP64 non prise en charge");
+            return 0;
+        }
+        if (disque != 0) {
+            signaler(c, R_MULTIVOLUME, "archive ZIP en plusieurs volumes non prise en charge");
+            return 0;
+        }
+
+        x->chiffre = (x->drapeaux & DRAPEAUX_CHIFFRE) != 0;
+        if (x->chiffre)
+            nb_chiffres++;
+        else if (x->methode != 0 && x->methode != 8)
+            signaler(c, R_METHODE, "m\xC3\xA9thode de compression %u non prise en charge",
+                     (unsigned)x->methode);
+        else if (x->methode == 0 && x->csize != x->usize)
+            signaler(c, R_MALFORME, MAL_FORME "entr\xC3\xA9" "e stock\xC3\xA9" "e de tailles "
+                     "diff\xC3\xA9rentes");
+
+        if (x->usize > 0) {
+            if (x->csize == 0)
+                ratio_infini = 1;
+            else if (x->usize > (uint64_t)ZIP_RATIO_MAX * x->csize && x->usize / x->csize > ratio_max)
+                ratio_max = x->usize / x->csize;
+        }
+        info->total_annonce += x->usize;   /* au plus 1 000 × 4 Gio : pas de débordement */
+        examiner_nom_membre(c, x, systeme, attributs, info);
+    }
+    if (p != fin) {
+        signaler(c, R_MALFORME, MAL_FORME "taille du r\xC3\xA9pertoire central incoh\xC3\xA9rente");
+        return 0;
+    }
+    if (ratio_infini)
+        signaler(c, R_RATIO, "archive ZIP : taux de compression infini");
+    else if (ratio_max > 0)
+        signaler(c, R_RATIO, "archive ZIP %s pour 1", milliers(ratio_max, t1));
+    if (info->total_annonce > ZIP_TOTAL_MAX)
+        signaler(c, R_TOTAL, "archive ZIP de %s Mio annonc\xC3\xA9s (limite %s)",
+                 milliers(info->total_annonce >> 20, t1), milliers(ZIP_TOTAL_MAX >> 20, t2));
+    if (nb_chiffres > 0)
+        signaler(c, R_CHIFFRE, "%s entr\xC3\xA9" "e(s) chiffr\xC3\xA9" "e(s) dans l'archive ZIP, "
+                 "non inspectable(s)", milliers(nb_chiffres, t1));
+    return 1;
+}
+
+static int comparer_decalages(const void *a, const void *b)
+{
+    const Entree *x = *(const Entree *const *)a;
+    const Entree *y = *(const Entree *const *)b;
+    return (x->decalage > y->decalage) - (x->decalage < y->decalage);
+}
+
+/* Relit chaque en-tête local : plages [en-tête, fin des données et du descripteur) disjointes et
+ * avant le répertoire central, puis en-tête local identique au répertoire central (nom, méthode,
+ * chiffrement, tailles). */
+static void verifier_plages(Contexte *c, const unsigned char *d, uint32_t debut_cd, Entree *e,
+                            size_t nb)
+{
+    if (nb == 0)
+        return;
+    Entree **tri = malloc(nb * sizeof *tri);
+    if (tri == NULL) {
+        fixer_code(c, SM_ERR_MEMOIRE);
+        return;
+    }
+    for (size_t i = 0; i < nb; i++)
+        tri[i] = &e[i];
+    qsort(tri, nb, sizeof *tri, comparer_decalages);
+
+    int chevauche = 0;
+    for (size_t i = 0; i < nb && !chevauche; i++) {
+        Entree *x = tri[i];
+        uint64_t off = x->decalage;
+        if (off + TAILLE_LOCAL > debut_cd) {
+            chevauche = 1;
+            break;
+        }
+        const unsigned char *h = d + off;
+        if (lire32(h) != SIG_LOCAL) {
+            signaler(c, R_MALFORME, MAL_FORME "en-t\xC3\xAAte local introuvable");
+            free(tri);
+            return;
+        }
+        x->donnees = off + TAILLE_LOCAL + lire16(h + 26) + lire16(h + 28);
+        x->fin = x->donnees + x->csize;
+        if (lire16(h + 6) & DRAPEAU_DESCRIPTEUR) {
+            if (x->fin + 4 <= debut_cd && lire32(d + x->fin) == SIG_DESCRIPTEUR)
+                x->fin += 16;
+            else
+                x->fin += 12;
+        }
+        if (x->fin > debut_cd || (i + 1 < nb && x->fin > tri[i + 1]->decalage))
+            chevauche = 1;
+    }
+    free(tri);
+    if (chevauche) {
+        signaler(c, R_CHEVAUCHEMENT, "fichiers qui se chevauchent dans l'archive ZIP");
+        return;
+    }
+
+    for (size_t i = 0; i < nb; i++) {
+        const Entree *x = &e[i];
+        const unsigned char *h = d + x->decalage;
+        uint32_t drapeaux = lire16(h + 6);
+        int ok = lire16(h + 26) == x->lg_nom && memcmp(h + TAILLE_LOCAL, x->nom, x->lg_nom) == 0
+              && lire16(h + 8) == x->methode
+              && (drapeaux & (1u | DRAPEAU_DESCRIPTEUR)) == (x->drapeaux & (1u | DRAPEAU_DESCRIPTEUR));
+        if (ok && !(drapeaux & DRAPEAU_DESCRIPTEUR))
+            ok = lire32(h + 18) == x->csize && lire32(h + 22) == x->usize;
+        if (!ok) {
+            signaler(c, R_MALFORME, MAL_FORME "en-t\xC3\xAAte local diff\xC3\xA9rent du "
+                     "r\xC3\xA9pertoire central");
+            return;
+        }
+    }
+}
+
+/* ---------- Décompression bornée ---------- */
+
+enum { EXT_FIN, EXT_PLEIN, EXT_INVALIDE, EXT_MEMOIRE };
+
+/* Décompresse les csize octets de src (méthode 0 ou 8) dans dst, au plus cap octets.
+ * EXT_FIN : flux terminé ; EXT_PLEIN : cap atteint avant la fin ; EXT_INVALIDE : flux corrompu
+ * ou tronqué ; EXT_MEMOIRE. *produit reçoit le nombre d'octets écrits. */
+static int extraire(const unsigned char *src, uint32_t csize, uint32_t methode, unsigned char *dst,
+                    size_t cap, size_t *produit)
+{
+    *produit = 0;
+    if (methode == 0) {
+        size_t m = csize < cap ? csize : cap;
+        memcpy(dst, src, m);
+        *produit = m;
+        return csize <= cap ? EXT_FIN : EXT_PLEIN;
+    }
+    if (cap > UINT_MAX)
+        return EXT_MEMOIRE;
+    z_stream z;
+    memset(&z, 0, sizeof z);
+    if (inflateInit2(&z, -15) != Z_OK)
+        return EXT_MEMOIRE;
+    z.next_in = src;
+    z.avail_in = csize;
+    z.next_out = dst;
+    z.avail_out = (uInt)cap;
+    int res;
+    for (;;) {
+        int r = inflate(&z, Z_NO_FLUSH);
+        if (r == Z_STREAM_END) {
+            res = EXT_FIN;
+            break;
+        }
+        if (r == Z_MEM_ERROR) {
+            res = EXT_MEMOIRE;
+            break;
+        }
+        if (r != Z_OK && r != Z_BUF_ERROR) {
+            res = EXT_INVALIDE;
+            break;
+        }
+        if (z.avail_out == 0) {
+            res = EXT_PLEIN;
+            break;
+        }
+        if (z.avail_in == 0 || r == Z_BUF_ERROR) {   /* plus d'entrée avant la fin du flux */
+            res = EXT_INVALIDE;
+            break;
+        }
+    }
+    *produit = cap - z.avail_out;
+    inflateEnd(&z);
+    return res;
+}
+
+/* Vérifie le résultat d'une décompression de l'entrée x. Renvoie 1 si on peut continuer. */
+static int verifier_extraction(Contexte *c, const Entree *x, int r, size_t produit)
+{
+    if (r == EXT_MEMOIRE) {
+        fixer_code(c, SM_ERR_MEMOIRE);
+        return 0;
+    }
+    if (produit > x->usize) {
+        signaler(c, R_DEPASSEMENT, "entr\xC3\xA9" "e ZIP plus grande que sa taille annonc\xC3\xA9" "e");
+        return 0;
+    }
+    if (r == EXT_INVALIDE) {
+        signaler(c, R_MALFORME, MAL_FORME "donn\xC3\xA9" "es compress\xC3\xA9" "es invalides");
+        return 0;
+    }
+    if (r == EXT_FIN && produit < x->usize) {
+        signaler(c, R_MALFORME, MAL_FORME "taille r\xC3\xA9" "elle inf\xC3\xA9rieure \xC3\xA0 la "
+                 "taille annonc\xC3\xA9" "e");
+        return 0;
+    }
+    return 1;
+}
+
+/* Décompresse x en entier dans un tampon alloué (*tampon, à libérer). Renvoie 1 si c'est fait. */
+static int extraire_entier(Contexte *c, const unsigned char *d, const Entree *x,
+                           unsigned char **tampon, size_t *taille)
+{
+    *tampon = NULL;
+    if (x->usize > ZIP_MEMBRE_MAX || (uint64_t)x->usize + 1 > c->budget->octets) {
+        signaler(c, R_NON_INSPECTABLE, "membre d'archive trop gros pour \xC3\xAAtre inspect\xC3\xA9 "
+                 "(budget de d\xC3\xA9" "compression)");
+        return 0;
+    }
+    size_t cap = (size_t)x->usize + 1;
+    unsigned char *t = malloc(cap);
+    if (t == NULL) {
+        fixer_code(c, SM_ERR_MEMOIRE);
+        return 0;
+    }
+    size_t produit;
+    int r = extraire(d + x->donnees, x->csize, x->methode, t, cap, &produit);
+    c->budget->octets -= produit;
+    if (!verifier_extraction(c, x, r, produit)) {
+        free(t);
+        return 0;
+    }
+    *tampon = t;
+    *taille = produit;
+    return 1;
+}
+
+static int dans(const char *type, const char *const *liste, size_t nb)
+{
+    for (size_t i = 0; i < nb; i++)
+        if (strcmp(type, liste[i]) == 0)
+            return 1;
+    return 0;
+}
+
+static int inspecter(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
+                     InfoZip *info, ListeAlertes *alertes);
+
+/* Contrôles sur le contenu d'une entrée, d'après son aperçu (lg octets ; complet si c'est toute
+ * l'entrée). */
+static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x,
+                            const unsigned char *apercu, size_t lg, int complet, InfoZip *info)
+{
+    static const char *const ARCHIVES[] = { "zip", "rar", "7z", "gz", "cab", "iso" };
+    const char *type = magic_type_reel(apercu, lg);
+    if (strcmp(type, "exe") == 0 || strcmp(type, "elf") == 0) {
+        signaler(c, R_CONTENU_EXEC, "contenu ex\xC3\xA9" "cutable (%s) dans l'archive ZIP", type);
+        return;
+    }
+    if (egal_mot(x->nom, x->lg_nom, "[content_types].xml")) {
+        if (contient_mot(apercu, lg, "vbaproject") || contient_mot(apercu, lg, "macrosheet")) {
+            info->a_macro_vba = 1;
+            signaler(c, R_MACRO, "macro Office (type de contenu d\xC3\xA9" "clar\xC3\xA9)");
+        }
+        return;
+    }
+    const char *autre = NULL;
+    if (strcmp(type, "inconnu") == 0 || strcmp(type, "texte") == 0)
+        autre = pieces_archive_autre(apercu, lg);
+    int archive = autre != NULL || dans(type, ARCHIVES, sizeof ARCHIVES / sizeof ARCHIVES[0]);
+    if (archive && c->profondeur + 1 > ZIP_PROFONDEUR_MAX) {
+        signaler(c, R_IMBRICATION, "archives imbriqu\xC3\xA9" "es sur plus de %d niveaux",
+                 ZIP_PROFONDEUR_MAX);
+        return;
+    }
+    if (archive && strcmp(type, "zip") != 0) {
+        signaler(c, R_NON_INSPECTABLE, "archive %s imbriqu\xC3\xA9" "e non inspectable",
+                 autre != NULL ? autre : type);
+        return;
+    }
+    if (!archive && strcmp(type, "ole") != 0)
+        return;
+
+    /* ZIP ou OLE2 imbriqué : il faut le membre entier. */
+    const unsigned char *contenu = apercu;
+    size_t taille = lg;
+    unsigned char *tampon = NULL;
+    if (!complet) {
+        if (!extraire_entier(c, d, x, &tampon, &taille))
+            return;
+        contenu = tampon;
+    }
+    if (archive) {
+        InfoZip sous;
+        int r = inspecter(contenu, taille, c->profondeur + 1, c->budget, &sous, c->alertes);
+        if (sous.a_macro_vba)
+            info->a_macro_vba = 1;
+        fixer_code(c, r);
+    } else {
+        InfoOle io;
+        pieces_ole_examiner(contenu, taille, &io);
+        if (io.macro) {
+            info->a_macro_vba = 1;
+            signaler(c, R_MACRO, "macro Office (projet VBA) dans l'archive ZIP");
+        } else if (io.chiffre) {
+            signaler(c, R_NON_INSPECTABLE, "document Office prot\xC3\xA9g\xC3\xA9 par mot de passe "
+                     "dans l'archive ZIP");
+        } else if (io.pieces_msg) {
+            signaler(c, R_NON_INSPECTABLE, "\xC3\xA9l\xC3\xA9ment Outlook avec pi\xC3\xA8" "ces "
+                     "jointes dans l'archive ZIP");
+        }
+    }
+    free(tampon);
+}
+
+/* Décompresse l'aperçu de chaque entrée (ZIP_APERCU octets au plus, l'entrée entière si elle
+ * est plus petite) et examine son contenu. S'arrête à la première alerte haute. */
+static void inspecter_contenu(Contexte *c, const unsigned char *d, const Entree *e, size_t nb,
+                              InfoZip *info)
+{
+    unsigned char *apercu = malloc(ZIP_APERCU + 1);
+    if (apercu == NULL) {
+        fixer_code(c, SM_ERR_MEMOIRE);
+        return;
+    }
+    for (size_t i = 0; i < nb && c->code == SM_OK; i++) {
+        const Entree *x = &e[i];
+        if (x->chiffre || x->usize == 0)
+            continue;
+        int complet = x->usize <= ZIP_APERCU;
+        size_t cap = complet ? (size_t)x->usize + 1 : ZIP_APERCU;
+        if (cap > c->budget->octets) {
+            signaler(c, R_NON_INSPECTABLE, "budget de d\xC3\xA9" "compression \xC3\xA9puis\xC3\xA9");
+            continue;
+        }
+        size_t produit;
+        int r = extraire(d + x->donnees, x->csize, x->methode, apercu, cap, &produit);
+        c->budget->octets -= produit;
+        if (!verifier_extraction(c, x, r, produit))
+            break;
+        examiner_membre(c, d, x, apercu, produit, complet, info);
+    }
+    free(apercu);
+}
+
+/* ---------- Point d'entrée ---------- */
+
+static int inspecter(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
+                     InfoZip *info, ListeAlertes *alertes)
+{
+    memset(info, 0, sizeof *info);
+    Contexte c = { alertes, budget, profondeur, 0, SM_OK };
+    char t1[32], t2[32];
+
+    if (profondeur > ZIP_PROFONDEUR_MAX) {
+        signaler(&c, R_IMBRICATION, "archives imbriqu\xC3\xA9" "es sur plus de %d niveaux",
+                 ZIP_PROFONDEUR_MAX);
+        return c.code;
+    }
+    size_t fin = 0;
+    const char *raison;
+    if (!trouver_fin(d, n, &fin, &raison)) {
+        signaler(&c, R_MALFORME, MAL_FORME "%s", raison);
+        return c.code;
+    }
+    const unsigned char *f = d + fin;
+    uint32_t disque = lire16(f + 4), disque_cd = lire16(f + 6);
+    uint32_t nb_disque = lire16(f + 8), nb = lire16(f + 10);
+    uint32_t taille_cd = lire32(f + 12), debut_cd = lire32(f + 16);
+    if (nb_disque == 0xFFFFu || nb == 0xFFFFu || taille_cd == 0xFFFFFFFFu || debut_cd == 0xFFFFFFFFu
+        || (fin >= 20 && lire32(d + fin - 20) == SIG_LOCALISATEUR_ZIP64)) {
+        signaler(&c, R_ZIP64, "archive ZIP64 non prise en charge");
+        return c.code;
+    }
+    if (disque != 0 || disque_cd != 0 || nb_disque != nb) {
+        signaler(&c, R_MULTIVOLUME, "archive ZIP en plusieurs volumes non prise en charge");
+        return c.code;
+    }
+    if (nb > ZIP_NB_MAX) {
+        signaler(&c, R_NB, "archive ZIP de %s fichiers (limite %s)", milliers(nb, t1),
+                 milliers(ZIP_NB_MAX, t2));
+        return c.code;
+    }
+    if ((uint64_t)debut_cd + taille_cd != fin) {
+        signaler(&c, R_MALFORME, MAL_FORME "r\xC3\xA9pertoire central mal plac\xC3\xA9");
+        return c.code;
+    }
+    if (nb > budget->entrees) {
+        signaler(&c, R_NON_INSPECTABLE, "archive ZIP non inspect\xC3\xA9" "e (budget d'examen "
+                 "\xC3\xA9puis\xC3\xA9)");
+        return c.code;
+    }
+    budget->entrees -= nb;
+    info->nb_entrees = nb;
+
+    Entree *e = calloc(nb > 0 ? nb : 1, sizeof *e);
+    if (e == NULL)
+        return SM_ERR_MEMOIRE;
+    if (lire_repertoire(&c, d, debut_cd, taille_cd, e, nb, info)) {
+        verifier_plages(&c, d, debut_cd, e, nb);
+        if (c.code == SM_OK)
+            inspecter_contenu(&c, d, e, nb, info);
+    }
+    free(e);
+    return c.code;
+}
+
+int zip_inspecter_budget(const unsigned char *d, size_t n, int profondeur, BudgetZip *budget,
+                         InfoZip *info, ListeAlertes *alertes)
+{
+    if (d == NULL || budget == NULL || info == NULL || alertes == NULL)
+        return SM_ERR_ARGUMENT;
+    return inspecter(d, n, profondeur, budget, info, alertes);
+}
+
+int zip_inspecter(const unsigned char *d, size_t n, int profondeur, InfoZip *info,
+                  ListeAlertes *alertes)
+{
+    BudgetZip b;
+    zip_budget_init(&b);
+    return zip_inspecter_budget(d, n, profondeur, &b, info, alertes);
+}

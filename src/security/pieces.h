@@ -51,8 +51,9 @@ void pieces_examiner_nom(const char *nom, size_t n, ExamenNom *ex);
 void pieces_ext_sure(const char *ext, char *dst);
 
 typedef struct {
-    int macro;     /* entrée _VBA_PROJECT, _VBA_PROJECT_CUR, VBA ou Macros */
-    int chiffre;   /* entrée EncryptedPackage ou EncryptionInfo (Office protégé par mot de passe) */
+    int macro;        /* entrée _VBA_PROJECT, _VBA_PROJECT_CUR, VBA ou Macros */
+    int chiffre;      /* entrée EncryptedPackage ou EncryptionInfo (Office protégé par mot de passe) */
+    int pieces_msg;   /* élément Outlook (.msg) avec pièces jointes (stockage __attach_version1.0_#…) */
 } InfoOle;
 
 /* Parcourt le répertoire d'un conteneur OLE2 (CFB). Les secteurs font 512 ou 4096 octets : toute
@@ -60,5 +61,9 @@ typedef struct {
  * chaque emplacement aligné après l'en-tête, sans suivre la FAT : une entrée lisible par Office
  * ne peut pas échapper au parcours. */
 void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io);
+
+/* Conteneurs que magic_type_reel() ne nomme pas et qu'on ne sait pas ouvrir : "tar" (ustar à
+ * l'octet 257), "bz2", "xz", "zst", "vhdx" (disque virtuel), "tnef" (winmail.dat) ; NULL sinon. */
+const char *pieces_archive_autre(const unsigned char *d, size_t n);
 
 #endif
