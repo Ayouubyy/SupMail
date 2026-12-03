@@ -336,6 +336,23 @@ uint32_t pf_aleatoire32(void)
     return (uint32_t)GetTickCount() ^ (uint32_t)pf_maintenant() ^ (++compteur * 2654435761u);
 }
 
+int pf_aleatoire_octets(void *tampon, size_t n)
+{
+    if (n == 0)
+        return SM_OK;
+    if (tampon == NULL)
+        return SM_ERR_ARGUMENT;
+    unsigned char *p = tampon;
+    while (n > 0) {   /* BCryptGenRandom prend une taille sur 32 bits */
+        ULONG morceau = n > 0x40000000u ? 0x40000000u : (ULONG)n;
+        if (BCryptGenRandom(NULL, p, morceau, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+            return SM_ERR_ES;
+        p += morceau;
+        n -= morceau;
+    }
+    return SM_OK;
+}
+
 struct Verrou {
     HANDLE h;
 };
