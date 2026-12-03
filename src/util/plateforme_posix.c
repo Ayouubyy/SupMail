@@ -150,10 +150,23 @@ int pf_copier_fichier(const char *source, const char *dest)
     return ok ? SM_OK : SM_ERR_ES;
 }
 
+/* ancien et nouveau sont-ils deux noms distincts d'un même fichier ordinaire ? C'est l'état laissé
+ * par un arrêt brutal entre le link() et le unlink() de pf_renommer. Un même nom écrit deux fois
+ * n'en est pas un (st_nlink vaut alors 1, et les chaînes sont égales dans le cas simple). */
+static int deux_noms_du_meme_fichier(const char *ancien, const char *nouveau)
+{
+    struct stat a, n;
+    if (strcmp(ancien, nouveau) == 0 || lstat(ancien, &a) != 0 || lstat(nouveau, &n) != 0)
+        return 0;
+    return S_ISREG(a.st_mode) && a.st_dev == n.st_dev && a.st_ino == n.st_ino && a.st_nlink >= 2;
+}
+
 /* rename() écrase la cible : vérifier puis renommer laisserait une fenêtre où un fichier créé
  * entre-temps serait perdu. link() échoue (EEXIST) si la cible existe, quelle qu'elle soit (même
  * un lien symbolique cassé, que stat() ne voit pas) : la vérification et la création du nouveau
- * nom sont donc une seule opération atomique. On retire ensuite l'ancien nom. */
+ * nom sont donc une seule opération atomique. On retire ensuite l'ancien nom.
+ * Arrêt brutal entre les deux : le fichier garde ses deux noms ; au renommage suivant, link()
+ * échoue (EEXIST) sur le même fichier, et il ne reste qu'à retirer l'ancien nom. */
 int pf_renommer(const char *ancien, const char *nouveau)
 {
     if (link(ancien, nouveau) == 0) {
@@ -162,8 +175,13 @@ int pf_renommer(const char *ancien, const char *nouveau)
         unlink(nouveau);   /* l'ancien nom n'a pas pu être retiré : on revient à l'état de départ */
         return SM_ERR_ES;
     }
+    if (errno == EEXIST) {
+        if (deux_noms_du_meme_fichier(ancien, nouveau))
+            return unlink(ancien) == 0 ? SM_OK : SM_ERR_ES;
+        return SM_ERR_ES;   /* un autre fichier porte déjà ce nom : refus */
+    }
     /* Système de fichiers sans liens physiques (FAT, certains montages réseau) : on se contente de
-     * l'ancienne méthode, non atomique. Toute autre erreur (EEXIST compris) est un refus. */
+     * l'ancienne méthode, non atomique. Toute autre erreur est un refus. */
     if (errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENOSYS)
         return SM_ERR_ES;
     struct stat st;

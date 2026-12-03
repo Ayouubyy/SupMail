@@ -36,6 +36,10 @@ int mt_definir_env(const char *nom, const char *valeur);
  * concerné ne vaut que sous POSIX). */
 int mt_lien_symbolique(const char *cible, const char *lien);
 
+/* POSIX : crée le lien physique lien → cible (link). Windows : -1 (le test concerné ne vaut que
+ * sous POSIX). */
+int mt_lien_physique(const char *cible, const char *lien);
+
 /* Met le fichier en lecture seule (attribut Windows / chmod 444). */
 int mt_lecture_seule(const char *chemin);
 

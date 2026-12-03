@@ -137,6 +137,39 @@ static void test_pf_renommer_cible_lien_casse(void)
 #endif
 }
 
+/* Revue : sous POSIX, un arrêt brutal entre link() et unlink() laisse le fichier sous ses deux noms.
+ * Le renommage suivant doit finir le travail (retirer l'ancien nom) au lieu d'échouer sans fin ;
+ * il ne doit jamais retirer le seul nom d'un fichier (renommage d'un nom vers lui-même). */
+static void test_pf_renommer_apres_arret_brutal(void)
+{
+#if !defined(_WIN32)
+    char *d = mt_dossier_temp("renommer_arret");
+    ecrire(d, "src.eml", "source");
+    char *src = pf_joindre(d, "src.eml");
+    char *dst = pf_joindre(d, "dst.eml");
+    VERIFIER_EGAL_ENTIER(mt_lien_physique(src, dst), 0);   /* état laissé par l'arrêt brutal */
+    VERIFIER_EGAL_ENTIER(pf_renommer(src, dst), SM_OK);
+    VERIFIER(!pf_existe(src));
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(dst, 100, &o, &n), SM_OK);
+    VERIFIER_EGAL_OCTETS(o, n, "source", 6);
+    free(o);
+
+    VERIFIER_EGAL_ENTIER(pf_renommer(dst, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    char *point = pf_joindre(d, ".");
+    char *meme = pf_joindre(point, "dst.eml");   /* « d/./dst.eml » : le même nom, écrit autrement */
+    VERIFIER_EGAL_ENTIER(pf_renommer(meme, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    free(meme);
+    free(point);
+    free(dst);
+    free(src);
+    free(d);
+#endif
+}
+
 static void test_pf_supprimer_absent(void)
 {
     char *d = mt_dossier_temp("supprimer");
@@ -291,6 +324,7 @@ void suite_plateforme(void)
     LANCER(test_pf_lire_taille_max);
     LANCER(test_pf_renommer_atomique);
     LANCER(test_pf_renommer_cible_lien_casse);
+    LANCER(test_pf_renommer_apres_arret_brutal);
     LANCER(test_pf_supprimer_absent);
     LANCER(test_pf_noms_accentues);
     LANCER(test_pf_copier_prefixe);

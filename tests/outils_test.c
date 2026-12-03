@@ -75,6 +75,17 @@ int mt_lien_symbolique(const char *cible, const char *lien)
 #endif
 }
 
+int mt_lien_physique(const char *cible, const char *lien)
+{
+#if defined(_WIN32)
+    (void)cible;
+    (void)lien;
+    return -1;
+#else
+    return link(cible, lien);
+#endif
+}
+
 int mt_lecture_seule(const char *chemin)
 {
 #if defined(_WIN32)
