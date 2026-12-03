@@ -10,13 +10,15 @@
  *
  * zlib ne sert qu'à décompresser (deflate brut, windowBits −15), et seulement ce qu'il faut
  * inspecter : les ZIP_APERCU premiers octets de chaque membre (type réel par les magic bytes) et,
- * en entier, les archives et conteneurs OLE2 imbriqués. La décompression s'arrête dès que la
- * taille réelle dépasse la taille annoncée. Le budget (octets décompressés et entrées examinées,
- * partagé par toutes les pièces d'un e-mail) borne la mémoire et le temps ; un membre hors budget
- * est « non inspectable ».
+ * en entier, les archives et conteneurs OLE2 imbriqués ainsi que [Content_Types].xml. La
+ * décompression s'arrête dès que la taille réelle dépasse la taille annoncée. Le budget (octets
+ * décompressés et entrées examinées, partagé par toutes les pièces d'un e-mail) borne la mémoire
+ * et le temps.
  *
- * Gravités (décisions de la phase 2) : tout rejet est « haute » ; une entrée chiffrée, une
- * archive d'un autre format imbriquée ou un budget épuisé sont « moyenne » (non inspectable).
+ * Gravités (décisions de la phase 2, règle R2 des revues) : tout rejet est « haute », y compris
+ * une archive ou un membre que les limites de SupMail (ZIP_MEMBRE_MAX, budget) empêchent de lire
+ * (zip_trop_gros : ces limites, l'attaquant les choisit) ; une entrée chiffrée ou une archive d'un
+ * autre format imbriquée (RAR, 7z…) sont « moyenne » (non inspectable).
  * Les détails ne contiennent jamais de nom de fichier, seulement des extensions et des nombres.
  */
 #ifndef SUPMAIL_ZIP_H
@@ -35,7 +37,7 @@
 #define ZIP_NIVEAUX_MAX     4                             /* niveaux de ZIP, documents OOXML compris */
 
 /* Décompression contrôlée. */
-#define ZIP_APERCU          (64u * 1024u)                 /* début d'un membre, pour son type */
+#define ZIP_APERCU          (4u * 1024u)                  /* début d'un membre, pour son type */
 #define ZIP_MEMBRE_MAX      (20u * 1024u * 1024u)         /* membre décompressé en entier */
 #define ZIP_BUDGET_OCTETS   (50u * 1024u * 1024u)         /* par e-mail */
 #define ZIP_BUDGET_ENTREES  20000u                        /* par e-mail, archives imbriquées comprises */
@@ -65,7 +67,8 @@ typedef struct {
  *   SM_OK          aucune alerte haute (une alerte moyenne « non inspectable » reste possible) ;
  *   SM_ERR_FORMAT  archive mal formée ou non prise en charge (ZIP64, plusieurs volumes, méthode) ;
  *   SM_ERR_LIMITE  seuil dépassé ou contenu interdit (taux, taille, nombre, imbrication,
- *                  chevauchement, chemin, exécutable, macro…) ;
+ *                  chevauchement, chemin, exécutable, macro, archive trop grosse pour le
+ *                  budget…) ;
  *   SM_ERR_MEMOIRE, SM_ERR_ARGUMENT.
  * Budget propre à cet appel : zip_budget_init().
  */

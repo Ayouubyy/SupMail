@@ -44,8 +44,8 @@ int pieces_analyser(const char *nom, const unsigned char *d, size_t n, VerdictPi
                     ListeAlertes *alertes);
 
 /* Comme pieces_analyser, avec le budget partagé par toutes les pièces d'un e-mail : l'appelant
- * l'initialise une fois (zip_budget_init) et le passe à chaque pièce. Budget épuisé : ce qui
- * reste à décompresser est « non inspectable ». */
+ * l'initialise une fois (zip_budget_init) et le passe à chaque pièce. Budget épuisé : une archive
+ * qu'il reste à lire est bloquée (zip_trop_gros, haute). */
 int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, BudgetZip *budget,
                            VerdictPiece *v, ListeAlertes *alertes);
 

@@ -308,6 +308,7 @@ static void test_pieces_archives_autres(void)
 static const char TEXTE[] =
     "Compte rendu du TP de traitement du signal : mesures, courbes et conclusions.\n";
 #define LG_TEXTE (sizeof TEXTE - 1)
+static const unsigned char MZ_COURT[] = "MZ\x90\0\x03\0\0\0\x04\0\0\0\xFF\xFF\0\0";
 
 static const AlerteSecu *alerte(const ListeAlertes *l, const char *regle)
 {
@@ -1189,22 +1190,27 @@ static void test_pieces_zip_budget(void)
     alertes_init(&l);
     InfoZip info;
 
-    /* Plus assez d'octets à décompresser : non inspectable, rien n'est décompressé. */
+    /* Plus assez d'octets à décompresser : rien n'est décompressé, et l'archive est bloquée (règle
+     * R2 : l'attaquant choisit les limites de SupMail, une archive qu'elles empêchent de lire
+     * n'est pas « à vérifier » mais refusée). */
     BudgetZip b = { 10, ZIP_BUDGET_ENTREES };
-    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_OK);
-    const AlerteSecu *a = alerte(&l, "non_inspectable");
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    const AlerteSecu *a = alerte(&l, "zip_trop_gros");
     VERIFIER(a != NULL);
     if (a != NULL)
-        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_MOYENNE);
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
     VERIFIER_EGAL_ENTIER(l.nb, 1);   /* une seule alerte par règle et par archive */
     VERIFIER_EGAL_ENTIER(b.octets, 10);
     alertes_liberer(&l);
 
-    /* Plus assez d'entrées à examiner. */
+    /* Plus assez d'entrées à examiner : bloquée aussi. */
     b.octets = ZIP_BUDGET_OCTETS;
     b.entrees = 1;
-    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_OK);
-    VERIFIER(alerte(&l, "non_inspectable") != NULL);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    a = alerte(&l, "zip_trop_gros");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
     alertes_liberer(&l);
 
     /* Le budget diminue de ce qui est décompressé et examiné. */
@@ -1214,6 +1220,90 @@ static void test_pieces_zip_budget(void)
     VERIFIER_EGAL_ENTIER(b.entrees, ZIP_BUDGET_ENTREES - 2);
     VERIFIER_EGAL_ENTIER(l.nb, 0);
     alertes_liberer(&l);
+    chaine_liberer(&c);
+}
+
+static void test_pieces_zip_limites_propres(void)
+{
+    /* Règle R2 : un ZIP ou un OLE2 imbriqué que les limites de SupMail (taille d'un membre, budget
+     * d'octets) empêchent d'inspecter est bloqué (zip_trop_gros), pas « à vérifier ». */
+    Chaine interne, c;
+    chaine_init(&interne);
+    chaine_init(&c);
+    ListeAlertes l;
+    alertes_init(&l);
+    InfoZip info;
+    size_t grand = 300 * 1024;
+    unsigned char *alea = malloc(grand);
+    VERIFIER(alea != NULL);
+    if (alea == NULL)
+        return;
+    remplir_alea(alea, grand, 17);
+
+    /* td.zip annonce plus de ZIP_MEMBRE_MAX octets (taux sous 100) : facture.exe n'est jamais lu. */
+    MtEntreeZip g[2] = { mt_zip_entree("remplissage.bin", alea, grand),
+                         mt_zip_entree("facture.exe", MZ_COURT, sizeof MZ_COURT - 1) };
+    g[0].methode = 0;
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(g, 2, NULL, &interne), 0);
+    MtEntreeZip m = mt_zip_entree("td.zip", interne.donnees, interne.taille);
+    m.usize = (int64_t)ZIP_MEMBRE_MAX + 1;
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_LIMITE, "zip_trop_gros", GRAV_HAUTE);
+
+    /* Même chose pour un projet VBA renommé (conteneur OLE2) dans un docm. */
+    Chaine ole;
+    chaine_init(&ole);
+    const char *vba[] = { "VBA", "_VBA_PROJECT", "dir" };
+    const int types_vba[] = { 1, 2, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(vba, types_vba, 3, &ole), 0);
+    chaine_ajouter(&ole, alea, grand);
+    m = mt_zip_entree("word/donnees.bin", ole.donnees, ole.taille);
+    m.usize = (int64_t)ZIP_MEMBRE_MAX + 1;
+    VERIFIER_ZIP(&m, 1, NULL, SM_ERR_LIMITE, "zip_trop_gros", GRAV_HAUTE);
+    chaine_liberer(&ole);
+
+    /* Le budget restant suffit pour l'aperçu, pas pour l'archive imbriquée entière. */
+    m = mt_zip_entree("td.zip", interne.donnees, interne.taille);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&m, 1, NULL, &c), 0);
+    BudgetZip b = { ZIP_APERCU + 100, ZIP_BUDGET_ENTREES };
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "zip_trop_gros") != NULL);
+    alertes_liberer(&l);
+    /* Avec le budget entier, facture.exe est vu. */
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "extension_executable") != NULL);
+    alertes_liberer(&l);
+
+    /* Le budget n'est entamé que par l'aperçu des membres ordinaires (le type se lit au début) : les
+     * images d'un rapport ne l'épuisent pas. */
+    MtEntreeZip images[2] = { mt_zip_entree("media/image1.png", alea, grand),
+                              mt_zip_entree("media/image2.png", alea + 1, grand - 1) };
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(images, 2, NULL, &c), 0);
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(inspecter_budget(&c, 1, &b, &info, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(ZIP_BUDGET_OCTETS - b.octets, 2 * ZIP_APERCU);
+    VERIFIER(ZIP_APERCU <= 8 * 1024);
+    alertes_liberer(&l);
+
+    /* [Content_Types].xml plus grand que l'aperçu : lu en entier, la macro déclarée à la fin est
+     * vue. */
+    Chaine types;
+    chaine_init(&types);
+    chaine_ajouter_texte(&types, "<?xml version=\"1.0\"?><Types>");
+    for (int k = 0; k < 200; k++)
+        chaine_printf(&types, "<Override PartName=\"/word/media/image%d.png\" "
+                      "ContentType=\"image/png\"/>", k);
+    chaine_ajouter_texte(&types, "<Default Extension=\"bin\" "
+                         "ContentType=\"application/vnd.ms-office.vbaProject\"/></Types>");
+    VERIFIER(types.taille > ZIP_APERCU);
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(types.donnees, NULL, NULL, &c), 0);
+    VERIFIER_EGAL_ENTIER(inspecter(&c, &info, &l), SM_ERR_LIMITE);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+    chaine_liberer(&types);
+
+    free(alea);
+    chaine_liberer(&interne);
     chaine_liberer(&c);
 }
 
@@ -1624,10 +1714,12 @@ static void test_pieces_analyse_budget_et_arguments(void)
                                                 &b, &v, &l), SM_OK);
     VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
     VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS - LG_TEXTE);
+    /* Budget épuisé : l'archive n'est pas lue, elle est bloquée (règle R2). */
     b.octets = 10;
     VERIFIER_EGAL_ENTIER(pieces_analyser_budget("b.zip", (const unsigned char *)c.donnees, c.taille,
                                                 &b, &v, &l), SM_OK);
-    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "zip_trop_gros") != NULL);
     alertes_liberer(&l);
 
     VERIFIER_EGAL_ENTIER(pieces_analyser("a.zip", (const unsigned char *)c.donnees, c.taille, NULL,
@@ -1718,6 +1810,7 @@ void suite_pieces(void)
     LANCER(test_pieces_zip_ooxml_macros);
     LANCER(test_pieces_zip_non_inspectable);
     LANCER(test_pieces_zip_budget);
+    LANCER(test_pieces_zip_limites_propres);
     LANCER(test_pieces_zip_robustesse);
     LANCER(test_pieces_analyse_saines);
     LANCER(test_pieces_analyse_noms_pieges);

@@ -54,10 +54,12 @@ void zip_budget_init(BudgetZip *b)
 typedef enum {
     R_MALFORME, R_ZIP64, R_MULTIVOLUME, R_METHODE,
     R_RATIO, R_TOTAL, R_NB, R_IMBRICATION, R_CHEVAUCHEMENT, R_CHEMIN, R_DEPASSEMENT,
-    R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO,
+    R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO, R_TROP_GROS,
     R_CHIFFRE, R_NON_INSPECTABLE,
     R_NB_REGLES
 } Regle;
+
+_Static_assert(R_NB_REGLES <= 32, "une règle par bit de Contexte.vues");
 
 /* Nom de la règle, gravité, et code renvoyé quand elle est haute. */
 static const struct {
@@ -81,6 +83,7 @@ static const struct {
     [R_BIDI]           = { "nom_bidi", GRAV_HAUTE, SM_ERR_LIMITE },
     [R_CONTENU_EXEC]   = { "contenu_executable", GRAV_HAUTE, SM_ERR_LIMITE },
     [R_MACRO]          = { "macro_office", GRAV_HAUTE, SM_ERR_LIMITE },
+    [R_TROP_GROS]      = { "zip_trop_gros", GRAV_HAUTE, SM_ERR_LIMITE },
     [R_CHIFFRE]        = { "zip_chiffre", GRAV_MOYENNE, SM_OK },
     [R_NON_INSPECTABLE] = { "non_inspectable", GRAV_MOYENNE, SM_OK },
 };
@@ -629,8 +632,8 @@ static int extraire_entier(Contexte *c, const unsigned char *d, const Entree *x,
 {
     *tampon = NULL;
     if (x->usize > ZIP_MEMBRE_MAX || (uint64_t)x->usize + 1 > c->budget->octets) {
-        signaler(c, R_NON_INSPECTABLE, "membre d'archive trop gros pour \xC3\xAAtre inspect\xC3\xA9 "
-                 "(budget de d\xC3\xA9" "compression)");
+        signaler(c, R_TROP_GROS, "membre d'archive trop gros pour \xC3\xAAtre inspect\xC3\xA9 "
+                 "(limite de d\xC3\xA9" "compression)");
         return 0;
     }
     size_t cap = (size_t)x->usize + 1;
@@ -648,6 +651,23 @@ static int extraire_entier(Contexte *c, const unsigned char *d, const Entree *x,
     }
     *tampon = t;
     *taille = produit;
+    return 1;
+}
+
+/* Contenu entier de x dans *contenu : l'aperçu s'il est complet, sinon une décompression dans
+ * *tampon (à libérer). Renvoie 1 si c'est fait (sinon une alerte est ajoutée). */
+static int contenu_entier(Contexte *c, const unsigned char *d, const Entree *x,
+                          const unsigned char *apercu, size_t lg, int complet,
+                          const unsigned char **contenu, size_t *taille, unsigned char **tampon)
+{
+    *tampon = NULL;
+    *contenu = apercu;
+    *taille = lg;
+    if (complet)
+        return 1;
+    if (!extraire_entier(c, d, x, tampon, taille))
+        return 0;
+    *contenu = *tampon;
     return 1;
 }
 
@@ -680,10 +700,16 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
         return;
     }
     if (egal_mot(x->nom, x->lg_nom, "[content_types].xml")) {
-        if (contient_mot(apercu, lg, "vbaproject") || contient_mot(apercu, lg, "macrosheet")) {
+        const unsigned char *t;
+        size_t n;
+        unsigned char *tampon;
+        if (!contenu_entier(c, d, x, apercu, lg, complet, &t, &n, &tampon))
+            return;
+        if (contient_mot(t, n, "vbaproject") || contient_mot(t, n, "macrosheet")) {
             info->a_macro_vba = 1;
             signaler(c, R_MACRO, "macro Office (type de contenu d\xC3\xA9" "clar\xC3\xA9)");
         }
+        free(tampon);
         return;
     }
     const char *autre = NULL;
@@ -708,14 +734,11 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
         return;
 
     /* ZIP ou OLE2 imbriqué : il faut le membre entier. */
-    const unsigned char *contenu = apercu;
-    size_t taille = lg;
-    unsigned char *tampon = NULL;
-    if (!complet) {
-        if (!extraire_entier(c, d, x, &tampon, &taille))
-            return;
-        contenu = tampon;
-    }
+    const unsigned char *contenu;
+    size_t taille;
+    unsigned char *tampon;
+    if (!contenu_entier(c, d, x, apercu, lg, complet, &contenu, &taille, &tampon))
+        return;
     if (archive) {
         InfoZip sous;
         int r = inspecter(contenu, taille, c->profondeur + 1, c->niveau + 1, c->budget, &sous,
@@ -757,8 +780,9 @@ static void inspecter_contenu(Contexte *c, const unsigned char *d, const Entree 
         int complet = x->usize <= ZIP_APERCU;
         size_t cap = complet ? (size_t)x->usize + 1 : ZIP_APERCU;
         if (cap > c->budget->octets) {
-            signaler(c, R_NON_INSPECTABLE, "budget de d\xC3\xA9" "compression \xC3\xA9puis\xC3\xA9");
-            continue;
+            /* Le membre pourrait être une archive : on échoue fermé. */
+            signaler(c, R_TROP_GROS, "budget de d\xC3\xA9" "compression \xC3\xA9puis\xC3\xA9");
+            break;
         }
         size_t produit;
         int r = extraire(d + x->donnees, x->csize, x->methode, apercu, cap, &produit);
@@ -814,7 +838,7 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
         return c.code;
     }
     if (nb > budget->entrees) {
-        signaler(&c, R_NON_INSPECTABLE, "archive ZIP non inspect\xC3\xA9" "e (budget d'examen "
+        signaler(&c, R_TROP_GROS, "archive ZIP non inspect\xC3\xA9" "e (budget d'examen "
                  "\xC3\xA9puis\xC3\xA9)");
         return c.code;
     }
