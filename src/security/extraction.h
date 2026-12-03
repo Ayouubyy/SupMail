@@ -20,7 +20,9 @@
  *      mathématiques, lettres cerclées ou encadrées, petites capitales, symboles
  *      lettres (ℯ, ℓ…), ligatures (ﬁ) ; cyrillique, grec et arménien seulement dans un mot
  *      qui contient aussi du latin, ou dont toutes les lettres ont un sosie latin (un mot
- *      russe ordinaire reste intact) ; chiffres arabes orientaux ramenés à 0–9 ;
+ *      russe ordinaire reste intact) ; chiffres arabes orientaux ramenés à 0–9 ; les lettres
+ *      en exposant, en indice ou modificatives (« Mᵐᵉ », « 1ᵉʳ ») restent dans le texte mais
+ *      sont ramenées dans la forme de comparaison ;
  *   4. formules d'injection connues (français et anglais, liste dans formules_injection.inc)
  *      cherchées sans tenir compte de la casse, des accents, des sosies ni des caractères
  *      invisibles, dans le texte visible, le texte caché, les commentaires, le texte visible
@@ -83,7 +85,8 @@ char *extraction_nettoyer_texte(Arene *a, const char *texte, int une_ligne, int 
 
 /*
  * Forme de comparaison d'un texte UTF-8 : sosies ramenés au latin (sans condition de mot),
- * accents retirés, minuscules ; lettres et chiffres gardés, « : » gardé (entouré d'espaces),
+ * accents retirés (latin-1, latin étendu A, B et additionnel, accents combinants), minuscules ;
+ * lettres et chiffres gardés, « : » gardé (entouré d'espaces),
  * sauts de ligne gardés (un seul à la suite), tout le reste devient une espace (une seule à
  * la suite, aucune autour d'un saut de ligne ni aux bouts) ; caractères invisibles ignorés.
  * Ex. « Ѕcolarité SUP'COM » → « scolarite sup com ». texte NULL → "". NULL si mémoire

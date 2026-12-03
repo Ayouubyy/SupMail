@@ -127,14 +127,21 @@ typedef struct {
     unsigned char categorie;
 } Sosie;
 
-/* Trié par point de code (recherche dichotomique). */
+/* Trié par point de code (recherche dichotomique). Les lettres en exposant, en indice ou
+ * modificatives (ᵉ ʳ ⁿ ₐ…, tirées des décompositions <super> et <sub> d'UnicodeData) ne sont
+ * ramenées que dans la forme de comparaison : « Mᵐᵉ », « 1ᵉʳ » sont de la typographie française. */
 static const Sosie SOSIES[] = {
+    { 0x00AA, "a", S_DETECTION }, { 0x00BA, "o", S_DETECTION },        /* ª º */
     { 0x0131, "i", S_DETECTION },                                       /* ı */
     { 0x017F, "s", S_DETECTION },                                       /* ſ */
     { 0x0251, "a", S_TOUJOURS }, { 0x0261, "g", S_TOUJOURS }, { 0x0262, "g", S_TOUJOURS },
     { 0x0269, "i", S_TOUJOURS }, { 0x026A, "i", S_TOUJOURS }, { 0x0274, "n", S_TOUJOURS },
     { 0x0280, "r", S_TOUJOURS }, { 0x028F, "y", S_TOUJOURS }, { 0x0299, "b", S_TOUJOURS },
     { 0x029C, "h", S_TOUJOURS }, { 0x029F, "l", S_TOUJOURS },
+    /* lettres modificatives */
+    { 0x02B0, "h", S_DETECTION }, { 0x02B1, "h", S_DETECTION }, { 0x02B2, "j", S_DETECTION },
+    { 0x02B3, "r", S_DETECTION }, { 0x02B7, "w", S_DETECTION }, { 0x02B8, "y", S_DETECTION },
+    { 0x02E1, "l", S_DETECTION }, { 0x02E2, "s", S_DETECTION }, { 0x02E3, "x", S_DETECTION },
     /* grec */
     { 0x037F, "J", S_ECRITURE }, { 0x0391, "A", S_ECRITURE }, { 0x0392, "B", S_ECRITURE },
     { 0x0395, "E", S_ECRITURE }, { 0x0396, "Z", S_ECRITURE }, { 0x0397, "H", S_ECRITURE },
@@ -169,6 +176,30 @@ static const Sosie SOSIES[] = {
     { 0x1D0D, "m", S_TOUJOURS }, { 0x1D0F, "o", S_TOUJOURS }, { 0x1D18, "p", S_TOUJOURS },
     { 0x1D1B, "t", S_TOUJOURS }, { 0x1D1C, "u", S_TOUJOURS }, { 0x1D20, "v", S_TOUJOURS },
     { 0x1D21, "w", S_TOUJOURS }, { 0x1D22, "z", S_TOUJOURS },
+    /* lettres modificatives et indices (suite) */
+    { 0x1D2C, "A", S_DETECTION }, { 0x1D2E, "B", S_DETECTION }, { 0x1D30, "D", S_DETECTION },
+    { 0x1D31, "E", S_DETECTION }, { 0x1D33, "G", S_DETECTION }, { 0x1D34, "H", S_DETECTION },
+    { 0x1D35, "I", S_DETECTION }, { 0x1D36, "J", S_DETECTION }, { 0x1D37, "K", S_DETECTION },
+    { 0x1D38, "L", S_DETECTION }, { 0x1D39, "M", S_DETECTION }, { 0x1D3A, "N", S_DETECTION },
+    { 0x1D3C, "O", S_DETECTION }, { 0x1D3E, "P", S_DETECTION }, { 0x1D3F, "R", S_DETECTION },
+    { 0x1D40, "T", S_DETECTION }, { 0x1D41, "U", S_DETECTION }, { 0x1D42, "W", S_DETECTION },
+    { 0x1D43, "a", S_DETECTION }, { 0x1D47, "b", S_DETECTION }, { 0x1D48, "d", S_DETECTION },
+    { 0x1D49, "e", S_DETECTION }, { 0x1D4D, "g", S_DETECTION }, { 0x1D4F, "k", S_DETECTION },
+    { 0x1D50, "m", S_DETECTION }, { 0x1D52, "o", S_DETECTION }, { 0x1D56, "p", S_DETECTION },
+    { 0x1D57, "t", S_DETECTION }, { 0x1D58, "u", S_DETECTION }, { 0x1D5B, "v", S_DETECTION },
+    { 0x1D62, "i", S_DETECTION }, { 0x1D63, "r", S_DETECTION }, { 0x1D64, "u", S_DETECTION },
+    { 0x1D65, "v", S_DETECTION }, { 0x1D9C, "c", S_DETECTION }, { 0x1D9D, "c", S_DETECTION },
+    { 0x1DA0, "f", S_DETECTION }, { 0x1DA1, "j", S_DETECTION }, { 0x1DA4, "i", S_DETECTION },
+    { 0x1DA8, "j", S_DETECTION }, { 0x1DA9, "l", S_DETECTION }, { 0x1DAA, "l", S_DETECTION },
+    { 0x1DAC, "m", S_DETECTION }, { 0x1DAE, "n", S_DETECTION }, { 0x1DAF, "n", S_DETECTION },
+    { 0x1DB3, "s", S_DETECTION }, { 0x1DB5, "t", S_DETECTION }, { 0x1DB9, "v", S_DETECTION },
+    { 0x1DBB, "z", S_DETECTION }, { 0x1DBC, "z", S_DETECTION }, { 0x1DBD, "z", S_DETECTION },
+    /* exposants et indices */
+    { 0x2071, "i", S_DETECTION }, { 0x207F, "n", S_DETECTION }, { 0x2090, "a", S_DETECTION },
+    { 0x2091, "e", S_DETECTION }, { 0x2092, "o", S_DETECTION }, { 0x2093, "x", S_DETECTION },
+    { 0x2095, "h", S_DETECTION }, { 0x2096, "k", S_DETECTION }, { 0x2097, "l", S_DETECTION },
+    { 0x2098, "m", S_DETECTION }, { 0x2099, "n", S_DETECTION }, { 0x209A, "p", S_DETECTION },
+    { 0x209B, "s", S_DETECTION }, { 0x209C, "t", S_DETECTION },
     /* symboles lettres */
     { 0x2102, "C", S_TOUJOURS }, { 0x2107, "E", S_TOUJOURS }, { 0x210A, "g", S_TOUJOURS },
     { 0x210B, "H", S_TOUJOURS }, { 0x210C, "H", S_TOUJOURS }, { 0x210D, "H", S_TOUJOURS },
@@ -188,8 +219,10 @@ static const Sosie SOSIES[] = {
     { 0x216F, "M", S_TOUJOURS }, { 0x2170, "i", S_TOUJOURS }, { 0x2174, "v", S_TOUJOURS },
     { 0x2179, "x", S_TOUJOURS }, { 0x217C, "l", S_TOUJOURS }, { 0x217D, "c", S_TOUJOURS },
     { 0x217E, "d", S_TOUJOURS }, { 0x217F, "m", S_TOUJOURS },
+    { 0x2C7C, "j", S_DETECTION }, { 0x2C7D, "V", S_DETECTION },
     /* petites capitales (suite) */
     { 0xA730, "f", S_TOUJOURS }, { 0xA731, "s", S_TOUJOURS },
+    { 0xA7F8, "H", S_DETECTION },
     /* ligatures */
     { 0xFB00, "ff", S_DISCRET }, { 0xFB01, "fi", S_DISCRET }, { 0xFB02, "fl", S_DISCRET },
     { 0xFB03, "ffi", S_DISCRET }, { 0xFB04, "ffl", S_DISCRET }, { 0xFB05, "st", S_DISCRET },
@@ -287,23 +320,40 @@ static CategorieSosie sosie(uint32_t cp, char latin[4])
     return (CategorieSosie)t->categorie;
 }
 
-/* Lettres de base de U+00C0–U+00FF puis U+0100–U+017F (« ? » : cas particulier ou rien). */
+/* Lettres de base de U+00C0–U+00FF, U+0100–U+017F, U+0180–U+024F (latin étendu B) et
+ * U+1E00–U+1EFF (latin étendu additionnel) ; « ? » : cas particulier ou rien. Les deux
+ * dernières tables sont tirées des décompositions d'UnicodeData (lettre de base de la
+ * décomposition canonique), ou à défaut du nom « LATIN … LETTER X WITH … ». */
 static const char BASE_LATIN1[] =
     "aaaaaa?ceeeeiiiidnooooo?ouuuuy??aaaaaa?ceeeeiiiidnooooo?ouuuuy?y";
 static const char BASE_LATIN_A[] =
     "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii??jjkkkllllllllllnnnnnnnnnoooooo??rrrrrr"
     "ssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+static const char BASE_LATIN_B[] =
+    "bbbb???cc?ddd????ffg???ikkl??nnooo??pp?????ttttuu?vyyzz??????????????d??l??n?aaiioouuuuuuu"
+    "uuu?aaaa??ggggkkoooo??j?d?gg??nnaa??ooaaaaeeeeiiiioooorrrruuuusstt??hhnd??zzaaeeooooooooyy"
+    "lntj??accltsz??b??eejj?qrryy";
+static const char BASE_LATIN_ADD[] =
+    "aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprr"
+    "rrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwyasss??aaaaaaaaaaaaaaaaaaaa"
+    "aaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy????yy";
+_Static_assert(sizeof BASE_LATIN1 == 0x40 + 1 && sizeof BASE_LATIN_A == 0x80 + 1
+               && sizeof BASE_LATIN_B == 0xD0 + 1 && sizeof BASE_LATIN_ADD == 0x100 + 1,
+               "une lettre par point de code");
 
 /* Lettres sans accent (minuscules) de cp, pour la forme de comparaison ; NULL si cp n'est
  * pas une lettre latine accentuée. */
 static const char *sans_accent(uint32_t cp, char tampon[2])
 {
     switch (cp) {
-    case 0xC6: case 0xE6: return "ae";
+    case 0xC6: case 0xE6: case 0x1E2: case 0x1E3: case 0x1FC: case 0x1FD: return "ae";
     case 0xDE: case 0xFE: return "th";
-    case 0xDF: return "ss";
+    case 0xDF: case 0x1E9E: return "ss";
     case 0x132: case 0x133: return "ij";
     case 0x152: case 0x153: return "oe";
+    case 0x1C4: case 0x1C5: case 0x1C6: case 0x1F1: case 0x1F2: case 0x1F3: return "dz";
+    case 0x1C7: case 0x1C8: case 0x1C9: return "lj";
+    case 0x1CA: case 0x1CB: case 0x1CC: return "nj";
     default: break;
     }
     char c = 0;
@@ -311,6 +361,10 @@ static const char *sans_accent(uint32_t cp, char tampon[2])
         c = BASE_LATIN1[cp - 0xC0];
     else if (cp >= 0x100 && cp <= 0x17F)
         c = BASE_LATIN_A[cp - 0x100];
+    else if (cp >= 0x180 && cp <= 0x24F)
+        c = BASE_LATIN_B[cp - 0x180];
+    else if (cp >= 0x1E00 && cp <= 0x1EFF)
+        c = BASE_LATIN_ADD[cp - 0x1E00];
     if (c == 0 || c == '?')
         return NULL;
     tampon[0] = c;
