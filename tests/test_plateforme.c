@@ -139,7 +139,8 @@ static void test_pf_renommer_cible_lien_casse(void)
 
 /* Revue : sous POSIX, un arrêt brutal entre link() et unlink() laisse le fichier sous ses deux noms.
  * Le renommage suivant doit finir le travail (retirer l'ancien nom) au lieu d'échouer sans fin ;
- * il ne doit jamais retirer le seul nom d'un fichier (renommage d'un nom vers lui-même). */
+ * il ne doit jamais retirer le seul nom d'un fichier dans son dossier (renommage d'un nom vers
+ * lui-même, écrit autrement). */
 static void test_pf_renommer_apres_arret_brutal(void)
 {
 #if !defined(_WIN32)
@@ -162,6 +163,21 @@ static void test_pf_renommer_apres_arret_brutal(void)
     char *meme = pf_joindre(point, "dst.eml");   /* « d/./dst.eml » : le même nom, écrit autrement */
     VERIFIER_EGAL_ENTIER(pf_renommer(meme, dst), SM_ERR_ES);
     VERIFIER(pf_existe(dst));
+    /* Même nom écrit autrement, alors que le fichier a un autre lien ailleurs (st_nlink = 2) : ce
+     * n'est pas l'état d'un arrêt brutal, et retirer « l'ancien » nom retirerait le nouveau. */
+    char *autre = pf_joindre(d, "autre.eml");
+    VERIFIER_EGAL_ENTIER(mt_lien_physique(dst, autre), 0);
+    VERIFIER_EGAL_ENTIER(pf_renommer(meme, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    VERIFIER(pf_existe(autre));
+    char *lien = pf_joindre(d, "lien");
+    char *par_lien = pf_joindre(lien, "dst.eml");   /* « d/lien/dst.eml », lien → « . » (d) */
+    VERIFIER_EGAL_ENTIER(mt_lien_symbolique(".", lien), 0);
+    VERIFIER_EGAL_ENTIER(pf_renommer(par_lien, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    free(par_lien);
+    free(lien);
+    free(autre);
     free(meme);
     free(point);
     free(dst);

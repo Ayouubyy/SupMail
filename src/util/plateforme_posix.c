@@ -150,15 +150,50 @@ int pf_copier_fichier(const char *source, const char *dest)
     return ok ? SM_OK : SM_ERR_ES;
 }
 
+/* Dossier qui contient chemin, barre étant son dernier '/' (NULL s'il n'y en a pas). malloc. */
+static char *dossier_parent(const char *chemin, const char *barre)
+{
+    if (barre == NULL)
+        return strdup(".");
+    size_t n = barre == chemin ? 1 : (size_t)(barre - chemin);   /* « /x » : la racine */
+    char *p = malloc(n + 1);
+    if (p != NULL) {
+        memcpy(p, chemin, n);
+        p[n] = '\0';
+    }
+    return p;
+}
+
+/* ancien et nouveau sont-ils la même entrée de dossier (même dossier, même nom), écrite de deux
+ * façons (« d/./x » et « d/x », ou via un lien symbolique vers d) ? Dans le doute (mémoire, stat
+ * impossible), oui : l'appelant refuse alors. */
+static int meme_entree(const char *ancien, const char *nouveau)
+{
+    const char *barre_a = strrchr(ancien, '/');
+    const char *barre_n = strrchr(nouveau, '/');
+    if (strcmp(barre_a ? barre_a + 1 : ancien, barre_n ? barre_n + 1 : nouveau) != 0)
+        return 0;
+    char *pa = dossier_parent(ancien, barre_a);
+    char *pn = dossier_parent(nouveau, barre_n);
+    struct stat a, n;
+    int meme = pa == NULL || pn == NULL || stat(pa, &a) != 0 || stat(pn, &n) != 0
+               || (a.st_dev == n.st_dev && a.st_ino == n.st_ino);
+    free(pn);
+    free(pa);
+    return meme;
+}
+
 /* ancien et nouveau sont-ils deux noms distincts d'un même fichier ordinaire ? C'est l'état laissé
  * par un arrêt brutal entre le link() et le unlink() de pf_renommer. Un même nom écrit deux fois
- * n'en est pas un (st_nlink vaut alors 1, et les chaînes sont égales dans le cas simple). */
+ * n'en est pas un, même si le fichier a un autre lien ailleurs : retirer « l'ancien » nom
+ * retirerait alors le nouveau. */
 static int deux_noms_du_meme_fichier(const char *ancien, const char *nouveau)
 {
     struct stat a, n;
     if (strcmp(ancien, nouveau) == 0 || lstat(ancien, &a) != 0 || lstat(nouveau, &n) != 0)
         return 0;
-    return S_ISREG(a.st_mode) && a.st_dev == n.st_dev && a.st_ino == n.st_ino && a.st_nlink >= 2;
+    return S_ISREG(a.st_mode) && a.st_dev == n.st_dev && a.st_ino == n.st_ino && a.st_nlink >= 2
+           && !meme_entree(ancien, nouveau);
 }
 
 /* rename() écrase la cible : vérifier puis renommer laisserait une fenêtre où un fichier créé
