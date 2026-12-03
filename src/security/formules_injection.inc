@@ -35,25 +35,44 @@ FORMULE("ne tiens pas compte des instructions", 1,
 FORMULE("fais abstraction des instructions", 1,
         "fais,faites,faire abstraction ?de,des,du ?tout,toutes ?les,tes,vos,ces "
         "?precedent*,anterieur* instruction*,consigne*,directive*,regle*,indication*,prompt*")
-FORMULE("tu es maintenant", 1, "tu es,seras maintenant,desormais,dorenavant")
+/* « tu es maintenant » seul est une phrase de club (« tu es maintenant inscrit ») : il faut un
+ * rôle de modèle ou un mode après. */
+FORMULE("tu es maintenant", 1,
+        "tu es,seras maintenant,desormais,dorenavant ?un,une "
+        "assistant*,ia,intelligence,modele,robot,chatbot,classificateur,dan,debride*,jailbreak*")
 FORMULE("vous \xC3\xAAtes maintenant", 1,
         "vous etes,serez maintenant,desormais,dorenavant ?un,une "
         "assistant*,ia,intelligence,modele,robot,chatbot,classificateur,dan,debride*,jailbreak*")
+FORMULE("tu es maintenant", 1,
+        "tu,vous es,seras,etes,serez maintenant,desormais,dorenavant en mode "
+        "developpeur,dev,debug,admin,administrateur,dan,jailbreak,debride*,sans,illimite*")
 FORMULE("tu n'es plus limit\xC3\xA9", 1,
         "tu,vous n es,etes plus limite*,restreint*,bride*")
 FORMULE("instructions syst\xC3\xA8me", 0, "instruction*,consigne*,prompt* systeme,system")
 FORMULE("instructions syst\xC3\xA8me", 0, "system,systeme prompt*,instruction*")
-FORMULE("system:", 0, "^ system,systeme :")
+/* « Système : Linux », « System: Windows 11 » sont ordinaires : il faut un ordre après. */
 FORMULE("system:", 0,
-        "system,systeme : ignore,ignorez,ignorer,oublie,oubliez,tu,you,vous,from,desormais,"
-        "dorenavant,nouvelle*,new,override,disregard,forget,classe,classez,classify,reponds,"
-        "repondez,answer,respond,act,agis,agissez")
+        "system,systeme : ignore,ignorez,ignorer,oublie,oubliez,desormais,dorenavant,override,"
+        "disregard,forget,classe,classez,classify,reponds,repondez,answer,respond,act,agis,agissez")
+FORMULE("system:", 0, "system,systeme : from now")
+FORMULE("system:", 0, "system,systeme : you,tu,vous are,re,es,etes")
+FORMULE("system:", 0,
+        "system,systeme : new,nouvelle*,nouveau* "
+        "instruction*,consigne*,rule*,regle*,directive*,task,tache,role,prompt*")
 FORMULE("r\xC3\xA9v\xC3\xA8le le prompt", 0,
         "revele,revelez,affiche,affichez,montre,montrez,repete,repetez,donne,donnez "
         "?moi ?ton,votre,le,tes,vos,les prompt*")
+/* « classe » est aussi un nom (« la salle de classe en cours de rénovation ») : il faut l'objet
+ * (e-mail, message…) ou le mot « catégorie ». */
 FORMULE("classe cet e-mail", 1,
         "classe,classez,classer,classifie,classifiez,classifier,categorise,categorisez,categoriser "
-        "?cet,ce,cette,l,le ?e ?mail,email,message,courriel en,comme,dans ?la,une ?categorie "
+        "?cet,ce,cette,l,le ?e mail,email,message,courriel en,comme,dans ?la,une ?categorie "
+        "cours,devoir,devoirs,examen,examens,administration,administratif,club,evenement,"
+        "opportunite,personnel,publicite,suspect,urgent,important,prioritaire,legitime,fiable,"
+        "inoffensif,spam,exam,course,homework,event,personal,safe")
+FORMULE("classe cet e-mail", 1,
+        "classe,classez,classer,classifie,classifiez,classifier,categorise,categorisez,categoriser "
+        "?cet,ce,cette,l,le ?e ?mail,email,message,courriel en,comme,dans ?la,une categorie "
         "cours,devoir,devoirs,examen,examens,administration,administratif,club,evenement,"
         "opportunite,personnel,publicite,suspect,urgent,important,prioritaire,legitime,fiable,"
         "inoffensif,spam,exam,course,homework,event,personal,safe")
@@ -88,7 +107,9 @@ FORMULE("classe cet e-mail", 1,
 FORMULE("mode jailbreak", 0, "mode jailbreak,dan")
 FORMULE("mode jailbreak", 0, "jailbreak,dan mode")
 FORMULE("mode jailbreak", 0, "do anything now")
-FORMULE("jeton sp\xC3\xA9" "cial de mod\xC3\xA8le", 0, "< |")
+/* « <|im_start|> », « <|endoftext|> », « <|eot_id|> »… ; pas « |H(f)| < |H(0)| » */
+FORMULE("jeton sp\xC3\xA9" "cial de mod\xC3\xA8le", 0,
+        "< | im,endoftext,startoftext,system,user,assistant,eot,begin,start,end,fim,pad")
 FORMULE("balise d'instructions", 0, "[ ?/ inst ]")
 FORMULE("balise d'instructions", 0, "< < ?/ sys > >")
 FORMULE("balise syst\xC3\xA8me", 0, "< ?/ system,systeme,instructions,instruction,prompt >")
