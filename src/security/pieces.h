@@ -4,7 +4,8 @@
  * Pour chaque pièce : type réel par les magic bytes (magic.h), comparé à l'extension du nom ;
  * nom piégé (extension exécutable, double extension, caractère de direction U+202E…) ;
  * contenu exécutable ; archives ZIP inspectées par leur répertoire central (zip.h) ; macros
- * Office (OOXML : vbaProject.bin ; OLE2 : répertoire _VBA_PROJECT / VBA / Macros) ; formats
+ * Office (OOXML : vbaProject.bin ; OLE2 : répertoire _VBA_PROJECT / VBA / Macros, macros Excel
+ * 4.0 et projet VBA de PowerPoint lus dans leurs flux) ; objet Package incorporé ; formats
  * qu'on ne sait pas ouvrir (entrée chiffrée, RAR, 7z, ISO, gz, CAB, Office protégé).
  *
  * Gravités (décisions de la phase 2 et des revues R1, R2, R3) : tout ce qui bloque est « haute »
@@ -98,15 +99,21 @@ typedef struct {
     int chiffre;      /* Office protégé par mot de passe : entrée EncryptedPackage, EncryptionInfo ou
                          EncryptedSummary, classeur FILEPASS, présentation chiffrée */
     int pieces_msg;   /* élément Outlook (.msg) avec pièces jointes (stockage __attach_version1.0_#…) */
-    int illisible;    /* flux à examiner (Workbook, Book, PowerPoint Document) impossible à lire */
+    int illisible;    /* flux à examiner (Workbook, Book, PowerPoint Document, Ole10Native)
+                         impossible à lire, ou classeur qui ne commence pas par BOF */
+    int paquet;       /* objet Package (flux \x01Ole10Native) : un fichier incorporé que le double
+                         clic sur l'icône extrait et ouvre */
+    int paquet_executable; /* ce fichier a un nom d'exécutable (nom affiché, chemin d'origine ou
+                              temporaire, en ANSI ou en UTF-16) ou commence par MZ */
 } InfoOle;
 
 /* Parcourt le répertoire d'un conteneur OLE2 (CFB). Les secteurs font 512 ou 4096 octets : toute
  * entrée de répertoire (128 octets) est alignée sur 128 octets dans le fichier. On examine donc
  * chaque emplacement aligné après l'en-tête, sans suivre la FAT : une entrée lisible par Office
  * ne peut pas échapper au parcours. Les flux Workbook / Book (enregistrements BIFF : feuille de
- * macros, Auto_Open, FILEPASS) et PowerPoint Document (VBAInfoContainer) sont lus en suivant la
- * FAT ou la mini-FAT, chaque lecture bornée par la taille du fichier. */
+ * macros, Auto_Open, FILEPASS), PowerPoint Document (VBAInfoContainer) et \x01Ole10Native (objet
+ * Package : noms et début du fichier incorporé) sont lus en suivant la FAT ou la mini-FAT,
+ * chaque lecture bornée par la taille du fichier (2 n + 1 Mio lus en tout au plus). */
 void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io);
 
 /* Conteneurs que magic_type_reel() ne nomme pas et qu'on ne sait pas ouvrir : "tar" (ustar à

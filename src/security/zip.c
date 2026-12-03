@@ -56,7 +56,7 @@ typedef enum {
     R_RATIO, R_TOTAL, R_NB, R_IMBRICATION, R_CHEVAUCHEMENT, R_CHEMIN, R_DEPASSEMENT,
     R_EXT_EXEC, R_DOUBLE_EXT, R_BIDI, R_CONTENU_EXEC, R_MACRO, R_TROP_GROS, R_TYPE,
     R_CHIFFRE, R_NON_INSPECTABLE, R_TYPE_MOYEN, R_EXT_EXEC_MOYEN, R_CONTENU_EXEC_MOYEN,
-    R_CHEMIN_MOYEN,
+    R_CHEMIN_MOYEN, R_PAQUET,
     R_NB_REGLES
 } Regle;
 
@@ -98,6 +98,8 @@ static const struct {
     /* Caractère de contrôle dans un nom (« Icon\r » des dossiers macOS) : sans danger pour le
      * chemin, Windows le refuse et 7-Zip le remplace. */
     [R_CHEMIN_MOYEN]   = { "zip_chemin", GRAV_MOYENNE, SM_OK },
+    /* Objet Package d'un document Office : fichier extrait et ouvert d'un double clic. */
+    [R_PAQUET]         = { "objet_incorpore", GRAV_MOYENNE, SM_OK },
 };
 
 /* Au-delà de ce nombre d'entrées, une archive est un projet plutôt qu'un leurre (règle R1). */
@@ -912,6 +914,12 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
             signaler(c, R_NON_INSPECTABLE, "document Office dont un flux est illisible dans "
                      "l'archive ZIP");
         }
+        if (io.paquet_executable)
+            signaler(c, R_CONTENU_EXEC, "programme incorpor\xC3\xA9 dans un document Office "
+                     "(objet Package) de l'archive ZIP");
+        else if (io.paquet)
+            signaler(c, R_PAQUET, "fichier incorpor\xC3\xA9 dans un document Office (objet "
+                     "Package) de l'archive ZIP");
     }
     free(tampon);
 }

@@ -432,12 +432,91 @@ static void examiner_ppt(const unsigned char *s, size_t n, InfoOle *io)
     }
 }
 
+/* Nom d'un fichier incorporé : exécutable, double extension ou caractère de direction ? */
+static int nom_executable(const char *nom, size_t n)
+{
+    ExamenNom ex;
+    pieces_examiner_nom(nom, n, &ex);
+    return ex.executable || ex.double_extension || ex.bidi != 0;
+}
+
+/* Nom UTF-16LE de m caractères en s, converti en UTF-8 : seuls ses 512 derniers caractères (où
+ * sont le nom de fichier et son extension), une paire de substitution devenant « ? ». */
+static int nom_utf16_executable(const unsigned char *s, size_t m)
+{
+    char t[512 * 3];
+    size_t k = 0, i = m > 512 ? m - 512 : 0;
+    for (; i < m; i++) {
+        uint32_t c = lu16(s + 2 * i);
+        if (c >= 0xD800 && c <= 0xDFFF)
+            c = '?';
+        if (c < 0x80) {
+            t[k++] = (char)c;
+        } else if (c < 0x800) {
+            t[k++] = (char)(0xC0 | (c >> 6));
+            t[k++] = (char)(0x80 | (c & 0x3F));
+        } else {
+            t[k++] = (char)(0xE0 | (c >> 12));
+            t[k++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            t[k++] = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    return nom_executable(t, k);
+}
+
+/* Chaîne terminée par un octet nul qui commence en s[*p] : vérifie son nom et avance *p après
+ * le nul. Renvoie 0 si elle n'est pas terminée avant n. */
+static int paquet_nom(const unsigned char *s, size_t n, size_t *p, InfoOle *io)
+{
+    const unsigned char *z = *p < n ? memchr(s + *p, 0, n - *p) : NULL;
+    size_t lg = z != NULL ? (size_t)(z - (s + *p)) : n - (*p < n ? *p : n);
+    if (*p < n && nom_executable((const char *)s + *p, lg))
+        io->paquet_executable = 1;
+    if (z == NULL)
+        return 0;
+    *p += lg + 1;
+    return 1;
+}
+
+/* Flux \x01Ole10Native d'un objet Package : taille (4), drapeaux (2), nom affiché, chemin
+ * d'origine (chaînes terminées par un nul), 4 octets, taille et chemin temporaire, taille et
+ * données du fichier ; puis les trois noms en UTF-16 (taille en caractères et caractères), que
+ * le Packager récent préfère. Chaque champ est borné par n ; un flux tronqué est examiné
+ * jusqu'où il va. */
+static void examiner_paquet(const unsigned char *s, size_t n, InfoOle *io)
+{
+    size_t p = 6;
+    if (n < p || !paquet_nom(s, n, &p, io) || !paquet_nom(s, n, &p, io) || n - p < 8)
+        return;
+    p += 8;   /* 4 octets inconnus, taille du chemin temporaire (redite par son nul final) */
+    if (!paquet_nom(s, n, &p, io) || n - p < 4)
+        return;
+    uint32_t taille = lu32(s + p);
+    p += 4;
+    if (n - p >= 2 && s[p] == 'M' && s[p + 1] == 'Z')
+        io->paquet_executable = 1;
+    if (taille > n - p)
+        return;
+    p += taille;
+    for (int k = 0; k < 3 && n - p >= 4; k++) {
+        uint32_t m = lu32(s + p);
+        p += 4;
+        if (m > (n - p) / 2)
+            return;
+        if (nom_utf16_executable(s + p, m))
+            io->paquet_executable = 1;
+        p += 2 * (size_t)m;
+    }
+}
+
 void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io)
 {
     io->macro = 0;
     io->chiffre = 0;
     io->pieces_msg = 0;
     io->illisible = 0;
+    io->paquet = 0;
+    io->paquet_executable = 0;
     if (d == NULL)
         return;
     static const char *const MACROS[] = { "_vba_project", "_vba_project_cur", "vba", "macros" };
@@ -477,7 +556,10 @@ void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io)
 
         int biff = type == 2 && (strcmp(nom, "workbook") == 0 || strcmp(nom, "book") == 0);
         int ppt = type == 2 && strcmp(nom, "powerpoint document") == 0;
-        if (!biff && !ppt)
+        int natif = type == 2 && strcmp(nom, "\x01" "ole10native") == 0;
+        if (natif)
+            io->paquet = 1;
+        if (!biff && !ppt && !natif)
             continue;
         if (ouvert == 0)
             ouvert = cfb_ouvrir(&f, d, n) ? 1 : -1;
@@ -487,8 +569,10 @@ void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io)
             io->illisible = 1;
         else if (biff)
             examiner_biff(flux, taille, io);
-        else
+        else if (ppt)
             examiner_ppt(flux, taille, io);
+        else
+            examiner_paquet(flux, taille, io);
         free(flux);
     }
     if (ouvert > 0)
@@ -718,6 +802,12 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
         pieces_ole_examiner(d, n, &io);
         if (io.macro)
             ajouter(&an, "macro_office", GRAV_HAUTE, "macro Office (projet VBA)");
+        if (io.paquet_executable)
+            ajouter(&an, "contenu_executable", GRAV_HAUTE, "programme incorpor\xC3\xA9 dans le "
+                    "document Office (objet Package)");
+        else if (io.paquet)
+            ajouter(&an, "objet_incorpore", GRAV_MOYENNE, "fichier incorpor\xC3\xA9 dans le "
+                    "document Office (objet Package), ouvert d'un double clic");
         if (io.chiffre) {
             ajouter(&an, "non_inspectable", GRAV_MOYENNE, "document Office prot\xC3\xA9g\xC3\xA9 "
                     "par mot de passe, non inspectable");

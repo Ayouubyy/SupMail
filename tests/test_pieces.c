@@ -376,6 +376,42 @@ static int ole_un_flux(const char *nom, const Chaine *s, int inverse, Chaine *c)
     return mt_ole_fabriquer_flux(e, 2, inverse, c);
 }
 
+static void ajouter_u32(Chaine *c, uint32_t v)
+{
+    unsigned char b[4] = { (unsigned char)v, (unsigned char)(v >> 8), (unsigned char)(v >> 16),
+                           (unsigned char)(v >> 24) };
+    chaine_ajouter(c, b, 4);
+}
+
+/* Flux « \x01Ole10Native » d'un objet Package (Insertion > Objet > Package) : taille, nom
+ * affiché, chemin d'origine, chemin temporaire, données ; puis, si unicode n'est pas NULL, les
+ * trois noms en UTF-16 (le Packager récent les préfère aux noms ANSI). */
+static void paquet(Chaine *c, const char *nom, const char *chemin, const void *donnees, size_t lg,
+                   const char *unicode)
+{
+    Chaine corps;
+    chaine_init(&corps);
+    chaine_ajouter(&corps, "\x02\0", 2);
+    chaine_ajouter(&corps, nom, strlen(nom) + 1);
+    chaine_ajouter(&corps, chemin, strlen(chemin) + 1);
+    ajouter_u32(&corps, 0x00030000u);
+    ajouter_u32(&corps, (uint32_t)strlen(chemin) + 1);
+    chaine_ajouter(&corps, chemin, strlen(chemin) + 1);
+    ajouter_u32(&corps, (uint32_t)lg);
+    chaine_ajouter(&corps, donnees, lg);
+    for (int k = 0; unicode != NULL && k < 3; k++) {
+        ajouter_u32(&corps, (uint32_t)strlen(unicode));
+        for (size_t i = 0; unicode[i] != '\0'; i++) {
+            chaine_ajouter_octet(&corps, (unsigned char)unicode[i]);
+            chaine_ajouter_octet(&corps, 0);
+        }
+    }
+    chaine_vider(c);
+    ajouter_u32(c, (uint32_t)corps.taille);
+    chaine_ajouter(c, corps.donnees, corps.taille);
+    chaine_liberer(&corps);
+}
+
 static InfoOle examiner_ole(const Chaine *c)
 {
     InfoOle io;
@@ -2054,6 +2090,72 @@ static void test_pieces_analyse_contenu(void)
     chaine_liberer(&zip);
 }
 
+/* Objet Package (flux « \x01Ole10Native ») : un double clic sur son icône dans Word extrait le
+ * fichier incorporé et l'ouvre avec son programme. */
+static void test_pieces_ole_paquet(void)
+{
+    Chaine p, ole, docx;
+    chaine_init(&p);
+    chaine_init(&ole);
+    chaine_init(&docx);
+    ListeAlertes l;
+    alertes_init(&l);
+    static const struct {
+        const char *nom, *chemin;
+        const char *donnees;
+        size_t      lg;
+        const char *unicode;
+        int         executable;
+    } CAS[] = {
+        { "notes.txt", "C:\\TP\\notes.txt", "Compte rendu", 12, NULL, 0 },
+        { "facture.pdf", "C:\\x\\facture.exe", "%PDF-1.4", 8, NULL, 1 },
+        { "rapport.pdf", "C:\\x\\rapport.pdf", "MZ\x90\0\x03\0\0\0", 8, NULL, 1 },
+        { "lancer.bat", "C:\\x\\lancer.bat", "@echo off", 9, NULL, 1 },
+        { "notes.txt", "C:\\TP\\notes.txt", "Compte rendu", 12, "C:\\x\\notes.js", 1 },
+        { "rapport\xE2\x80\xAE" "fdp.exe", "rapport.txt", "texte", 5, NULL, 1 },
+    };
+    for (size_t i = 0; i < sizeof CAS / sizeof CAS[0]; i++) {
+        paquet(&p, CAS[i].nom, CAS[i].chemin, CAS[i].donnees, CAS[i].lg, CAS[i].unicode);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("\x01Ole10Native", &p, 0, &ole), 0);
+        InfoOle io = examiner_ole(&ole);
+        VERIFIER(io.paquet);
+        VERIFIER_EGAL_ENTIER(io.paquet_executable, CAS[i].executable);
+        VERIFIER(!io.illisible);
+
+        /* Document Word 97-2003, puis objet incorporé dans un docx. */
+        VerdictPiece v = ANALYSER("rapport.doc", ole.donnees, ole.taille, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, CAS[i].executable ? VERDICT_BLOQUE : VERDICT_SUSPECT);
+        VERIFIER(alerte(&l, CAS[i].executable ? "contenu_executable" : "objet_incorpore") != NULL);
+        alertes_liberer(&l);
+        VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/embeddings/oleObject1.bin", &ole,
+                                            &docx), 0);
+        v = ANALYSER("rapport.docx", docx.donnees, docx.taille, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, CAS[i].executable ? VERDICT_BLOQUE : VERDICT_SUSPECT);
+        const AlerteSecu *a = alerte(&l, CAS[i].executable ? "contenu_executable"
+                                                             : "objet_incorpore");
+        VERIFIER(a != NULL);
+        if (a != NULL)
+            VERIFIER_EGAL_ENTIER(a->gravite, CAS[i].executable ? GRAV_HAUTE : GRAV_MOYENNE);
+        alertes_liberer(&l);
+    }
+
+    /* Flux tronqué à chaque longueur : aucune lecture hors du flux, objet toujours signalé. */
+    paquet(&p, "facture.pdf", "C:\\x\\facture.pdf", "MZ\x90\0", 4, "C:\\x\\facture.pdf");
+    Chaine t;
+    chaine_init(&t);
+    for (size_t k = 0; k <= p.taille; k++) {
+        chaine_vider(&t);
+        chaine_ajouter(&t, p.donnees, k);
+        VERIFIER_EGAL_ENTIER(ole_un_flux("\x01Ole10Native", &t, 0, &ole), 0);
+        InfoOle io = examiner_ole(&ole);
+        VERIFIER(io.paquet || io.illisible);
+    }
+    chaine_liberer(&t);
+    chaine_liberer(&p);
+    chaine_liberer(&ole);
+    chaine_liberer(&docx);
+}
+
 static void test_pieces_analyse_macros(void)
 {
     ListeAlertes l;
@@ -2492,6 +2594,7 @@ void suite_pieces(void)
     LANCER(test_pieces_analyse_saines);
     LANCER(test_pieces_analyse_noms_pieges);
     LANCER(test_pieces_analyse_contenu);
+    LANCER(test_pieces_ole_paquet);
     LANCER(test_pieces_analyse_macros);
     LANCER(test_pieces_analyse_bombe);
     LANCER(test_pieces_zip_archive_prefixee);
