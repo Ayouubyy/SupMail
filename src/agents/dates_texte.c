@@ -585,6 +585,24 @@ static int lire_date(const Texte *x, const Jeton *j, const Jeton prec[2], int64_
         }
     }
 
+    if (forme == 0 && c.type == J_NOMBRE && c.chiffres <= 2 && c.valeur >= 1 && c.valeur <= 31
+        && (article || !colle_a_gauche(&c, &prec[0]))) {
+        /* « les 12-13 décembre », « 3–4 décembre » : tiret collé, mois en lettres après le second
+           jour (« 3-4 » seul ou « 3 - 4 décembre » ne sont pas des plages). */
+        Jeton t, e;
+        suivant(x, &c, &t);
+        if (est_tiret(&t) && !t.blanc) {
+            suivant(x, &t, &e);
+            memset(&a, 0, sizeof a);
+            a.jour = (int)c.valeur;
+            if (!e.blanc && lire_jma(x, &e, &b, &fin2) == 1 && plage(&a, &b, aujourdhui, r)) {
+                r->dernier = fin2;
+                r->fin = fin2.fin;
+                return 1;
+            }
+        }
+    }
+
     if (forme != 0) {
         r->jour = jour_deduit(a.jour, a.mois, a.annee, aujourdhui);
         if (r->jour >= 0) {

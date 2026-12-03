@@ -378,6 +378,15 @@ static void test_dates_texte_plage_jours(void)
              minuit(2026, 12, 12), 0, "", "Semaine d'examens");
     /* Plage à l'envers : seule la date complète reste. */
     UNE_DATE("du 5 au 3 décembre", NOV25, minuit(2026, 12, 3), 0, 0, "", "");
+    /* Plage avec un tiret collé (revue p4-dates). */
+    UNE_DATE("Hackathon les 12-13 décembre", JEU3, minuit(2026, 12, 12), minuit(2026, 12, 14), 0, "",
+             "Hackathon");
+    UNE_DATE("Forum les 3\xE2\x80\x93" "4 décembre", JEU3, minuit(2026, 12, 3), minuit(2026, 12, 5), 0,
+             "", "Forum");
+    UNE_DATE("Journées 30-31 décembre 2027", JEU3, minuit(2027, 12, 30), minuit(2028, 1, 1), 0, "",
+             "Journées");
+    /* Tiret entouré de blancs : pas une plage, seule la date complète reste. */
+    UNE_DATE("Groupe 3 - 4 décembre", JEU3, minuit(2026, 12, 4), 0, 0, "", "Groupe 3");
     /* Une plage qui commencerait avant 1970 n'en est pas une : restent deux dates. */
     DateTexte d[NB_MAX];
     size_t nb = extraire(__LINE__, "du 28 décembre au 3 janvier 1970", JEU3, d, NB_MAX);
