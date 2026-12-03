@@ -705,6 +705,95 @@ static void test_prompt_evenements(void)
     arene_liberer(a);
 }
 
+/* ---- Relecture (agent f) ---- */
+
+static void test_prompt_relecture(void)
+{
+    Arene *a = arene_creer(0);
+    PromptEntree e = entree_simple();
+    Prompt ordinaire = construire(a, AGENT_IA_CATEGORIE, &e, "m");
+    VERIFIER(strstr(ordinaire.utilisateur, "Relecture") == NULL);
+
+    /* Agent b : le désaccord est énoncé hors des balises, après l'avis des règles. */
+    e.relecture = 1;
+    e.relecture_categorie = CAT_COURS;
+    Prompt p = construire(a, AGENT_IA_CATEGORIE, &e, "m");
+    const char *attendu =
+        "Avis des r\xC3\xA8gles : EXAMEN (0,72)\n"
+        "Relecture : ta r\xC3\xA9ponse pr\xC3\xA9" "c\xC3\xA9" "dente \xC3\xA9tait COURS, diff\xC3\xA9rente de l'avis "
+        "des r\xC3\xA8gles. Relis l'e-mail : garde ta cat\xC3\xA9gorie si le texte la justifie, sinon "
+        "corrige-la.\n"
+        "\nE-mail \xC3\xA0 classer :\n<email_7f3a9c>\n";
+    VERIFIER(commence_par(p.utilisateur, attendu));
+    VERIFIER(strcmp(p.cle_cache, ordinaire.cle_cache) != 0);
+    /* Catégorie précédente inconnue ou invalide : le désaccord sans la nommer. */
+    e.relecture_categorie = (Categorie)77;
+    p = construire(a, AGENT_IA_CATEGORIE, &e, "m");
+    VERIFIER(strstr(p.utilisateur, "Relecture : ta r\xC3\xA9ponse pr\xC3\xA9" "c\xC3\xA9" "dente diff\xC3\xA8re "
+                                   "de l'avis des r\xC3\xA8gles.") != NULL);
+    VERIFIER(strstr(p.utilisateur, "77") == NULL);
+
+    /* Agent c : les dates lues par l'extracteur à règles, à l'heure de Tunis. */
+    PromptDate dates[PROMPT_RELECTURE_DATES_MAX + 3];
+    memset(dates, 0, sizeof dates);
+    int64_t j3 = temps_jours_depuis_epoque(2026, 12, 3) * 86400;
+    dates[0].debut = j3 + 8 * 3600;                 /* 9 h à Tunis */
+    dates[1].debut = j3 + 2 * 86400 - 3600;         /* le 5, minuit à Tunis */
+    dates[1].journee = 1;
+    dates[2].debut = -4;                            /* ignorée */
+    for (size_t i = 3; i < sizeof dates / sizeof dates[0]; i++)
+        dates[i].debut = j3 + (int64_t)i * 86400 - 3600 + 14 * 3600;
+    PromptEntree c = entree_simple();
+    c.date_envoi = j3 - 2 * 86400;
+    Prompt sans = construire(a, AGENT_IA_EVENEMENTS, &c, "m");
+    c.relecture = 1;
+    c.relecture_categorie = CAT_COURS;              /* sans effet pour l'agent c */
+    c.relecture_dates = dates;
+    c.relecture_nb_dates = 2;
+    p = construire(a, AGENT_IA_EVENEMENTS, &c, "m");
+    const char *attendu_c =
+        "Relecture : ta r\xC3\xA9ponse pr\xC3\xA9" "c\xC3\xA9" "dente donnait des dates qui ne correspondent pas "
+        "\xC3\xA0 celles \xC3\xA9" "crites dans le texte. Dates lues dans le texte : 2026-12-03T09:00, "
+        "2026-12-05. V\xC3\xA9rifie chaque date et r\xC3\xA9ponds de nouveau.\n"
+        "\nE-mail \xC3\xA0 analyser :\n<email_7f3a9c>\n";
+    VERIFIER(strstr(p.utilisateur, attendu_c) != NULL);
+    VERIFIER(strstr(p.utilisateur, "COURS") == NULL);
+    VERIFIER(strcmp(p.cle_cache, sans.cle_cache) != 0);
+    /* Au plus PROMPT_RELECTURE_DATES_MAX dates montrées ; une date hors bornes est sautée. */
+    c.relecture_nb_dates = sizeof dates / sizeof dates[0];
+    p = construire(a, AGENT_IA_EVENEMENTS, &c, "m");
+    char *ligne = entre(a, p.utilisateur, "Dates lues dans le texte : ", ". V\xC3\xA9rifie");
+    VERIFIER(ligne != NULL);
+    if (ligne != NULL)
+        VERIFIER_EGAL_ENTIER(compter(ligne, ", ") + 1, PROMPT_RELECTURE_DATES_MAX);
+    /* Aucune date utilisable : le désaccord sans liste. */
+    c.relecture_dates = dates + 2;
+    c.relecture_nb_dates = 1;
+    p = construire(a, AGENT_IA_EVENEMENTS, &c, "m");
+    VERIFIER(strstr(p.utilisateur, "Relecture : ta r\xC3\xA9ponse pr\xC3\xA9" "c\xC3\xA9" "dente donnait des "
+                                   "dates qui ne correspondent pas \xC3\xA0 celles \xC3\xA9" "crites dans le "
+                                   "texte. V\xC3\xA9rifie") != NULL);
+    VERIFIER(strstr(p.utilisateur, "Dates lues") == NULL);
+    /* Agent b : les dates ne comptent pas. */
+    PromptEntree b = entree_simple();
+    b.relecture = 1;
+    b.relecture_categorie = CAT_COURS;
+    Prompt b1 = construire(a, AGENT_IA_CATEGORIE, &b, "m");
+    b.relecture_dates = dates;
+    b.relecture_nb_dates = 2;
+    Prompt b2 = construire(a, AGENT_IA_CATEGORIE, &b, "m");
+    VERIFIER_EGAL_TEXTE(b1.cle_cache, b2.cle_cache);
+    VERIFIER(strstr(b2.utilisateur, "2026-12-03") == NULL);
+
+    /* Dates NULL avec un nombre : refusé. */
+    c.relecture_dates = NULL;
+    c.relecture_nb_dates = 1;
+    Prompt refus;
+    VERIFIER_EGAL_ENTIER(prompt_construire_source(a, AGENT_IA_EVENEMENTS, &c, "m", source_fixe, &refus),
+                         SM_ERR_ARGUMENT);
+    arene_liberer(a);
+}
+
 /* ---- Clé du cache ---- */
 
 static int hex64(const char *s)
@@ -1120,6 +1209,7 @@ void suite_prompt(void)
     LANCER(test_prompt_avis);
     LANCER(test_prompt_exemples);
     LANCER(test_prompt_evenements);
+    LANCER(test_prompt_relecture);
     LANCER(test_prompt_cle_cache);
     LANCER(test_prompt_schema_categorie);
     LANCER(test_prompt_schema_evenements);

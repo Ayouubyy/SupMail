@@ -14,10 +14,12 @@
  * nouvelle tentative) du générateur cryptographique du système ; s'il ne répond pas, rien n'est
  * construit (SM_ERR_ES). Hors des balises, seulement du texte écrit par SupMail : consignes,
  * avis des règles (« Avis des règles : EXAMEN (0,72) »), catégories choisies des exemples, date
- * d'envoi.
+ * d'envoi, énoncé d'une relecture.
  *   - agent b (catégorie) : les PROMPT_EXEMPLES_MAX dernières corrections (F17), chacune avec son
- *     objet entre balises puis « Catégorie choisie : X » ; l'avis des règles ; l'e-mail ;
- *   - agent c (événements) : la date d'envoi à Tunis (pour « demain », « mardi prochain ») ;
+ *     objet entre balises puis « Catégorie choisie : X » ; l'avis des règles ; en relecture,
+ *     la catégorie de la réponse précédente, en désaccord avec les règles ; l'e-mail ;
+ *   - agent c (événements) : la date d'envoi à Tunis (pour « demain », « mardi prochain ») ; en
+ *     relecture, les dates que l'extracteur à règles a lues dans le texte ;
  *     l'e-mail.
  * L'e-mail ne contient que : l'objet, le domaine de l'expéditeur (jamais l'adresse), les NOMS des
  * pièces jointes (l'entrée n'a pas de champ pour leur contenu, .ics compris), et le texte nettoyé.
@@ -86,6 +88,14 @@ typedef enum { AGENT_IA_CATEGORIE, AGENT_IA_EVENEMENTS } AgentIA;
 /* "categorie" ou "evenements" (nom compté dans la clé du cache) ; NULL pour une autre valeur. */
 const char *prompt_agent_nom(AgentIA agent);
 
+#define PROMPT_RELECTURE_DATES_MAX  10     /* dates énoncées dans une relecture de l'agent c */
+
+/* Une date lue par l'extracteur à règles (dates_texte), énoncée dans une relecture (agent c). */
+typedef struct {
+    int64_t debut;     /* secondes UTC ; <= 0 ou après 9999 : ignorée */
+    int     journee;   /* 1 : date sans heure (écrite AAAA-MM-JJ), sinon AAAA-MM-JJTHH:MM */
+} PromptDate;
+
 /* Une correction de l'étudiant (table corrections), montrée en exemple (F17). */
 typedef struct {
     const char *objet;       /* objet de l'e-mail corrigé (masqué ici quoi qu'il en soit) */
@@ -111,6 +121,15 @@ typedef struct {
                                             seulement : le garde-fou se règle sur la date de
                                             réception (garde_fou_evenements), l'expéditeur
                                             choisissant celle-ci. */
+    /* Relecture (agent f) : nouvelle demande après un désaccord, que SupMail énonce hors des
+     * balises avec ses propres mots, une catégorie et des dates, jamais un texte de l'e-mail.
+     * 0 (entrée remise à zéro) : demande ordinaire. Comptée dans la clé du cache. */
+    int                  relecture;
+    Categorie            relecture_categorie;  /* agent b : catégorie de la réponse précédente
+                                                  (INCONNU ou invalide : non nommée) */
+    const PromptDate    *relecture_dates;      /* agent c : dates du texte selon les règles ; les
+                                                  PROMPT_RELECTURE_DATES_MAX premières valides */
+    size_t               relecture_nb_dates;
 } PromptEntree;
 
 typedef struct {
@@ -131,7 +150,8 @@ typedef int (*SourceAleatoire)(void *tampon, size_t n);
  *   SM_OK ; SM_ERR_ES si le générateur du système ne répond pas (aucun repli : un délimiteur
  *   devinable ne protège rien) ; SM_ERR_LIMITE si PROMPT_TIRAGES_MAX délimiteurs figurent tous
  *   dans le contenu ; SM_ERR_MEMOIRE ; SM_ERR_ARGUMENT (a, e ou out NULL, agent inconnu,
- *   noms_pieces NULL avec nb_pieces > 0, exemples NULL avec nb_exemples > 0).
+ *   noms_pieces NULL avec nb_pieces > 0, exemples NULL avec nb_exemples > 0, relecture_dates
+ *   NULL avec relecture_nb_dates > 0).
  * En cas d'échec, *out est remis à zéro.
  */
 int prompt_construire(Arene *a, AgentIA agent, const PromptEntree *e, const char *modele, Prompt *out);
