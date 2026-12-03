@@ -1,0 +1,64 @@
+/*
+ * pieces.h — pare-feu des pièces jointes (cahier des charges §7.2), couche "pj".
+ *
+ * Pour chaque pièce : type réel par les magic bytes (magic.h), comparé à l'extension du nom ;
+ * nom piégé (extension exécutable, double extension, caractère de direction U+202E…) ;
+ * contenu exécutable ; archives ZIP inspectées par leur répertoire central (zip.h) ; macros
+ * Office (OOXML : vbaProject.bin ; OLE2 : répertoire _VBA_PROJECT / VBA / Macros) ; formats
+ * qu'on ne sait pas ouvrir (entrée chiffrée, RAR, 7z, ISO, gz, CAB, Office protégé).
+ *
+ * Gravités (décisions de la phase 2) : tout ce qui bloque est « haute » (quarantaine) ; une
+ * pièce non inspectable est « moyenne » (à vérifier). Le détail des alertes et la raison ne
+ * contiennent jamais le nom du fichier (donnée personnelle), seulement ses extensions.
+ */
+#ifndef SUPMAIL_PIECES_H
+#define SUPMAIL_PIECES_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "security/rapport.h"
+
+typedef enum { VERDICT_SAIN, VERDICT_SUSPECT, VERDICT_BLOQUE, VERDICT_NON_INSPECTABLE } Verdict;
+
+typedef struct {
+    const char *type_reel;   /* chaîne statique de magic_type_reel() */
+    Verdict     verdict;
+    char        raison[160]; /* courte raison en français, "" si sain */
+} VerdictPiece;
+
+/* "sain", "suspect", "bloque" ou "non_inspectable". */
+const char *verdict_texte(Verdict v);
+
+/* ---- Aides partagées avec zip.c (noms des membres d'archive, conteneurs OLE2). ---- */
+
+#define PIECES_EXT_MAX 24   /* taille des tampons d'extension, NUL compris */
+
+typedef struct {
+    char     ext[PIECES_EXT_MAX];        /* dernière extension, minuscules, "" si aucune */
+    char     ext_avant[PIECES_EXT_MAX];  /* extension précédente ("pdf" dans devoir.pdf.exe) */
+    int      executable;                 /* ext est exécutable ou script (.exe, .js, .scr…) */
+    int      double_extension;           /* ext_avant de document suivie d'une ext exécutable */
+    uint32_t bidi;                       /* premier caractère de direction trouvé (U+202E…), 0 sinon */
+} ExamenNom;
+
+/* Examine les n octets d'un nom (chemin accepté : seul le dernier composant compte). Comme
+ * Windows, ignore les points et espaces de fin (« virus.exe. » est un .exe). */
+void pieces_examiner_nom(const char *nom, size_t n, ExamenNom *ex);
+
+/* Copie ext dans dst (taille >= PIECES_EXT_MAX) en ne gardant que [a-z0-9-] (les autres octets
+ * deviennent '?') : sûr pour un détail d'alerte. */
+void pieces_ext_sure(const char *ext, char *dst);
+
+typedef struct {
+    int macro;     /* entrée _VBA_PROJECT, _VBA_PROJECT_CUR, VBA ou Macros */
+    int chiffre;   /* entrée EncryptedPackage ou EncryptionInfo (Office protégé par mot de passe) */
+} InfoOle;
+
+/* Parcourt le répertoire d'un conteneur OLE2 (CFB). Les secteurs font 512 ou 4096 octets : toute
+ * entrée de répertoire (128 octets) est alignée sur 128 octets dans le fichier. On examine donc
+ * chaque emplacement aligné après l'en-tête, sans suivre la FAT : une entrée lisible par Office
+ * ne peut pas échapper au parcours. */
+void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io);
+
+#endif
