@@ -1127,6 +1127,397 @@ static void test_pieces_zip_robustesse(void)
     chaine_liberer(&c);
 }
 
+/* ---------- analyse d'une pièce (pieces_analyser) ---------- */
+
+static const unsigned char PDF[] = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+static const unsigned char PNG[] = "\x89PNG\r\n\x1A\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0";
+static const unsigned char MZ[] = "MZ\x90\0\x03\0\0\0\x04\0\0\0\xFF\xFF\0\0\xB8\0\0\0";
+
+/* Analyse une copie exacte de d[0..n) ; vérifie que le nom n'apparaît ni dans la raison ni dans
+ * les détails des alertes ajoutées. */
+#define ANALYSER(nom, d, n, l) analyser((nom), (d), (n), (l), __LINE__)
+
+static VerdictPiece analyser(const char *nom, const void *d, size_t n, ListeAlertes *l, int ligne)
+{
+    VerdictPiece v;
+    memset(&v, 0, sizeof v);
+    unsigned char *copie = malloc(n ? n : 1);
+    if (copie == NULL)
+        return v;
+    if (n > 0)
+        memcpy(copie, d, n);
+    size_t avant = l->nb;
+    int r = pieces_analyser(nom, copie, n, &v, l);
+    mt_egal_entier(r, SM_OK, "pieces_analyser", "SM_OK", __FILE__, ligne);
+    free(copie);
+    if (nom != NULL && strlen(nom) >= 4) {
+        mt_verifier(strstr(v.raison, nom) == NULL, "nom absent de la raison", __FILE__, ligne);
+        for (size_t i = avant; i < l->nb; i++) {
+            mt_verifier(strstr(l->liste[i].detail, nom) == NULL, "nom absent du d\xC3\xA9tail",
+                        __FILE__, ligne);
+            mt_egal_texte(l->liste[i].couche, "pj", "couche", "\"pj\"", __FILE__, ligne);
+        }
+    }
+    return v;
+}
+
+static void test_pieces_analyse_saines(void)
+{
+    ListeAlertes l;
+    alertes_init(&l);
+    VerdictPiece v = ANALYSER("cours.pdf", PDF, sizeof PDF - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "pdf");
+    VERIFIER_EGAL_TEXTE(v.raison, "");
+
+    v = ANALYSER("photo.PNG", PNG, sizeof PNG - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "png");
+    /* Une image d'un autre format que son extension reste une image. */
+    v = ANALYSER("photo.jpg", PNG, sizeof PNG - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, NULL, NULL, &c), 0);
+    v = ANALYSER("rapport.docx", c.donnees, c.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "zip");
+
+    const char *propre[] = { "WordDocument", "1Table" };
+    const int types[] = { 2, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(propre, types, 2, &c), 0);
+    v = ANALYSER("td.doc", c.donnees, c.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "ole");
+    chaine_liberer(&c);
+
+    v = ANALYSER("notes.txt", TEXTE, LG_TEXTE, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    v = ANALYSER("invitation.ics", "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", 32, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "ics");
+    v = ANALYSER("page.html", "<p>Bonjour</p>", 14, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    v = ANALYSER(NULL, PDF, sizeof PDF - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    v = ANALYSER("sans_extension", PDF, sizeof PDF - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    /* Fichier vide : rien à comparer. */
+    v = ANALYSER("vide.pdf", "", 0, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "inconnu");
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+}
+
+static void test_pieces_analyse_noms_pieges(void)
+{
+    ListeAlertes l;
+    alertes_init(&l);
+    VerdictPiece v = ANALYSER("devoir.pdf.exe", MZ, sizeof MZ - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "exe");
+    const AlerteSecu *a = alerte(&l, "double_extension");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+        VERIFIER_EGAL_TEXTE(v.raison, a->detail);
+        VERIFIER(strstr(a->detail, ".pdf.exe") != NULL);
+    }
+    alertes_liberer(&l);
+
+    /* « rapport<U+202E>fdp.exe » s'affiche « rapportexe.pdf ». */
+    v = ANALYSER("rapport\xE2\x80\xAE" "fdp.exe", MZ, sizeof MZ - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "nom_bidi") != NULL);
+    VERIFIER(alerte(&l, "extension_executable") != NULL);
+    alertes_liberer(&l);
+
+    /* Caractère de direction dans un nom de document : bloqué aussi. */
+    v = ANALYSER("devoir\xE2\x80\xAE" "txt.pdf", PDF, sizeof PDF - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "nom_bidi") != NULL);
+    alertes_liberer(&l);
+
+    const char *executables[] = { "script.js", "macro.vbs", "lancer.bat", "ecran.scr", "a.exe",
+                                  "installer.msi", "raccourci.lnk", "outil.ps1", "page.hta" };
+    for (size_t i = 0; i < sizeof executables / sizeof executables[0]; i++) {
+        v = ANALYSER(executables[i], TEXTE, LG_TEXTE, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+        VERIFIER(alerte(&l, "extension_executable") != NULL);
+        alertes_liberer(&l);
+    }
+    alertes_liberer(&l);
+}
+
+static void test_pieces_analyse_contenu(void)
+{
+    ListeAlertes l;
+    alertes_init(&l);
+    /* Faux PDF : un exécutable sous l'extension .pdf. */
+    VerdictPiece v = ANALYSER("cours.pdf", MZ, sizeof MZ - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "exe");
+    const AlerteSecu *a = alerte(&l, "contenu_executable");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+    alertes_liberer(&l);
+
+    /* Exécutable sans extension, ELF. */
+    v = ANALYSER("programme", MZ, sizeof MZ - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "contenu_executable") != NULL);
+    alertes_liberer(&l);
+    v = ANALYSER("lisezmoi.txt", "\x7F" "ELF\x02\x01\x01\0", 8, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    alertes_liberer(&l);
+
+    /* Extension et contenu qui ne correspondent pas. */
+    v = ANALYSER("cours.pdf", PNG, sizeof PNG - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    a = alerte(&l, "type_incoherent");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+        VERIFIER(strstr(a->detail, "pdf") != NULL && strstr(a->detail, "png") != NULL);
+    }
+    alertes_liberer(&l);
+    unsigned char alea[256];
+    remplir_alea(alea, sizeof alea, 5);
+    v = ANALYSER("photo.jpg", alea, sizeof alea, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "type_incoherent") != NULL);
+    alertes_liberer(&l);
+    v = ANALYSER("rapport.docx", PDF, sizeof PDF - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    alertes_liberer(&l);
+    v = ANALYSER("notes.txt", PDF, sizeof PDF - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    alertes_liberer(&l);
+}
+
+static void test_pieces_analyse_macros(void)
+{
+    ListeAlertes l;
+    alertes_init(&l);
+    Chaine ole, docx;
+    chaine_init(&ole);
+    chaine_init(&docx);
+
+    /* Document Word avec macro (§13) : docm et doc. */
+    const char *vba[] = { "VBA", "_VBA_PROJECT", "dir" };
+    const int types_vba[] = { 1, 2, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(vba, types_vba, 3, &ole), 0);
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, "word/vbaProject.bin", &ole, &docx), 0);
+    VerdictPiece v = ANALYSER("cours.docx", docx.donnees, docx.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "macro_office") != NULL);
+    alertes_liberer(&l);
+
+    const char *doc[] = { "WordDocument", "Macros", "VBA", "_VBA_PROJECT" };
+    const int types_doc[] = { 2, 1, 1, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(doc, types_doc, 4, &ole), 0);
+    v = ANALYSER("td.doc", ole.donnees, ole.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "ole");
+    const AlerteSecu *a = alerte(&l, "macro_office");
+    VERIFIER(a != NULL);
+    if (a != NULL)
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+    alertes_liberer(&l);
+    chaine_liberer(&ole);
+    chaine_liberer(&docx);
+}
+
+static void test_pieces_analyse_bombe(void)
+{
+    static unsigned char brut[1000];
+    memset(brut, 'x', sizeof brut);
+    MtEntreeZip e = mt_zip_entree("donnees.bin", brut, sizeof brut);
+    e.brut = 1;
+    e.usize = 1200000;
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    VerdictPiece v = ANALYSER("cours.zip", c.donnees, c.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER_EGAL_TEXTE(v.type_reel, "zip");
+    VERIFIER_EGAL_TEXTE(v.raison, "archive ZIP 1 200 pour 1");
+    alertes_liberer(&l);
+
+    /* Archive mal formée : bloquée aussi (on échoue fermé). */
+    v = ANALYSER("cours.zip", c.donnees, c.taille - 1, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    VERIFIER(alerte(&l, "zip_malforme") != NULL);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+}
+
+static void test_pieces_analyse_non_inspectables(void)
+{
+    ListeAlertes l;
+    alertes_init(&l);
+    struct { const char *nom; const char *contenu; size_t n; const char *type; } cas[] = {
+        { "cours.rar", "Rar!\x1A\x07\x01\0\x33\x92", 10, "rar" },
+        { "cours.7z", "7z\xBC\xAF\x27\x1C\0\x04", 8, "7z" },
+        { "cours.gz", "\x1F\x8B\x08\0\0\0\0\0", 8, "gz" },
+        { "cours.cab", "MSCF\0\0\0\0\x10\0\0\0", 12, "cab" },
+        { "winmail.dat", "\x78\x9F\x3E\x22\x01\0\x01\x90\x08", 9, "inconnu" },
+        { "disque.img", "\0\0\0\0\0\0\0\0", 8, "inconnu" },
+        { "archive.tar.xz", "\xFD" "7zXZ\0\0\x04\xE6", 8, "inconnu" },
+    };
+    for (size_t i = 0; i < sizeof cas / sizeof cas[0]; i++) {
+        VerdictPiece v = ANALYSER(cas[i].nom, cas[i].contenu, cas[i].n, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+        VERIFIER_EGAL_TEXTE(v.type_reel, cas[i].type);
+        const AlerteSecu *a = alerte(&l, "non_inspectable");
+        VERIFIER(a != NULL);
+        if (a != NULL)
+            VERIFIER_EGAL_ENTIER(a->gravite, GRAV_MOYENNE);
+        VERIFIER(v.raison[0] != '\0');
+        alertes_liberer(&l);
+    }
+
+    /* Image ISO. */
+    size_t n = 0x8000 + 2048;
+    unsigned char *iso = calloc(1, n);
+    VERIFIER(iso != NULL);
+    if (iso != NULL) {
+        memcpy(iso + 0x8001, "CD001", 5);
+        VerdictPiece v = ANALYSER("logiciel.iso", iso, n, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+        alertes_liberer(&l);
+        free(iso);
+    }
+
+    /* Archive tar (ustar). */
+    unsigned char tar[1024];
+    memset(tar, 0, sizeof tar);
+    memcpy(tar, "devoir.txt", 10);
+    memcpy(tar + 257, "ustar\0" "00", 8);
+    VerdictPiece v = ANALYSER("rendu.tar", tar, sizeof tar, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    alertes_liberer(&l);
+
+    /* docx protégé par mot de passe (conteneur OLE2 avec EncryptedPackage). */
+    Chaine c;
+    chaine_init(&c);
+    const char *chiffre[] = { "EncryptionInfo", "EncryptedPackage" };
+    const int types[] = { 2, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(chiffre, types, 2, &c), 0);
+    v = ANALYSER("note.docx", c.donnees, c.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    VERIFIER(alerte(&l, "type_incoherent") == NULL);
+    alertes_liberer(&l);
+
+    /* Élément Outlook avec pièces jointes. */
+    const char *msg[] = { "__substg1.0_0037001F", "__attach_version1.0_#00000000" };
+    const int types_msg[] = { 2, 1 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(msg, types_msg, 2, &c), 0);
+    v = ANALYSER("transfert.msg", c.donnees, c.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    alertes_liberer(&l);
+
+    /* ZIP dont une entrée est chiffrée. */
+    unsigned char alea[64];
+    remplir_alea(alea, sizeof alea, 9);
+    MtEntreeZip e = mt_zip_entree("sujet.pdf", alea, sizeof alea);
+    e.brut = 1;
+    e.drapeaux = 1;
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &c), 0);
+    v = ANALYSER("sujet.zip", c.donnees, c.taille, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    VERIFIER(alerte(&l, "zip_chiffre") != NULL);
+    alertes_liberer(&l);
+
+    /* Non inspectable, mais un nom exécutable reste bloqué. */
+    v = ANALYSER("setup.exe", "Rar!\x1A\x07\x01\0", 8, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    alertes_liberer(&l);
+    chaine_liberer(&c);
+}
+
+static void test_pieces_analyse_budget_et_arguments(void)
+{
+    Chaine c;
+    chaine_init(&c);
+    MtEntreeZip e = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&e, 1, NULL, &c), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    VerdictPiece v;
+
+    /* Budget partagé par les pièces d'un e-mail. */
+    BudgetZip b;
+    zip_budget_init(&b);
+    VERIFIER_EGAL_ENTIER(pieces_analyser_budget("a.zip", (const unsigned char *)c.donnees, c.taille,
+                                                &b, &v, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_ENTIER(b.octets, ZIP_BUDGET_OCTETS - LG_TEXTE);
+    b.octets = 10;
+    VERIFIER_EGAL_ENTIER(pieces_analyser_budget("b.zip", (const unsigned char *)c.donnees, c.taille,
+                                                &b, &v, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    alertes_liberer(&l);
+
+    VERIFIER_EGAL_ENTIER(pieces_analyser("a.zip", (const unsigned char *)c.donnees, c.taille, NULL,
+                                         &l), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(pieces_analyser("a.zip", (const unsigned char *)c.donnees, c.taille, &v,
+                                         NULL), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(pieces_analyser("a.zip", NULL, 10, &v, &l), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(pieces_analyser_budget("a.zip", (const unsigned char *)c.donnees, c.taille,
+                                                NULL, &v, &l), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(pieces_analyser("vide.txt", NULL, 0, &v, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_SAIN);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    chaine_liberer(&c);
+
+    VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_SAIN), "sain");
+    VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_SUSPECT), "suspect");
+    VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_BLOQUE), "bloque");
+    VERIFIER_EGAL_TEXTE(verdict_texte(VERDICT_NON_INSPECTABLE), "non_inspectable");
+}
+
+static void test_pieces_analyse_robustesse(void)
+{
+    /* Chaque préfixe d'un docx et d'un conteneur OLE2, sous plusieurs noms : aucun plantage, et
+     * jamais « sain » pour un docx tronqué. */
+    Chaine docx, ole;
+    chaine_init(&docx);
+    chaine_init(&ole);
+    VERIFIER_EGAL_ENTIER(fabriquer_docx(TYPES_DOCX, NULL, NULL, &docx), 0);
+    const char *vba[] = { "WordDocument", "VBA", "_VBA_PROJECT" };
+    const int types[] = { 2, 1, 2 };
+    VERIFIER_EGAL_ENTIER(mt_ole_fabriquer(vba, types, 3, &ole), 0);
+    ListeAlertes l;
+    alertes_init(&l);
+    VerdictPiece v;
+    int docx_tronque_sain = 0;
+    for (size_t n = 0; n < docx.taille; n++) {
+        unsigned char *copie = malloc(n ? n : 1);
+        memcpy(copie, docx.donnees, n);
+        pieces_analyser("rapport.docx", copie, n, &v, &l);
+        if (n > 0 && v.verdict == VERDICT_SAIN)
+            docx_tronque_sain = 1;
+        alertes_liberer(&l);
+        free(copie);
+    }
+    VERIFIER(!docx_tronque_sain);
+    for (size_t n = 0; n <= ole.taille; n++) {
+        unsigned char *copie = malloc(n ? n : 1);
+        memcpy(copie, ole.donnees, n);
+        pieces_analyser("td.doc", copie, n, &v, &l);
+        alertes_liberer(&l);
+        free(copie);
+    }
+    chaine_liberer(&docx);
+    chaine_liberer(&ole);
+}
+
 void suite_pieces(void)
 {
     LANCER(test_pieces_magic_signatures);
@@ -1160,4 +1551,12 @@ void suite_pieces(void)
     LANCER(test_pieces_zip_non_inspectable);
     LANCER(test_pieces_zip_budget);
     LANCER(test_pieces_zip_robustesse);
+    LANCER(test_pieces_analyse_saines);
+    LANCER(test_pieces_analyse_noms_pieges);
+    LANCER(test_pieces_analyse_contenu);
+    LANCER(test_pieces_analyse_macros);
+    LANCER(test_pieces_analyse_bombe);
+    LANCER(test_pieces_analyse_non_inspectables);
+    LANCER(test_pieces_analyse_budget_et_arguments);
+    LANCER(test_pieces_analyse_robustesse);
 }

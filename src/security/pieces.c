@@ -1,6 +1,11 @@
 /* pieces.c — pare-feu des pièces jointes (voir pieces.h). */
 #include "security/pieces.h"
+#include "security/magic.h"
+#include "util/erreurs.h"
+#include "util/format.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 /* ---------- Listes d'extensions ---------- */
@@ -206,4 +211,199 @@ const char *pieces_archive_autre(const unsigned char *d, size_t n)
     if (commence_par(d, n, "\x78\x9F\x3E\x22", 4))
         return "tnef";
     return NULL;
+}
+
+/* ---------- Analyse d'une pièce ---------- */
+
+/* Type réel attendu pour une extension : liste de types de magic_type_reel() séparés par des
+ * virgules. Une extension absente de la table n'a pas d'attente (on ne sait pas lire son type).
+ * Tolérances voulues : une image d'un autre format reste une image ; un OOXML protégé par mot de
+ * passe est un conteneur OLE2 ; Word et Excel ouvrent aussi du RTF, du HTML ou du CSV nommés
+ * .doc / .xls (exports courants des applications web). */
+#define IMAGES "png,jpeg,gif,bmp"
+#define OOXML  "zip,ole"
+
+static const struct {
+    const char *ext;
+    const char *types;
+} ATTENDUS[] = {
+    { "pdf", "pdf" },
+    { "png", IMAGES }, { "jpg", IMAGES }, { "jpeg", IMAGES }, { "jpe", IMAGES },
+    { "jfif", IMAGES }, { "gif", IMAGES }, { "bmp", IMAGES },
+    { "zip", "zip" },
+    { "docx", OOXML }, { "docm", OOXML }, { "dotx", OOXML }, { "dotm", OOXML },
+    { "xlsx", OOXML }, { "xlsm", OOXML }, { "xltx", OOXML }, { "xltm", OOXML }, { "xlsb", OOXML },
+    { "pptx", OOXML }, { "pptm", OOXML }, { "potx", OOXML }, { "ppsx", OOXML }, { "ppsm", OOXML },
+    { "odt", "zip" }, { "ods", "zip" }, { "odp", "zip" }, { "odg", "zip" }, { "epub", "zip" },
+    { "doc", "ole,rtf,zip,html" }, { "dot", "ole,rtf,zip,html" },
+    { "xls", "ole,zip,html,texte" }, { "xlt", "ole,zip,html,texte" },
+    { "ppt", "ole,zip" }, { "pps", "ole,zip" }, { "pot", "ole,zip" },
+    { "msg", "ole" },
+    { "rtf", "rtf" },
+    { "ics", "ics" },
+    { "htm", "html,texte" }, { "html", "html,texte" },
+    { "txt", "texte,html,ics" }, { "csv", "texte" }, { "xml", "texte,html" },
+    { "json", "texte" }, { "svg", "texte,html" },
+    { "rar", "rar" }, { "7z", "7z" }, { "gz", "gz" }, { "tgz", "gz" }, { "iso", "iso" },
+    { "cab", "cab" },
+};
+
+/* Archives et images disque qu'on ne sait pas ouvrir, reconnues à leur extension quand leur
+ * contenu ne l'a pas été (Windows monte .img et .vhd d'un double clic). */
+static const char *const EXT_NON_INSPECTABLES[] = {
+    "rar", "7z", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tar", "lz", "lzh", "lha",
+    "arj", "ace", "z", "cab", "iso", "img", "vhd", "vhdx",
+};
+
+/* type figure-t-il dans la liste « a,b,c » ? */
+static int type_dans(const char *type, const char *liste)
+{
+    size_t m = strlen(type);
+    for (const char *p = liste; *p != '\0';) {
+        const char *fin = strchr(p, ',');
+        size_t lg = fin != NULL ? (size_t)(fin - p) : strlen(p);
+        if (lg == m && memcmp(p, type, m) == 0)
+            return 1;
+        if (fin == NULL)
+            break;
+        p = fin + 1;
+    }
+    return 0;
+}
+
+/* Le contenu de type « type » est-il attendu sous l'extension ext ? */
+static int type_compatible(const char *ext, const char *type)
+{
+    for (size_t i = 0; i < NB(ATTENDUS); i++)
+        if (strcmp(ext, ATTENDUS[i].ext) == 0)
+            return type_dans(type, ATTENDUS[i].types);
+    return 1;
+}
+
+typedef struct {
+    ListeAlertes *alertes;
+    int           code;
+} Analyse;
+
+static void ajouter(Analyse *an, const char *regle, Gravite g, const char *fmt, ...)
+    SM_FORMAT_PRINTF(4, 5);
+
+/* Alerte de la couche "pj" ; regle est une chaîne statique. */
+static void ajouter(Analyse *an, const char *regle, Gravite g, const char *fmt, ...)
+{
+    char detail[sizeof(((AlerteSecu *)0)->detail)];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(detail, sizeof detail, fmt, args);
+    va_end(args);
+    if (alertes_ajouter(an->alertes, "pj", regle, g, "%s", detail) != SM_OK)
+        an->code = SM_ERR_MEMOIRE;
+}
+
+int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, BudgetZip *budget,
+                           VerdictPiece *v, ListeAlertes *alertes)
+{
+    if (v == NULL || alertes == NULL || budget == NULL || (d == NULL && n > 0))
+        return SM_ERR_ARGUMENT;
+    const char *type = magic_type_reel(d, n);
+    v->type_reel = type;
+    v->verdict = VERDICT_SAIN;
+    v->raison[0] = '\0';
+    Analyse an = { alertes, SM_OK };
+    size_t debut = alertes->nb;
+
+    /* Le nom. */
+    ExamenNom ex;
+    pieces_examiner_nom(nom, nom != NULL ? strlen(nom) : 0, &ex);
+    char ext[PIECES_EXT_MAX], ext_avant[PIECES_EXT_MAX];
+    pieces_ext_sure(ex.ext, ext);
+    pieces_ext_sure(ex.ext_avant, ext_avant);
+    if (ex.bidi != 0)
+        ajouter(&an, "nom_bidi", GRAV_HAUTE, "nom de pi\xC3\xA8" "ce avec caract\xC3\xA8re de "
+                "direction U+%04X", (unsigned)ex.bidi);
+    if (ex.double_extension)
+        ajouter(&an, "double_extension", GRAV_HAUTE, "double extension .%s.%s", ext_avant, ext);
+    else if (ex.executable)
+        ajouter(&an, "extension_executable", GRAV_HAUTE, "pi\xC3\xA8" "ce ex\xC3\xA9" "cutable .%s",
+                ext);
+
+    /* Le contenu, comparé à l'extension (inutile si l'extension est déjà bloquée). */
+    int contenu_executable = strcmp(type, "exe") == 0 || strcmp(type, "elf") == 0;
+    if (!ex.executable && contenu_executable) {
+        if (ext[0] != '\0')
+            ajouter(&an, "contenu_executable", GRAV_HAUTE, "contenu ex\xC3\xA9" "cutable (%s) sous "
+                    "l'extension .%s", type, ext);
+        else
+            ajouter(&an, "contenu_executable", GRAV_HAUTE, "contenu ex\xC3\xA9" "cutable (%s)", type);
+    } else if (!ex.executable && n > 0 && !type_compatible(ex.ext, type)) {
+        ajouter(&an, "type_incoherent", GRAV_HAUTE, "extension .%s mais contenu %s", ext,
+                strcmp(type, "inconnu") == 0 ? "non reconnu" : type);
+    }
+
+    /* Conteneurs. */
+    int non_inspectable = 0;
+    const char *autre = NULL;
+    if (strcmp(type, "zip") == 0) {
+        InfoZip info;
+        int r = zip_inspecter_budget(d, n, 1, budget, &info, alertes);
+        if (r == SM_ERR_MEMOIRE)
+            an.code = SM_ERR_MEMOIRE;
+        non_inspectable = 1;   /* l'extension d'archive ne compte plus : le contenu a été lu */
+    } else if (strcmp(type, "ole") == 0) {
+        InfoOle io;
+        pieces_ole_examiner(d, n, &io);
+        if (io.macro)
+            ajouter(&an, "macro_office", GRAV_HAUTE, "macro Office (projet VBA)");
+        if (io.chiffre) {
+            ajouter(&an, "non_inspectable", GRAV_MOYENNE, "document Office prot\xC3\xA9g\xC3\xA9 "
+                    "par mot de passe, non inspectable");
+            non_inspectable = 1;
+        }
+        if (io.pieces_msg) {
+            ajouter(&an, "non_inspectable", GRAV_MOYENNE, "\xC3\xA9l\xC3\xA9ment Outlook dont les "
+                    "pi\xC3\xA8" "ces jointes ne sont pas inspect\xC3\xA9" "es");
+            non_inspectable = 1;
+        }
+    } else if (strcmp(type, "rar") == 0 || strcmp(type, "7z") == 0 || strcmp(type, "gz") == 0
+               || strcmp(type, "iso") == 0 || strcmp(type, "cab") == 0) {
+        ajouter(&an, "non_inspectable", GRAV_MOYENNE, "archive %s non inspectable", type);
+        non_inspectable = 1;
+    } else if ((strcmp(type, "inconnu") == 0 || strcmp(type, "texte") == 0)
+               && (autre = pieces_archive_autre(d, n)) != NULL) {
+        if (strcmp(autre, "tnef") == 0)
+            ajouter(&an, "non_inspectable", GRAV_MOYENNE, "conteneur TNEF d'Outlook non "
+                    "inspectable");
+        else
+            ajouter(&an, "non_inspectable", GRAV_MOYENNE, "archive %s non inspectable", autre);
+        non_inspectable = 1;
+    }
+    if (!non_inspectable && dans_liste(ex.ext, EXT_NON_INSPECTABLES, NB(EXT_NON_INSPECTABLES)))
+        ajouter(&an, "non_inspectable", GRAV_MOYENNE, "archive ou image disque .%s non "
+                "inspectable", ext);
+
+    /* Verdict : la plus grave des alertes ajoutées pour cette pièce. */
+    const AlerteSecu *pire = NULL;
+    for (size_t i = debut; i < alertes->nb; i++)
+        if (pire == NULL || alertes->liste[i].gravite > pire->gravite)
+            pire = &alertes->liste[i];
+    if (pire != NULL) {
+        v->verdict = pire->gravite == GRAV_HAUTE     ? VERDICT_BLOQUE
+                   : pire->gravite == GRAV_MOYENNE   ? VERDICT_NON_INSPECTABLE
+                                                     : VERDICT_SUSPECT;
+        snprintf(v->raison, sizeof v->raison, "%s", pire->detail);
+    }
+    if (an.code == SM_ERR_MEMOIRE) {
+        v->verdict = VERDICT_BLOQUE;
+        if (v->raison[0] == '\0')
+            snprintf(v->raison, sizeof v->raison, "analyse impossible (m\xC3\xA9moire insuffisante)");
+    }
+    return an.code;
+}
+
+int pieces_analyser(const char *nom, const unsigned char *d, size_t n, VerdictPiece *v,
+                    ListeAlertes *alertes)
+{
+    BudgetZip b;
+    zip_budget_init(&b);
+    return pieces_analyser_budget(nom, d, n, &b, v, alertes);
 }

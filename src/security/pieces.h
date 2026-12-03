@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "security/rapport.h"
+#include "security/zip.h"
 
 typedef enum { VERDICT_SAIN, VERDICT_SUSPECT, VERDICT_BLOQUE, VERDICT_NON_INSPECTABLE } Verdict;
 
@@ -29,6 +30,24 @@ typedef struct {
 
 /* "sain", "suspect", "bloque" ou "non_inspectable". */
 const char *verdict_texte(Verdict v);
+
+/*
+ * Analyse une pièce : nom (UTF-8, peut être NULL) et ses n octets décodés. Remplit *v et ajoute
+ * les alertes de la couche "pj". Verdict : une alerte haute → bloque ; sinon une alerte moyenne
+ * (pièce non inspectable) → non_inspectable ; sinon une autre alerte → suspect ; sinon sain. La
+ * raison est le détail de la première alerte la plus grave.
+ * Renvoie SM_OK (archive rejetée comprise : c'est un verdict, pas une erreur), SM_ERR_ARGUMENT,
+ * ou SM_ERR_MEMOIRE (alors *v vaut bloque : on échoue fermé).
+ * Budget de décompression propre à cette pièce (zip_budget_init).
+ */
+int pieces_analyser(const char *nom, const unsigned char *d, size_t n, VerdictPiece *v,
+                    ListeAlertes *alertes);
+
+/* Comme pieces_analyser, avec le budget partagé par toutes les pièces d'un e-mail : l'appelant
+ * l'initialise une fois (zip_budget_init) et le passe à chaque pièce. Budget épuisé : ce qui
+ * reste à décompresser est « non inspectable ». */
+int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, BudgetZip *budget,
+                           VerdictPiece *v, ListeAlertes *alertes);
 
 /* ---- Aides partagées avec zip.c (noms des membres d'archive, conteneurs OLE2). ---- */
 
