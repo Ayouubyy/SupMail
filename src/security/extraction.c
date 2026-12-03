@@ -1,11 +1,14 @@
 /* extraction.c — pare-feu d'extraction (voir extraction.h). */
 #include "security/extraction.h"
+#include "mime/html_texte.h"
 #include "util/chaine.h"
 #include "util/erreurs.h"
 #include "util/utf8.h"
 
 #include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -896,4 +899,1958 @@ const char *extraction_formule_injection(const char *texte)
 {
     int echec = 0;
     return formule_dans(texte, &echec);
+}
+
+/* ======================================================================================== */
+/* CSS : valeurs                                                                            */
+/* ======================================================================================== */
+
+#define NON_DEFINI (-1)
+
+#define COULEUR_ABSENTE      (-1)   /* non définie (ou illisible) : héritée */
+#define COULEUR_TRANSPARENTE (-2)
+#define COULEUR_INCONNUE     (-3)   /* fond d'image ou dégradé : rien à comparer */
+
+#define TAILLE_PX      1
+#define TAILLE_FACTEUR 2
+
+#define SEUIL_POLICE_PX    2.0      /* police plus petite : texte caché */
+#define SEUIL_OPACITE      0.1
+#define SEUIL_HORS_ECRAN (-500.0)   /* px : text-indent, left, top */
+#define ECART_COULEUR      16       /* écart maximal par composante pour « même couleur » */
+
+/* Style déclaré (règles et attribut style) : NON_DEFINI = pas de déclaration. */
+typedef struct {
+    signed char display_none;
+    signed char visibilite_cachee;
+    signed char mso_cache;
+    signed char opacite_nulle;
+    signed char hauteur_nulle, hauteur_max_nulle, largeur_nulle, largeur_max_nulle;
+    signed char debordement_cache;
+    signed char retrait_hors_ecran;           /* text-indent */
+    signed char gauche_hors_ecran, haut_hors_ecran;
+    signed char positionne;                   /* position absolute, fixed ou relative */
+    signed char taille_type;                  /* NON_DEFINI, TAILLE_PX, TAILLE_FACTEUR */
+    double      taille;
+    int32_t     couleur;
+    int32_t     fond;
+} Style;
+
+static void style_vide(Style *s)
+{
+    s->display_none = s->visibilite_cachee = s->mso_cache = s->opacite_nulle = NON_DEFINI;
+    s->hauteur_nulle = s->hauteur_max_nulle = s->largeur_nulle = s->largeur_max_nulle = NON_DEFINI;
+    s->debordement_cache = s->retrait_hors_ecran = NON_DEFINI;
+    s->gauche_hors_ecran = s->haut_hors_ecran = s->positionne = s->taille_type = NON_DEFINI;
+    s->taille = 0;
+    s->couleur = s->fond = COULEUR_ABSENTE;
+}
+
+static void style_fusionner(Style *d, const Style *s)
+{
+#define FUSION(champ) if (s->champ != NON_DEFINI) d->champ = s->champ
+    FUSION(display_none); FUSION(visibilite_cachee); FUSION(mso_cache); FUSION(opacite_nulle);
+    FUSION(hauteur_nulle); FUSION(hauteur_max_nulle); FUSION(largeur_nulle); FUSION(largeur_max_nulle);
+    FUSION(debordement_cache); FUSION(retrait_hors_ecran); FUSION(gauche_hors_ecran);
+    FUSION(haut_hors_ecran); FUSION(positionne);
+#undef FUSION
+    if (s->taille_type != NON_DEFINI) {
+        d->taille_type = s->taille_type;
+        d->taille = s->taille;
+    }
+    if (s->couleur != COULEUR_ABSENTE)
+        d->couleur = s->couleur;
+    if (s->fond != COULEUR_ABSENTE)
+        d->fond = s->fond;
+}
+
+static int style_utile(const Style *s)
+{
+    return s->display_none != NON_DEFINI || s->visibilite_cachee != NON_DEFINI
+        || s->mso_cache != NON_DEFINI || s->opacite_nulle != NON_DEFINI
+        || s->hauteur_nulle != NON_DEFINI || s->hauteur_max_nulle != NON_DEFINI
+        || s->largeur_nulle != NON_DEFINI || s->largeur_max_nulle != NON_DEFINI
+        || s->debordement_cache != NON_DEFINI || s->retrait_hors_ecran != NON_DEFINI
+        || s->gauche_hors_ecran != NON_DEFINI || s->haut_hors_ecran != NON_DEFINI
+        || s->positionne != NON_DEFINI || s->taille_type != NON_DEFINI
+        || s->couleur != COULEUR_ABSENTE || s->fond != COULEUR_ABSENTE;
+}
+
+static int est_blanc_ascii(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+/* Retire les blancs autour de v[0..*n). */
+static const char *rogner(const char *v, size_t *n)
+{
+    while (*n > 0 && est_blanc_ascii(v[0])) {
+        v++;
+        (*n)--;
+    }
+    while (*n > 0 && est_blanc_ascii(v[*n - 1]))
+        (*n)--;
+    return v;
+}
+
+static int egal(const char *v, size_t n, const char *mot)
+{
+    return strlen(mot) == n && memcmp(v, mot, n) == 0;
+}
+
+/* Nombre décimal en v[*i] (signe, chiffres, point) ; borné pour ne jamais déborder. */
+static int lire_nombre(const char *v, size_t n, size_t *i, double *x)
+{
+    size_t k = *i;
+    double signe = 1, val = 0, echelle = 1;
+    int chiffres = 0;
+    if (k < n && (v[k] == '+' || v[k] == '-')) {
+        signe = v[k] == '-' ? -1 : 1;
+        k++;
+    }
+    while (k < n && v[k] >= '0' && v[k] <= '9') {
+        if (val < 1e9)
+            val = val * 10 + (v[k] - '0');
+        chiffres++;
+        k++;
+    }
+    if (k < n && v[k] == '.') {
+        k++;
+        while (k < n && v[k] >= '0' && v[k] <= '9') {
+            echelle /= 10;
+            if (echelle > 1e-9)
+                val += (v[k] - '0') * echelle;
+            chiffres++;
+            k++;
+        }
+    }
+    if (chiffres == 0)
+        return 0;
+    *i = k;
+    *x = signe * val;
+    return 1;
+}
+
+/* Longueur CSS (« 12px », « 0 », « 1.5em », « 80% »). *px : valeur absolue (em et rem
+ * comptés à 16 px) ; *facteur : valeur relative au parent pour em, ex, ch et %, sinon 0.
+ * Renvoie 1 si c'est une longueur (un nombre sans unité n'en est une que s'il est nul). */
+static int lire_longueur(const char *v, size_t n, double *px, double *facteur)
+{
+    v = rogner(v, &n);
+    size_t i = 0;
+    double x;
+    if (!lire_nombre(v, n, &i, &x))
+        return 0;
+    const char *u = v + i;
+    size_t lu = n - i;
+    static const struct { const char *unite; double px; double facteur; } UNITES[] = {
+        { "px", 1, 0 }, { "pt", 4.0 / 3, 0 }, { "pc", 16, 0 }, { "in", 96, 0 }, { "cm", 37.8, 0 },
+        { "mm", 3.78, 0 }, { "q", 0.945, 0 }, { "rem", 16, 0 }, { "em", 16, 1 }, { "%", 0.16, 0.01 },
+        { "ex", 8, 0.5 }, { "ch", 8, 0.5 }, { "vw", 10, 0 }, { "vh", 10, 0 },
+    };
+    if (lu == 0) {
+        if (x != 0)
+            return 0;
+        *px = 0;
+        *facteur = 0;
+        return 1;
+    }
+    for (size_t k = 0; k < sizeof UNITES / sizeof UNITES[0]; k++)
+        if (egal(u, lu, UNITES[k].unite)) {
+            *px = x * UNITES[k].px;
+            *facteur = x * UNITES[k].facteur;
+            return 1;
+        }
+    return 0;
+}
+
+/* Taille de police (mot-clé ou longueur) → style. Renvoie 1 si reconnue. */
+static int lire_taille_police(const char *v, size_t n, Style *s)
+{
+    static const struct { const char *mot; double px; } MOTS[] = {
+        { "xx-small", 9 }, { "x-small", 10 }, { "small", 13 }, { "medium", 16 }, { "large", 18 },
+        { "x-large", 24 }, { "xx-large", 32 }, { "xxx-large", 48 },
+    };
+    v = rogner(v, &n);
+    for (size_t k = 0; k < sizeof MOTS / sizeof MOTS[0]; k++)
+        if (egal(v, n, MOTS[k].mot)) {
+            s->taille_type = TAILLE_PX;
+            s->taille = MOTS[k].px;
+            return 1;
+        }
+    if (egal(v, n, "smaller") || egal(v, n, "larger")) {
+        s->taille_type = TAILLE_FACTEUR;
+        s->taille = v[0] == 's' ? 0.83 : 1.2;
+        return 1;
+    }
+    double px, facteur;
+    if (!lire_longueur(v, n, &px, &facteur))
+        return 0;
+    if (facteur != 0) {
+        s->taille_type = TAILLE_FACTEUR;
+        s->taille = facteur < 0 ? 0 : facteur;
+    } else {
+        s->taille_type = TAILLE_PX;
+        s->taille = px < 0 ? 0 : px;
+    }
+    return 1;
+}
+
+/* Raccourci font : la taille est le premier mot qui en est une (« bold 1px Arial », « 0/0 a »). */
+static void lire_police(const char *v, size_t n, Style *s)
+{
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && est_blanc_ascii(v[i]))
+            i++;
+        size_t debut = i;
+        while (i < n && !est_blanc_ascii(v[i]) && v[i] != '/')
+            i++;
+        if (i > debut && lire_taille_police(v + debut, i - debut, s))
+            return;
+        while (i < n && !est_blanc_ascii(v[i]))   /* « /hauteur de ligne » */
+            i++;
+    }
+}
+
+static const struct { const char *nom; int32_t rgb; } COULEURS[] = {
+    { "black", 0x000000 }, { "white", 0xFFFFFF }, { "red", 0xFF0000 }, { "green", 0x008000 },
+    { "blue", 0x0000FF }, { "yellow", 0xFFFF00 }, { "gray", 0x808080 }, { "grey", 0x808080 },
+    { "silver", 0xC0C0C0 }, { "maroon", 0x800000 }, { "navy", 0x000080 }, { "purple", 0x800080 },
+    { "teal", 0x008080 }, { "olive", 0x808000 }, { "lime", 0x00FF00 }, { "aqua", 0x00FFFF },
+    { "cyan", 0x00FFFF }, { "fuchsia", 0xFF00FF }, { "magenta", 0xFF00FF }, { "orange", 0xFFA500 },
+    { "snow", 0xFFFAFA }, { "ivory", 0xFFFFF0 }, { "ghostwhite", 0xF8F8FF },
+    { "whitesmoke", 0xF5F5F5 }, { "floralwhite", 0xFFFAF0 }, { "seashell", 0xFFF5EE },
+    { "linen", 0xFAF0E6 }, { "oldlace", 0xFDF5E6 }, { "mintcream", 0xF5FFFA },
+    { "azure", 0xF0FFFF }, { "aliceblue", 0xF0F8FF }, { "lavenderblush", 0xFFF0F5 },
+    { "honeydew", 0xF0FFF0 }, { "beige", 0xF5F5DC }, { "cornsilk", 0xFFF8DC },
+    { "lightyellow", 0xFFFFE0 }, { "lightcyan", 0xE0FFFF }, { "lightgray", 0xD3D3D3 },
+    { "lightgrey", 0xD3D3D3 }, { "gainsboro", 0xDCDCDC }, { "darkgray", 0xA9A9A9 },
+    { "darkgrey", 0xA9A9A9 }, { "dimgray", 0x696969 }, { "dimgrey", 0x696969 },
+    { "papayawhip", 0xFFEFD5 }, { "blanchedalmond", 0xFFEBCD }, { "mistyrose", 0xFFE4E1 },
+    { "antiquewhite", 0xFAEBD7 }, { "lemonchiffon", 0xFFFACD },
+};
+
+static int valeur_hexa(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    c = minuscule(c);
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* « rrggbb », « rgb », « rrggbbaa », « rgba » (sans le #) ; COULEUR_ABSENTE si illisible. */
+static int32_t lire_hexa(const char *v, size_t n)
+{
+    if (n != 3 && n != 4 && n != 6 && n != 8)
+        return COULEUR_ABSENTE;
+    int c[8];
+    for (size_t k = 0; k < n; k++)
+        if ((c[k] = valeur_hexa(v[k])) < 0)
+            return COULEUR_ABSENTE;
+    int r, g, b, alpha = 255;
+    if (n <= 4) {
+        r = c[0] * 17; g = c[1] * 17; b = c[2] * 17;
+        if (n == 4)
+            alpha = c[3] * 17;
+    } else {
+        r = c[0] * 16 + c[1]; g = c[2] * 16 + c[3]; b = c[4] * 16 + c[5];
+        if (n == 8)
+            alpha = c[6] * 16 + c[7];
+    }
+    if (alpha <= 12)
+        return COULEUR_TRANSPARENTE;
+    return (int32_t)((r << 16) | (g << 8) | b);
+}
+
+static int borner(double x)
+{
+    return x < 0 ? 0 : x > 255 ? 255 : (int)(x + 0.5);
+}
+
+/* Composantes de rgb(…), rgba(…), hsl(…), hsla(…) : jusqu'à 4 nombres (avec % éventuel). */
+static size_t lire_composantes(const char *v, size_t n, double x[4], int pourcent[4])
+{
+    size_t nb = 0, i = 0;
+    while (i < n && nb < 4) {
+        while (i < n && (est_blanc_ascii(v[i]) || v[i] == ',' || v[i] == '/'))
+            i++;
+        if (i >= n)
+            break;
+        if (!lire_nombre(v, n, &i, &x[nb]))
+            return 0;
+        while (i < n && minuscule(v[i]) >= 'a' && minuscule(v[i]) <= 'z')   /* « deg » */
+            i++;
+        pourcent[nb] = i < n && v[i] == '%';
+        if (pourcent[nb])
+            i++;
+        nb++;
+    }
+    return nb;
+}
+
+static double teinte(double p, double q, double t)
+{
+    if (t < 0)
+        t += 1;
+    if (t > 1)
+        t -= 1;
+    if (t < 1.0 / 6)
+        return p + (q - p) * 6 * t;
+    if (t < 0.5)
+        return q;
+    if (t < 2.0 / 3)
+        return p + (q - p) * (2.0 / 3 - t) * 6;
+    return p;
+}
+
+/* Couleur CSS (ou d'attribut HTML si attribut : « ffffff » sans # admis). */
+static int32_t lire_couleur(const char *v, size_t n, int attribut)
+{
+    v = rogner(v, &n);
+    if (n == 0)
+        return COULEUR_ABSENTE;
+    if (egal(v, n, "transparent"))
+        return COULEUR_TRANSPARENTE;
+    if (v[0] == '#')
+        return lire_hexa(v + 1, n - 1);
+    for (size_t k = 0; k < sizeof COULEURS / sizeof COULEURS[0]; k++)
+        if (egal(v, n, COULEURS[k].nom))
+            return COULEURS[k].rgb;
+    int rgb = n > 4 && memcmp(v, "rgb", 3) == 0;
+    int hsl = n > 4 && memcmp(v, "hsl", 3) == 0;
+    if (rgb || hsl) {
+        const char *p = memchr(v, '(', n);
+        const char *f = p != NULL ? memchr(p, ')', n - (size_t)(p - v)) : NULL;
+        if (p == NULL || f == NULL)
+            return COULEUR_ABSENTE;
+        double x[4];
+        int pc[4];
+        size_t nb = lire_composantes(p + 1, (size_t)(f - p - 1), x, pc);
+        if (nb < 3)
+            return COULEUR_ABSENTE;
+        if (nb == 4 && (pc[3] ? x[3] / 100 : x[3]) <= 0.05)
+            return COULEUR_TRANSPARENTE;
+        int r, g, b;
+        if (rgb) {
+            r = borner(pc[0] ? x[0] * 2.55 : x[0]);
+            g = borner(pc[1] ? x[1] * 2.55 : x[1]);
+            b = borner(pc[2] ? x[2] * 2.55 : x[2]);
+        } else {
+            double h = x[0] / 360, s = x[1] / 100, l = x[2] / 100;
+            h -= (double)(long)h;
+            if (h < 0)
+                h += 1;
+            s = s < 0 ? 0 : s > 1 ? 1 : s;
+            l = l < 0 ? 0 : l > 1 ? 1 : l;
+            double q = l < 0.5 ? l * (1 + s) : l + s - l * s, p2 = 2 * l - q;
+            r = borner(255 * teinte(p2, q, h + 1.0 / 3));
+            g = borner(255 * teinte(p2, q, h));
+            b = borner(255 * teinte(p2, q, h - 1.0 / 3));
+        }
+        return (int32_t)((r << 16) | (g << 8) | b);
+    }
+    if (attribut)
+        return lire_hexa(v, n);
+    return COULEUR_ABSENTE;
+}
+
+/* Raccourci background : image ou dégradé → fond inconnu ; sinon sa couleur. */
+static int32_t lire_fond(const char *v, size_t n)
+{
+    v = rogner(v, &n);
+    for (size_t k = 0; k + 4 <= n; k++)
+        if (memcmp(v + k, "url(", 4) == 0 || memcmp(v + k, "ent(", 4) == 0   /* …-gradient( */
+            || memcmp(v + k, "age(", 4) == 0)                                /* image( */
+            return COULEUR_INCONNUE;
+    if (egal(v, n, "none"))
+        return COULEUR_TRANSPARENTE;
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && est_blanc_ascii(v[i]))
+            i++;
+        size_t debut = i;
+        int prof = 0;
+        while (i < n && (prof > 0 || !est_blanc_ascii(v[i]))) {
+            if (v[i] == '(')
+                prof++;
+            else if (v[i] == ')' && prof > 0)
+                prof--;
+            i++;
+        }
+        int32_t c = lire_couleur(v + debut, i - debut, 0);
+        if (c != COULEUR_ABSENTE)
+            return c;
+    }
+    return COULEUR_ABSENTE;
+}
+
+/* Une déclaration « nom: valeur [!important] » (texte déjà nettoyé, en minuscules). */
+static void appliquer_declaration(const char *d, size_t n, Style *normal, Style *important)
+{
+    const char *deux_points = memchr(d, ':', n);
+    if (deux_points == NULL)
+        return;
+    size_t ln = (size_t)(deux_points - d), lv = n - ln - 1;
+    const char *nom = rogner(d, &ln);
+    const char *v = rogner(deux_points + 1, &lv);
+    Style *s = normal;
+    if (lv >= 9 && memcmp(v + lv - 9, "important", 9) == 0) {
+        size_t k = lv - 9;
+        while (k > 0 && est_blanc_ascii(v[k - 1]))
+            k--;
+        if (k > 0 && v[k - 1] == '!') {
+            s = important;
+            lv = k - 1;
+            v = rogner(v, &lv);
+        }
+    }
+    double px, facteur, x;
+    size_t i = 0;
+    if (egal(nom, ln, "display")) {
+        s->display_none = egal(v, lv, "none");
+    } else if (egal(nom, ln, "visibility")) {
+        if (egal(v, lv, "hidden") || egal(v, lv, "collapse"))
+            s->visibilite_cachee = 1;
+        else if (egal(v, lv, "visible"))
+            s->visibilite_cachee = 0;
+    } else if (egal(nom, ln, "mso-hide")) {
+        s->mso_cache = egal(v, lv, "all");
+    } else if (egal(nom, ln, "opacity")) {
+        if (lire_nombre(v, lv, &i, &x))
+            s->opacite_nulle = (i < lv && v[i] == '%' ? x / 100 : x) <= SEUIL_OPACITE;
+    } else if (egal(nom, ln, "font-size")) {
+        lire_taille_police(v, lv, s);
+    } else if (egal(nom, ln, "font")) {
+        lire_police(v, lv, s);
+    } else if (egal(nom, ln, "color")) {
+        int32_t c = lire_couleur(v, lv, 0);
+        if (c != COULEUR_ABSENTE)
+            s->couleur = c;
+    } else if (egal(nom, ln, "background-color")) {
+        int32_t c = lire_couleur(v, lv, 0);
+        if (c != COULEUR_ABSENTE)
+            s->fond = c;
+    } else if (egal(nom, ln, "background")) {
+        int32_t c = lire_fond(v, lv);
+        if (c != COULEUR_ABSENTE)
+            s->fond = c;
+    } else if (egal(nom, ln, "background-image")) {
+        if (!egal(v, lv, "none"))
+            s->fond = COULEUR_INCONNUE;
+    } else if (egal(nom, ln, "height") || egal(nom, ln, "max-height") || egal(nom, ln, "width")
+               || egal(nom, ln, "max-width")) {
+        signed char nul = lire_longueur(v, lv, &px, &facteur) && px == 0 && facteur == 0;
+        if (nom[0] == 'h')
+            s->hauteur_nulle = nul;
+        else if (nom[0] == 'w')
+            s->largeur_nulle = nul;
+        else if (nom[4] == 'h')
+            s->hauteur_max_nulle = nul;
+        else
+            s->largeur_max_nulle = nul;
+    } else if (egal(nom, ln, "overflow") || egal(nom, ln, "overflow-x") || egal(nom, ln, "overflow-y")) {
+        s->debordement_cache = !egal(v, lv, "visible");
+    } else if (egal(nom, ln, "text-indent")) {
+        s->retrait_hors_ecran = lire_longueur(v, lv, &px, &facteur) && px <= SEUIL_HORS_ECRAN;
+    } else if (egal(nom, ln, "left") || egal(nom, ln, "top")) {
+        signed char loin = lire_longueur(v, lv, &px, &facteur) && px <= SEUIL_HORS_ECRAN;
+        if (nom[0] == 'l')
+            s->gauche_hors_ecran = loin;
+        else
+            s->haut_hors_ecran = loin;
+    } else if (egal(nom, ln, "position")) {
+        s->positionne = egal(v, lv, "absolute") || egal(v, lv, "fixed") || egal(v, lv, "relative");
+    }
+}
+
+/* Coupe un bloc de déclarations (« a:b; c:d ») ; les « ; » entre parenthèses ou guillemets ne
+ * coupent pas. */
+static void appliquer_declarations(const char *d, size_t n, Style *normal, Style *important)
+{
+    size_t i = 0;
+    while (i < n) {
+        size_t debut = i;
+        int prof = 0;
+        char guillemet = 0;
+        while (i < n) {
+            char c = d[i];
+            if (guillemet != 0) {
+                if (c == guillemet)
+                    guillemet = 0;
+            } else if (c == '"' || c == '\'') {
+                guillemet = c;
+            } else if (c == '(') {
+                prof++;
+            } else if (c == ')' && prof > 0) {
+                prof--;
+            } else if (c == ';' && prof == 0) {
+                break;
+            }
+            i++;
+        }
+        appliquer_declaration(d + debut, i - debut, normal, important);
+        if (i < n)
+            i++;
+    }
+}
+
+/* Texte CSS rendu comparable : commentaires retirés, « <!-- » et « --> » remplacés par des
+ * espaces, échappements (\70, \:) décodés, minuscules ASCII. */
+static void css_nettoyer(const char *s, size_t n, Chaine *sortie)
+{
+    chaine_vider(sortie);
+    size_t i = 0;
+    while (i < n && !sortie->echec) {
+        if (s[i] == '/' && i + 1 < n && s[i + 1] == '*') {
+            size_t k = i + 2;
+            while (k + 1 < n && !(s[k] == '*' && s[k + 1] == '/'))
+                k++;
+            i = k + 1 < n ? k + 2 : n;
+            continue;
+        }
+        if (s[i] == '<' && i + 3 < n && memcmp(s + i, "<!--", 4) == 0) {
+            chaine_ajouter_octet(sortie, ' ');
+            i += 4;
+            continue;
+        }
+        if (s[i] == '-' && i + 2 < n && memcmp(s + i, "-->", 3) == 0) {
+            chaine_ajouter_octet(sortie, ' ');
+            i += 3;
+            continue;
+        }
+        if (s[i] == '\\') {
+            i++;
+            if (i >= n)
+                break;
+            if (valeur_hexa(s[i]) >= 0) {
+                uint32_t cp = 0;
+                for (int k = 0; k < 6 && i < n && valeur_hexa(s[i]) >= 0; k++, i++)
+                    cp = cp * 16 + (uint32_t)valeur_hexa(s[i]);
+                if (i < n && est_blanc_ascii(s[i]))
+                    i++;
+                if (cp > 0 && cp < 0x80)
+                    chaine_ajouter_octet(sortie, (unsigned char)minuscule((char)cp));
+                else
+                    chaine_ajouter_octet(sortie, '?');
+            } else if (s[i] != '\n') {
+                chaine_ajouter_octet(sortie, (unsigned char)minuscule(s[i]));
+                i++;
+            } else {
+                i++;
+            }
+            continue;
+        }
+        chaine_ajouter_octet(sortie, (unsigned char)minuscule(s[i]));
+        i++;
+    }
+}
+
+/* ======================================================================================== */
+/* HTML : texte caché                                                                       */
+/* ======================================================================================== */
+
+#define PILE_MAX            512    /* éléments ouverts suivis ; au-delà, le texte est caché */
+#define REGLES_MAX          4096   /* sélecteurs retenus des blocs <style> */
+#define NB_SEAUX            1024   /* puissance de 2 */
+#define CLASSES_REGLE_MAX   4
+#define CLASSES_ELEMENT_MAX 32
+#define CORRESPONDANCES_MAX 64
+#define NOM_MAX             16
+#define NOMS_TABLE          1024   /* puissance de 2, ≥ 2 × PILE_MAX */
+#define PORTEE_IMPLICITE    32     /* éléments examinés pour une fermeture implicite */
+
+/* Raisons pour lesquelles un texte est caché (détail de l'alerte). */
+enum {
+    R_DISPLAY = 1 << 0, R_VISIBILITE = 1 << 1, R_POLICE = 1 << 2, R_COULEUR = 1 << 3,
+    R_OPACITE = 1 << 4, R_HORS_ECRAN = 1 << 5, R_IMBRICATION = 1 << 6,
+};
+
+static const char *const NOMS_RAISONS[] = {
+    "display:none", "visibility:hidden", "police minuscule", "couleur du fond",
+    "opacit\xC3\xA9 nulle", "hors de l'\xC3\xA9" "cran", "imbrication excessive",
+};
+
+typedef struct {
+    const char  *cle;            /* « #id », « .classe » ou « balise » : clé de l'index */
+    char         balise[NOM_MAX];   /* "" : toute balise */
+    const char  *id;
+    const char  *classes[CLASSES_REGLE_MAX];
+    size_t       nb_classes;
+    unsigned     specificite;
+    size_t       ordre;
+    const Style *normal, *important;
+    int          suivante;       /* règle suivante du même seau, -1 en fin */
+} Regle;
+
+/* État calculé d'un élément ouvert. */
+typedef struct {
+    char     nom[NOM_MAX];
+    unsigned raisons;            /* raisons « collantes » héritées : display, opacité… */
+    int      visibilite_cachee;
+    int      non_rendu;          /* <head>, <template> : rien n'est affiché */
+    double   taille;             /* px */
+    int32_t  couleur;            /* RGB ou COULEUR_TRANSPARENTE */
+    int32_t  fond;               /* RGB ou COULEUR_INCONNUE */
+} Etat;
+
+typedef struct {
+    size_t pos, depuis;
+    int    valide;
+} Prochain;
+
+typedef struct {
+    const char *v;
+    size_t      n;
+    int         present;
+} Attr;
+
+typedef struct {
+    Attr style, classe, id, hidden, bgcolor, color, size, text, background;
+} Attributs;
+
+/* Nombre d'éléments ouverts de ce nom : une balise fermante sans élément ouvert du même nom
+ * ne parcourt pas la pile (sans quoi « </x> » répété sous 500 éléments coûterait 500 fois). */
+typedef struct {
+    char     nom[NOM_MAX];       /* "" : case libre */
+    uint32_t compte;
+} CompteNom;
+
+typedef struct {
+    const char *html;
+    size_t      n;
+    Arene      *tmp;
+    Regle      *regles;
+    size_t      nb_regles;
+    int         seaux[NB_SEAUX];
+    CompteNom  *noms;
+    size_t      noms_utilises;
+    Etat       *pile;
+    size_t      profondeur;      /* pile[0] : racine, jamais retirée */
+    size_t      excedent;        /* éléments ouverts au-delà de PILE_MAX */
+    size_t      tete;            /* indice du <head> ouvert, 0 sinon */
+    Chaine      visible, cache, commentaires, complet;
+    Chaine      attr, css;       /* tampons de travail */
+    Prochain    chevron, guillemet, apostrophe;
+    int         passages;
+    unsigned    raisons;
+    int         dernier;         /* dernier texte non blanc : -1 aucun, 0 visible, 1 caché */
+    int         fin_simple;      /* une balise est restée ouverte jusqu'au bout malgré ses
+                                    guillemets : désormais, toute balise finit au premier '>' */
+} AnalyseHtml;
+
+static uint32_t hacher(char prefixe, const char *s, size_t n)
+{
+    uint32_t h = 2166136261u;
+    if (prefixe != 0) {
+        h ^= (unsigned char)prefixe;
+        h *= 16777619u;
+    }
+    for (size_t i = 0; i < n; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 16777619u;
+    }
+    return h & (NB_SEAUX - 1);
+}
+
+static size_t prochain(const char *s, size_t n, char c, size_t depuis, Prochain *cache)
+{
+    if (cache->valide && cache->depuis <= depuis && cache->pos >= depuis)
+        return cache->pos;
+    const char *p = depuis < n ? memchr(s + depuis, c, n - depuis) : NULL;
+    cache->pos = p != NULL ? (size_t)(p - s) : n;
+    cache->depuis = depuis;
+    cache->valide = 1;
+    return cache->pos;
+}
+
+/* Recherche sans casse de motif (minuscules ASCII) dans s[i..n) ; n si absent. */
+static size_t chercher_ci(const char *s, size_t n, size_t i, const char *motif)
+{
+    size_t m = strlen(motif);
+    for (; i + m <= n; i++) {
+        if (minuscule(s[i]) != motif[0])
+            continue;
+        size_t k = 1;
+        while (k < m && minuscule(s[i + k]) == motif[k])
+            k++;
+        if (k == m)
+            return i;
+    }
+    return n;
+}
+
+static int nom_parmi(const char *nom, const char *const *liste)
+{
+    for (; *liste != NULL; liste++)
+        if (strcmp(nom, *liste) == 0)
+            return 1;
+    return 0;
+}
+
+static int est_lettre_nom(char c)
+{
+    return est_alnum_ascii((unsigned char)c) || c == '-' || c == '_' || (unsigned char)c >= 0x80;
+}
+
+/* --- Entités ----------------------------------------------------------------------------- */
+
+/* Entité en s[i] ('&') ; renvoie sa longueur (0 si ce n'en est pas une), *cp sa valeur. Les
+ * entités numériques sans « ; » sont acceptées, comme le font les navigateurs. */
+static size_t lire_entite(const char *s, size_t n, size_t i, uint32_t *cp)
+{
+    static const struct { const char *nom; uint32_t cp; } NOMS[] = {
+        { "amp", '&' }, { "lt", '<' }, { "gt", '>' }, { "quot", '"' }, { "apos", '\'' },
+        { "nbsp", 0xA0 }, { "colon", ':' }, { "semi", ';' }, { "lpar", '(' }, { "rpar", ')' },
+        { "num", '#' }, { "period", '.' }, { "comma", ',' }, { "sol", '/' }, { "bsol", '\\' },
+        { "excl", '!' }, { "percnt", '%' }, { "plus", '+' }, { "equals", '=' }, { "lcub", '{' },
+        { "rcub", '}' }, { "Tab", '\t' }, { "NewLine", '\n' }, { "zwnj", 0x200C }, { "zwj", 0x200D },
+        { "shy", 0xAD }, { "ensp", 0x2002 }, { "emsp", 0x2003 }, { "thinsp", 0x2009 },
+        { "lrm", 0x200E }, { "rlm", 0x200F },
+    };
+    size_t j = i + 1;
+    if (j < n && s[j] == '#') {
+        j++;
+        int hexa = j < n && (s[j] == 'x' || s[j] == 'X');
+        if (hexa)
+            j++;
+        size_t debut = j;
+        uint32_t v = 0;
+        while (j < n && (hexa ? valeur_hexa(s[j]) >= 0 : (s[j] >= '0' && s[j] <= '9'))) {
+            if (v <= 0x10FFFF)
+                v = v * (hexa ? 16 : 10) + (uint32_t)(hexa ? valeur_hexa(s[j]) : s[j] - '0');
+            j++;
+        }
+        if (j == debut)
+            return 0;
+        if (j < n && s[j] == ';')
+            j++;
+        *cp = v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) ? 0xFFFD : v;
+        return j - i;
+    }
+    size_t debut = j;
+    while (j < n && j - debut < 10 && est_alnum_ascii((unsigned char)s[j]))
+        j++;
+    size_t lg = j - debut;
+    for (size_t k = 0; k < sizeof NOMS / sizeof NOMS[0]; k++)
+        if (strlen(NOMS[k].nom) == lg && memcmp(NOMS[k].nom, s + debut, lg) == 0) {
+            if (j < n && s[j] == ';')
+                j++;
+            *cp = NOMS[k].cp;
+            return j - i;
+        }
+    return 0;
+}
+
+/* Valeur d'attribut avec ses entités décodées, dans h->attr. */
+static const char *decoder_attribut(AnalyseHtml *h, const Attr *a, size_t *lg)
+{
+    chaine_vider(&h->attr);
+    for (size_t i = 0; i < a->n;) {
+        uint32_t cp;
+        size_t l = a->v[i] == '&' ? lire_entite(a->v, a->n, i, &cp) : 0;
+        if (l > 0) {
+            char t[4];
+            chaine_ajouter(&h->attr, t, (size_t)utf8_encoder(cp, t));
+            i += l;
+        } else {
+            chaine_ajouter_octet(&h->attr, (unsigned char)a->v[i]);
+            i++;
+        }
+    }
+    *lg = h->attr.taille;
+    return h->attr.donnees;
+}
+
+/* Le texte s[0..n) n'est-il fait que de blancs (entités et espaces spéciales comprises) et de
+ * caractères invisibles ? */
+static int est_blanc_html(const char *s, size_t n)
+{
+    const unsigned char *u = (const unsigned char *)s;
+    for (size_t i = 0; i < n;) {
+        uint32_t cp;
+        size_t lg = s[i] == '&' ? lire_entite(s, n, i, &cp) : 0;
+        if (lg == 0)
+            cp = lire_point(u, n, i, &lg);
+        if (!(cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\f'
+              || est_espace_speciale(cp) || est_saut_special(cp) || type_invisible(cp) != INV_NON))
+            return 0;
+        i += lg;
+    }
+    return 1;
+}
+
+/* --- Règles des blocs <style> ------------------------------------------------------------ */
+
+/* Sélecteur simple (« p », « .a », « #b », « p.a.b », « td#c ») → règle ; 0 s'il est plus
+ * complexe (combinateurs, attributs, pseudo-classes) ou universel. */
+static int lire_selecteur(AnalyseHtml *h, const char *s, size_t n, Regle *r)
+{
+    s = rogner(s, &n);
+    memset(r, 0, sizeof *r);
+    size_t i = 0;
+    if (i < n && s[i] == '*') {
+        i++;
+    } else {
+        size_t lg = 0;
+        while (i < n && est_lettre_nom(s[i])) {
+            if (lg + 1 < NOM_MAX)
+                r->balise[lg++] = s[i];
+            i++;
+        }
+        r->balise[lg] = '\0';
+        r->specificite += lg > 0;
+    }
+    while (i < n) {
+        char genre = s[i++];
+        size_t debut = i;
+        while (i < n && est_lettre_nom(s[i]))
+            i++;
+        if ((genre != '.' && genre != '#') || i == debut)
+            return 0;
+        const char *nom = arene_strndup(h->tmp, s + debut, i - debut);
+        if (nom == NULL)
+            return 0;
+        if (genre == '#') {
+            if (r->id != NULL)
+                return 0;
+            r->id = nom;
+            r->specificite += 100;
+        } else {
+            if (r->nb_classes == CLASSES_REGLE_MAX)
+                return 0;
+            r->classes[r->nb_classes++] = nom;
+            r->specificite += 10;
+        }
+    }
+    char prefixe;
+    const char *cle;
+    if (r->id != NULL) {
+        prefixe = '#';
+        cle = r->id;
+    } else if (r->nb_classes > 0) {
+        prefixe = '.';
+        cle = r->classes[0];
+    } else if (r->balise[0] != '\0') {
+        prefixe = 0;
+        cle = r->balise;
+    } else {
+        return 0;
+    }
+    size_t lc = strlen(cle);
+    char *c = arene_alloc(h->tmp, lc + 2);
+    if (c == NULL)
+        return 0;
+    size_t k = 0;
+    if (prefixe != 0)
+        c[k++] = prefixe;
+    memcpy(c + k, cle, lc + 1);
+    r->cle = c;
+    return 1;
+}
+
+static void ajouter_regles(AnalyseHtml *h, const char *sel, size_t ls, const char *decl, size_t ld)
+{
+    Style normal, important;
+    style_vide(&normal);
+    style_vide(&important);
+    appliquer_declarations(decl, ld, &normal, &important);
+    if (!style_utile(&normal) && !style_utile(&important))
+        return;
+    Style *styles = arene_alloc_tableau(h->tmp, 2, sizeof *styles);
+    if (styles == NULL)
+        return;
+    styles[0] = normal;
+    styles[1] = important;
+    size_t i = 0;
+    while (i <= ls && h->nb_regles < REGLES_MAX) {
+        size_t debut = i;
+        int prof = 0;
+        while (i < ls && (prof > 0 || sel[i] != ',')) {
+            if (sel[i] == '(' || sel[i] == '[')
+                prof++;
+            else if ((sel[i] == ')' || sel[i] == ']') && prof > 0)
+                prof--;
+            i++;
+        }
+        Regle r;
+        if (lire_selecteur(h, sel + debut, i - debut, &r)) {
+            r.normal = &styles[0];
+            r.important = &styles[1];
+            r.ordre = h->nb_regles;
+            uint32_t s = hacher(0, r.cle, strlen(r.cle));
+            r.suivante = h->seaux[s];
+            h->regles[h->nb_regles] = r;
+            h->seaux[s] = (int)h->nb_regles;
+            h->nb_regles++;
+        }
+        i++;
+    }
+}
+
+/* Fin du bloc { … } qui commence en c[i] ('{') : position du '}' correspondant, ou n. */
+static size_t fin_bloc(const char *c, size_t n, size_t i)
+{
+    int prof = 0;
+    char guillemet = 0;
+    for (; i < n; i++) {
+        char x = c[i];
+        if (guillemet != 0) {
+            if (x == guillemet)
+                guillemet = 0;
+        } else if (x == '"' || x == '\'') {
+            guillemet = x;
+        } else if (x == '{') {
+            prof++;
+        } else if (x == '}' && --prof == 0) {
+            return i;
+        }
+    }
+    return n;
+}
+
+/* Contenu d'un bloc <style>. Les règles @ (@media, @font-face, @page…) sont sautées. */
+static void lire_feuille(AnalyseHtml *h, const char *s, size_t n)
+{
+    css_nettoyer(s, n, &h->css);
+    if (h->css.echec)
+        return;
+    const char *c = h->css.donnees;
+    n = h->css.taille;
+    size_t i = 0;
+    while (i < n && h->nb_regles < REGLES_MAX) {
+        while (i < n && (est_blanc_ascii(c[i]) || c[i] == '}' || c[i] == ';'))
+            i++;
+        if (i >= n)
+            break;
+        size_t debut = i;
+        while (i < n && c[i] != '{' && !(c[debut] == '@' && c[i] == ';'))
+            i++;
+        if (i >= n)
+            break;
+        if (c[i] == ';') {           /* @import …; */
+            i++;
+            continue;
+        }
+        size_t fin = fin_bloc(c, n, i);
+        if (c[debut] != '@')
+            ajouter_regles(h, c + debut, i - debut, c + i + 1, (fin < n ? fin : n) - i - 1);
+        i = fin < n ? fin + 1 : n;
+    }
+}
+
+/* Tous les blocs <style> du document, d'abord : une règle s'applique aussi aux éléments
+ * placés avant elle. Ceux des commentaires conditionnels d'Outlook comptent (Outlook les lit). */
+static void lire_feuilles(AnalyseHtml *h)
+{
+    size_t i = 0;
+    while ((i = chercher_ci(h->html, h->n, i, "<style")) < h->n) {
+        size_t apres = i + 6;
+        if (apres < h->n && !est_blanc_ascii(h->html[apres]) && h->html[apres] != '>'
+            && h->html[apres] != '/') {
+            i = apres;
+            continue;
+        }
+        size_t gt = prochain(h->html, h->n, '>', apres, &h->chevron);
+        if (gt >= h->n)
+            break;
+        size_t fin = chercher_ci(h->html, h->n, gt + 1, "</style");
+        lire_feuille(h, h->html + gt + 1, fin - gt - 1);
+        i = fin;
+    }
+    h->chevron.valide = 0;   /* les recherches de l'analyse repartent du début */
+}
+
+/* --- Style d'un élément -------------------------------------------------------------------- */
+
+static int classe_presente(const char *const *classes, size_t nb, const char *c)
+{
+    for (size_t k = 0; k < nb; k++)
+        if (strcmp(classes[k], c) == 0)
+            return 1;
+    return 0;
+}
+
+static void chercher_regles(const AnalyseHtml *h, char prefixe, const char *cle, const char *nom,
+                            const char *id, const char *const *classes, size_t nb_classes,
+                            const Regle **trouvees, size_t *nb)
+{
+    for (int k = h->seaux[hacher(prefixe, cle, strlen(cle))]; k >= 0; k = h->regles[k].suivante) {
+        const Regle *r = &h->regles[k];
+        if ((prefixe != 0 ? r->cle[0] != prefixe || strcmp(r->cle + 1, cle) != 0
+                          : strcmp(r->cle, cle) != 0)
+            || (r->balise[0] != '\0' && strcmp(r->balise, nom) != 0)
+            || (r->id != NULL && (id == NULL || strcmp(r->id, id) != 0)))
+            continue;
+        int toutes = 1;
+        for (size_t c = 0; c < r->nb_classes && toutes; c++)
+            toutes = classe_presente(classes, nb_classes, r->classes[c]);
+        if (toutes && *nb < CORRESPONDANCES_MAX)
+            trouvees[(*nb)++] = r;
+    }
+}
+
+/* Taille de <font size=…> : 1 à 7 (relative à 3 avec + ou -) ; 0 ou moins : police nulle. */
+static int lire_taille_font(const char *v, size_t n, double *px)
+{
+    static const double TAILLES[] = { 10, 13, 16, 18, 24, 32, 48 };
+    v = rogner(v, &n);
+    size_t i = 0;
+    double x;
+    if (!lire_nombre(v, n, &i, &x))
+        return 0;
+    if (v[0] == '+' || v[0] == '-')
+        x += 3;
+    int t = (int)(x < -1000 ? -1000 : x > 1000 ? 1000 : x);
+    *px = t <= 0 ? 0 : TAILLES[(t > 7 ? 7 : t) - 1];
+    return 1;
+}
+
+static int32_t couleur_attribut(AnalyseHtml *h, const Attr *a)
+{
+    size_t lg;
+    const char *v = decoder_attribut(h, a, &lg);
+    return lire_couleur(v, lg, 1);
+}
+
+/* Règles des blocs <style> qui s'appliquent à l'élément, triées par spécificité puis ordre. */
+static size_t regles_element(AnalyseHtml *h, const char *nom, const Attributs *at,
+                             const Regle **trouvees)
+{
+    size_t nb = 0, lg;
+    char id[64] = "";
+    if (at->id.present) {
+        const char *v = decoder_attribut(h, &at->id, &lg);
+        v = rogner(v, &lg);
+        if (lg < sizeof id) {
+            for (size_t k = 0; k < lg; k++)
+                id[k] = minuscule(v[k]);
+            id[lg] = '\0';
+        }
+    }
+    const char *classes[CLASSES_ELEMENT_MAX];
+    size_t nb_classes = 0;
+    if (at->classe.present) {
+        decoder_attribut(h, &at->classe, &lg);
+        char *c = h->attr.donnees;
+        for (size_t k = 0; k < lg; k++)
+            c[k] = est_blanc_ascii(c[k]) ? '\0' : minuscule(c[k]);
+        for (size_t k = 0; k < lg && nb_classes < CLASSES_ELEMENT_MAX;) {
+            if (c[k] == '\0') {
+                k++;
+                continue;
+            }
+            if (!classe_presente(classes, nb_classes, c + k))
+                classes[nb_classes++] = c + k;
+            k += strlen(c + k);
+        }
+    }
+    const char *pid = id[0] != '\0' ? id : NULL;
+    if (nom[0] != '\0')
+        chercher_regles(h, 0, nom, nom, pid, classes, nb_classes, trouvees, &nb);
+    if (pid != NULL)
+        chercher_regles(h, '#', pid, nom, pid, classes, nb_classes, trouvees, &nb);
+    for (size_t k = 0; k < nb_classes; k++)
+        chercher_regles(h, '.', classes[k], nom, pid, classes, nb_classes, trouvees, &nb);
+    for (size_t k = 1; k < nb; k++) {          /* tri par insertion : au plus 64 règles */
+        const Regle *r = trouvees[k];
+        size_t q = k;
+        while (q > 0 && (trouvees[q - 1]->specificite > r->specificite
+                         || (trouvees[q - 1]->specificite == r->specificite
+                             && trouvees[q - 1]->ordre > r->ordre))) {
+            trouvees[q] = trouvees[q - 1];
+            q--;
+        }
+        trouvees[q] = r;
+    }
+    return nb;
+}
+
+/* Style calculé de l'élément : attributs de présentation, puis règles et attribut style par
+ * ordre de priorité (règles normales par spécificité, style, règles !important, style
+ * !important). */
+static void style_element(AnalyseHtml *h, const char *nom, const Attributs *at, Style *st)
+{
+    style_vide(st);
+    int32_t c;
+    if (at->hidden.present)
+        st->display_none = 1;
+    if (at->bgcolor.present && (c = couleur_attribut(h, &at->bgcolor)) != COULEUR_ABSENTE)
+        st->fond = c;
+    if (at->background.present && at->background.n > 0)
+        st->fond = COULEUR_INCONNUE;
+    if (at->color.present && (strcmp(nom, "font") == 0 || strcmp(nom, "basefont") == 0)
+        && (c = couleur_attribut(h, &at->color)) != COULEUR_ABSENTE)
+        st->couleur = c;
+    if (at->text.present && strcmp(nom, "body") == 0
+        && (c = couleur_attribut(h, &at->text)) != COULEUR_ABSENTE)
+        st->couleur = c;
+    double px;
+    size_t lg;
+    if (at->size.present && strcmp(nom, "font") == 0) {
+        const char *v = decoder_attribut(h, &at->size, &lg);
+        if (lire_taille_font(v, lg, &px)) {
+            st->taille_type = TAILLE_PX;
+            st->taille = px;
+        }
+    }
+
+    const Regle *trouvees[CORRESPONDANCES_MAX];
+    size_t nb = h->nb_regles > 0 ? regles_element(h, nom, at, trouvees) : 0;
+    for (size_t k = 0; k < nb; k++)
+        style_fusionner(st, trouvees[k]->normal);
+    Style en_ligne, en_ligne_important;
+    style_vide(&en_ligne);
+    style_vide(&en_ligne_important);
+    if (at->style.present) {
+        const char *v = decoder_attribut(h, &at->style, &lg);
+        css_nettoyer(v, lg, &h->css);
+        appliquer_declarations(h->css.donnees, h->css.taille, &en_ligne, &en_ligne_important);
+    }
+    style_fusionner(st, &en_ligne);
+    for (size_t k = 0; k < nb; k++)
+        style_fusionner(st, trouvees[k]->important);
+    style_fusionner(st, &en_ligne_important);
+}
+
+static int couleurs_proches(int32_t a, int32_t b)
+{
+    for (int decalage = 0; decalage <= 16; decalage += 8) {
+        int ca = (a >> decalage) & 0xFF, cb = (b >> decalage) & 0xFF;
+        if (ca - cb > ECART_COULEUR || cb - ca > ECART_COULEUR)
+            return 0;
+    }
+    return 1;
+}
+
+static Etat etat_enfant(const Etat *parent, const Style *s, const char *nom)
+{
+    Etat e = *parent;
+    size_t lg = strlen(nom);
+    memcpy(e.nom, nom, lg + 1);
+    if (s->display_none == 1 || s->mso_cache == 1)
+        e.raisons |= R_DISPLAY;
+    if (s->opacite_nulle == 1)
+        e.raisons |= R_OPACITE;
+    if ((s->hauteur_nulle == 1 || s->hauteur_max_nulle == 1 || s->largeur_nulle == 1
+         || s->largeur_max_nulle == 1) && s->debordement_cache == 1)
+        e.raisons |= R_HORS_ECRAN;
+    if (s->retrait_hors_ecran == 1
+        || ((s->gauche_hors_ecran == 1 || s->haut_hors_ecran == 1) && s->positionne == 1))
+        e.raisons |= R_HORS_ECRAN;
+    if (s->visibilite_cachee != NON_DEFINI)
+        e.visibilite_cachee = s->visibilite_cachee;
+    if (s->taille_type == TAILLE_PX)
+        e.taille = s->taille;
+    else if (s->taille_type == TAILLE_FACTEUR)
+        e.taille = parent->taille * s->taille;
+    if (e.taille > 1e6)
+        e.taille = 1e6;
+    if (s->couleur != COULEUR_ABSENTE)
+        e.couleur = s->couleur;
+    if (s->fond != COULEUR_ABSENTE && s->fond != COULEUR_TRANSPARENTE)
+        e.fond = s->fond;
+    return e;
+}
+
+/* Raison pour laquelle le texte courant est caché, 0 s'il est visible. */
+static unsigned raison_cache(const AnalyseHtml *h)
+{
+    if (h->excedent > 0)
+        return R_IMBRICATION;
+    const Etat *e = &h->pile[h->profondeur - 1];
+    if (e->raisons != 0)
+        return e->raisons;
+    if (e->visibilite_cachee)
+        return R_VISIBILITE;
+    if (e->taille < SEUIL_POLICE_PX)
+        return R_POLICE;
+    if (e->couleur == COULEUR_TRANSPARENTE
+        || (e->couleur >= 0 && e->fond >= 0 && couleurs_proches(e->couleur, e->fond)))
+        return R_COULEUR;
+    return 0;
+}
+
+/* --- Sorties --------------------------------------------------------------------------------- */
+
+/* Texte s[0..n) vers le tampon, « < » écrit « &lt; » : html_vers_texte ne doit y voir aucune
+ * balise. */
+static void ajouter_texte_html(Chaine *c, const char *s, size_t n)
+{
+    size_t debut = 0;
+    for (size_t i = 0; i < n; i++)
+        if (s[i] == '<') {
+            chaine_ajouter(c, s + debut, i - debut);
+            chaine_ajouter_texte(c, "&lt;");
+            debut = i + 1;
+        }
+    chaine_ajouter(c, s + debut, n - debut);
+}
+
+static int non_rendu(const AnalyseHtml *h)
+{
+    return h->excedent == 0 && h->pile[h->profondeur - 1].non_rendu;
+}
+
+static void depiler(AnalyseHtml *h);
+
+static void texte_html(AnalyseHtml *h, const char *s, size_t n)
+{
+    if (n == 0)
+        return;
+    int blanc = est_blanc_html(s, n);
+    if (!blanc && h->tete != 0 && h->excedent == 0)
+        while (h->profondeur > h->tete)       /* du texte dans <head> ouvre le corps */
+            depiler(h);
+    if (non_rendu(h)) {
+        ajouter_texte_html(&h->cache, s, n);
+        return;
+    }
+    unsigned raison = raison_cache(h);
+    ajouter_texte_html(raison != 0 ? &h->cache : &h->visible, s, n);
+    ajouter_texte_html(&h->complet, s, n);
+    if (blanc)
+        return;
+    if (raison != 0) {
+        if (h->dernier != 1)
+            h->passages++;
+        h->raisons |= raison;
+        h->dernier = 1;
+    } else {
+        h->dernier = 0;
+    }
+}
+
+/* Balise de structure (saut de ligne pour html_vers_texte), là où va le texte courant. */
+static void structure(AnalyseHtml *h, const char *balise)
+{
+    if (non_rendu(h)) {
+        chaine_ajouter_texte(&h->cache, balise);
+        return;
+    }
+    chaine_ajouter_texte(raison_cache(h) != 0 ? &h->cache : &h->visible, balise);
+    chaine_ajouter_texte(&h->complet, balise);
+}
+
+/* --- Pile des éléments ouverts --------------------------------------------------------------- */
+
+_Static_assert(NOMS_TABLE == NB_SEAUX, "hacher() rend un indice de NB_SEAUX cases");
+
+/* Case du nom dans la table (creer : ajoutée s'il n'y est pas) ; NULL s'il est absent. */
+static CompteNom *compte_nom(AnalyseHtml *h, const char *nom, int creer)
+{
+    size_t lg = strlen(nom);
+    uint32_t debut = hacher(0, nom, lg);
+    for (size_t k = 0; k < NOMS_TABLE; k++) {
+        CompteNom *c = &h->noms[(debut + k) & (NOMS_TABLE - 1)];
+        if (c->nom[0] == '\0') {
+            if (!creer)
+                return NULL;
+            memcpy(c->nom, nom, lg + 1);
+            h->noms_utilises++;
+            return c;
+        }
+        if (strcmp(c->nom, nom) == 0)
+            return c;
+    }
+    return NULL;
+}
+
+/* Table refaite avec les seuls noms ouverts quand elle se remplit de noms disparus. */
+static void refaire_noms(AnalyseHtml *h)
+{
+    memset(h->noms, 0, NOMS_TABLE * sizeof *h->noms);
+    h->noms_utilises = 0;
+    for (size_t k = 1; k < h->profondeur; k++) {
+        CompteNom *c = compte_nom(h, h->pile[k].nom, 1);
+        if (c != NULL)
+            c->compte++;
+    }
+}
+
+static uint32_t nb_ouverts(AnalyseHtml *h, const char *nom)
+{
+    CompteNom *c = compte_nom(h, nom, 0);
+    return c != NULL ? c->compte : 0;
+}
+
+static void empiler(AnalyseHtml *h, const Etat *e)
+{
+    if (h->excedent > 0 || h->profondeur >= PILE_MAX) {
+        h->excedent++;
+        return;
+    }
+    if (h->noms_utilises >= NOMS_TABLE / 4 * 3 && compte_nom(h, e->nom, 0) == NULL)
+        refaire_noms(h);
+    CompteNom *c = compte_nom(h, e->nom, 1);
+    if (c != NULL)
+        c->compte++;
+    h->pile[h->profondeur++] = *e;
+}
+
+static void depiler(AnalyseHtml *h)
+{
+    static const char *const SAUTS[] = { "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", NULL };
+    if (h->profondeur <= 1)
+        return;
+    const char *nom = h->pile[h->profondeur - 1].nom;
+    CompteNom *c = compte_nom(h, nom, 0);
+    if (c != NULL && c->compte > 0)
+        c->compte--;
+    if (nom_parmi(nom, SAUTS)) {
+        char balise[NOM_MAX + 3] = "</";
+        size_t lg = strlen(nom);
+        memcpy(balise + 2, nom, lg);
+        balise[2 + lg] = '>';
+        balise[3 + lg] = '\0';
+        structure(h, balise);
+    } else if (strcmp(nom, "td") == 0 || strcmp(nom, "th") == 0) {
+        structure(h, "</td>");
+    }
+    h->profondeur--;
+    if (h->tete >= h->profondeur)
+        h->tete = 0;
+}
+
+/* Ferme jusqu'au plus proche élément de cibles, sans franchir un élément de frontieres ni
+ * regarder plus de PORTEE_IMPLICITE éléments (ces fermetures visent toujours un élément
+ * proche ; la borne garde l'analyse linéaire). */
+static void fermer_jusqua(AnalyseHtml *h, const char *const *cibles, const char *const *frontieres)
+{
+    if (h->excedent > 0)
+        return;
+    int present = 0;
+    for (const char *const *c = cibles; *c != NULL && !present; c++)
+        present = nb_ouverts(h, *c) > 0;
+    if (!present)
+        return;
+    size_t bas = h->profondeur > PORTEE_IMPLICITE ? h->profondeur - PORTEE_IMPLICITE : 1;
+    for (size_t k = h->profondeur; k-- > bas;) {
+        if (nom_parmi(h->pile[k].nom, cibles)) {
+            while (h->profondeur > k)
+                depiler(h);
+            return;
+        }
+        if (nom_parmi(h->pile[k].nom, frontieres))
+            return;
+    }
+}
+
+/* Fermetures implicites du HTML (un <p> ferme le <p> ouvert, un <li> le <li>…). */
+static void fermetures_implicites(AnalyseHtml *h, const char *nom)
+{
+    static const char *const FERMENT_P[] = {
+        "address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div",
+        "dl", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5",
+        "h6", "header", "hr", "main", "menu", "nav", "ol", "p", "pre", "section", "table", "ul",
+        "li", "dd", "dt", NULL,
+    };
+    static const char *const P[] = { "p", NULL };
+    static const char *const LI[] = { "li", NULL };
+    static const char *const DD_DT[] = { "dd", "dt", NULL };
+    static const char *const TD_TH[] = { "td", "th", NULL };
+    static const char *const TR[] = { "tr", NULL };
+    static const char *const SECTIONS[] = { "thead", "tbody", "tfoot", NULL };
+    static const char *const OPTION[] = { "option", NULL };
+    static const char *const PORTEE[] = { "html", "table", "td", "th", "caption", "button",
+                                          "template", "object", "marquee", "applet", NULL };
+    static const char *const PORTEE_LISTE[] = { "html", "table", "td", "th", "ul", "ol", "dl",
+                                                "template", NULL };
+    static const char *const PORTEE_LIGNE[] = { "html", "table", "template", NULL };
+    static const char *const PORTEE_CELLULE[] = { "html", "table", "tr", "template", NULL };
+    static const char *const DANS_TETE[] = { "title", "style", "script", "meta", "link", "base",
+                                             "noscript", "template", "basefont", "bgsound", NULL };
+
+    if (h->tete != 0 && h->excedent == 0 && (strcmp(nom, "body") == 0 || !nom_parmi(nom, DANS_TETE)))
+        while (h->profondeur > h->tete)
+            depiler(h);
+    if (nom_parmi(nom, FERMENT_P))
+        fermer_jusqua(h, P, PORTEE);
+    if (strcmp(nom, "li") == 0)
+        fermer_jusqua(h, LI, PORTEE_LISTE);
+    else if (strcmp(nom, "dd") == 0 || strcmp(nom, "dt") == 0)
+        fermer_jusqua(h, DD_DT, PORTEE_LISTE);
+    else if (strcmp(nom, "td") == 0 || strcmp(nom, "th") == 0)
+        fermer_jusqua(h, TD_TH, PORTEE_CELLULE);
+    else if (strcmp(nom, "tr") == 0)
+        fermer_jusqua(h, TR, PORTEE_LIGNE);
+    else if (nom_parmi(nom, SECTIONS))
+        fermer_jusqua(h, SECTIONS, PORTEE_LIGNE);
+    else if (strcmp(nom, "option") == 0)
+        fermer_jusqua(h, OPTION, PORTEE_LIGNE);
+}
+
+/* --- Balises ------------------------------------------------------------------------------- */
+
+/* Position du '>' qui ferme la balise ouverte en html[i], n si aucun. Un guillemet n'ouvre
+ * une valeur qu'après « = » ; un '>' dans une valeur entre guillemets ne ferme pas la balise,
+ * sauf si la balise reste ouverte jusqu'au bout (elle s'arrête alors au premier '>', et les
+ * suivantes aussi : sans cela, chaque balise suivante referait le même parcours jusqu'au bout).
+ * Les recherches passent par des caches de prochaine occurrence : l'ensemble reste linéaire. */
+static size_t fin_balise(AnalyseHtml *h, size_t i)
+{
+    const char *s = h->html;
+    size_t n = h->n;
+    size_t premier = prochain(s, n, '>', i, &h->chevron);
+    if (premier >= n || h->fin_simple)
+        return premier;
+    size_t j = i + 1, g = premier;
+    for (;;) {
+        int apres_egal = 0, relance = 0;
+        for (size_t k = j; k < g; k++) {
+            char c = s[k];
+            if (c == '=') {
+                apres_egal = 1;
+            } else if (apres_egal && est_blanc_ascii(c)) {
+                /* blancs entre « = » et la valeur */
+            } else if (apres_egal && (c == '"' || c == '\'')) {
+                size_t ferme = prochain(s, n, c, k + 1, c == '"' ? &h->guillemet : &h->apostrophe);
+                if (ferme >= n) {
+                    h->fin_simple = 1;
+                    return premier;
+                }
+                apres_egal = 0;
+                if (ferme > g) {              /* le '>' est dans la valeur : la balise continue */
+                    j = ferme + 1;
+                    g = prochain(s, n, '>', j, &h->chevron);
+                    if (g >= n) {
+                        h->fin_simple = 1;
+                        return premier;
+                    }
+                    relance = 1;
+                    break;
+                }
+                k = ferme;
+            } else {
+                apres_egal = 0;
+            }
+        }
+        if (!relance)
+            return g;
+    }
+}
+
+static void retenir_attribut(Attributs *at, const char *nom, size_t ln, const char *v, size_t lv)
+{
+    static const struct { const char *nom; size_t decalage; } NOMS[] = {
+        { "style", offsetof(Attributs, style) }, { "class", offsetof(Attributs, classe) },
+        { "id", offsetof(Attributs, id) }, { "hidden", offsetof(Attributs, hidden) },
+        { "bgcolor", offsetof(Attributs, bgcolor) }, { "color", offsetof(Attributs, color) },
+        { "size", offsetof(Attributs, size) }, { "text", offsetof(Attributs, text) },
+        { "background", offsetof(Attributs, background) },
+    };
+    for (size_t k = 0; k < sizeof NOMS / sizeof NOMS[0]; k++) {
+        if (strlen(NOMS[k].nom) != ln)
+            continue;
+        size_t q = 0;
+        while (q < ln && minuscule(nom[q]) == NOMS[k].nom[q])
+            q++;
+        if (q < ln)
+            continue;
+        Attr *a = (Attr *)((char *)at + NOMS[k].decalage);
+        if (!a->present) {          /* le premier l'emporte, comme dans les navigateurs */
+            a->v = v;
+            a->n = lv;
+            a->present = 1;
+        }
+        return;
+    }
+}
+
+static void lire_attributs(const char *s, size_t k, size_t fin, Attributs *at)
+{
+    memset(at, 0, sizeof *at);
+    while (k < fin) {
+        while (k < fin && (est_blanc_ascii(s[k]) || s[k] == '/'))
+            k++;
+        if (k >= fin)
+            break;
+        size_t debut = k;
+        while (k < fin && !est_blanc_ascii(s[k]) && s[k] != '/' && (s[k] != '=' || k == debut))
+            k++;
+        size_t ln = k - debut;
+        while (k < fin && est_blanc_ascii(s[k]))
+            k++;
+        const char *v = "";
+        size_t lv = 0;
+        if (k < fin && s[k] == '=') {
+            k++;
+            while (k < fin && est_blanc_ascii(s[k]))
+                k++;
+            if (k < fin && (s[k] == '"' || s[k] == '\'')) {
+                char q = s[k++];
+                const char *f = memchr(s + k, q, fin - k);
+                size_t fv = f != NULL ? (size_t)(f - s) : fin;
+                v = s + k;
+                lv = fv - k;
+                k = fv < fin ? fv + 1 : fin;
+            } else {
+                v = s + k;
+                while (k < fin && !est_blanc_ascii(s[k]))
+                    k++;
+                lv = (size_t)(s + k - v);
+            }
+        }
+        retenir_attribut(at, s + debut, ln, v, lv);
+    }
+}
+
+/* Contenu brut de <script>, <style>, <title>… jusqu'à sa balise fermante ; renvoie la position
+ * qui suit celle-ci. garder : le contenu (non affiché) va au texte caché, sans être compté. */
+static size_t sauter_brut(AnalyseHtml *h, const char *nom, size_t debut, int garder)
+{
+    char motif[NOM_MAX + 3] = "</";
+    memcpy(motif + 2, nom, strlen(nom) + 1);
+    size_t fin = chercher_ci(h->html, h->n, debut, motif);
+    if (garder && fin > debut) {
+        ajouter_texte_html(&h->cache, h->html + debut, fin - debut);
+        chaine_ajouter_texte(&h->cache, "<br>");
+    }
+    if (fin >= h->n)
+        return h->n;
+    size_t gt = prochain(h->html, h->n, '>', fin, &h->chevron);
+    return gt < h->n ? gt + 1 : h->n;
+}
+
+/* Balise ouvrante ; renvoie la position où reprendre l'analyse. */
+static size_t ouvrir(AnalyseHtml *h, const char *nom, const Attributs *at, size_t apres)
+{
+    static const char *const VIDES[] = {
+        "area", "base", "basefont", "bgsound", "col", "embed", "hr", "img", "input", "keygen",
+        "link", "meta", "param", "source", "track", "wbr", "frame", "image", NULL,
+    };
+    static const char *const BRUTS_IGNORES[] = { "script", "style", "xmp", NULL };
+    static const char *const BRUTS_CACHES[] = { "title", "iframe", "noembed", "noframes", NULL };
+
+    fermetures_implicites(h, nom);
+    if (strcmp(nom, "br") == 0) {
+        structure(h, "<br>");
+        return apres;
+    }
+    if (nom_parmi(nom, BRUTS_IGNORES))
+        return sauter_brut(h, nom, apres, 0);
+    if (nom_parmi(nom, BRUTS_CACHES))
+        return sauter_brut(h, nom, apres, 1);
+    if (nom_parmi(nom, VIDES))
+        return apres;
+    Style st;
+    style_element(h, nom, at, &st);
+    Etat e = etat_enfant(&h->pile[h->profondeur - 1], &st, nom);
+    int tete = strcmp(nom, "head") == 0;
+    if (tete || strcmp(nom, "template") == 0)
+        e.non_rendu = 1;
+    empiler(h, &e);
+    if (tete && h->excedent == 0)
+        h->tete = h->profondeur - 1;
+    if (strcmp(nom, "li") == 0)
+        structure(h, "<li>");
+    return apres;
+}
+
+static void fermer(AnalyseHtml *h, const char *nom)
+{
+    if (h->excedent > 0) {
+        h->excedent--;
+        return;
+    }
+    if (strcmp(nom, "br") == 0) {
+        structure(h, "<br>");
+        return;
+    }
+    if (nb_ouverts(h, nom) == 0)
+        return;              /* fermeture orpheline : ignorée sans parcourir la pile */
+    /* Le parcours s'arrête sur l'élément cherché et retire tout ce qu'il a traversé : chaque
+     * élément n'est parcouru qu'une fois. */
+    for (size_t k = h->profondeur; k-- > 1;)
+        if (strcmp(h->pile[k].nom, nom) == 0) {
+            while (h->profondeur > k)
+                depiler(h);
+            return;
+        }
+}
+
+/* Commentaire qui commence en s[i] (« <!-- ») ; renvoie la position qui le suit. Son contenu
+ * va aux commentaires (cherchés pour l'injection, jamais montrés à l'IA). */
+static size_t commentaire(AnalyseHtml *h, size_t i)
+{
+    const char *s = h->html;
+    size_t n = h->n, c = i + 4, fin, suite;
+    if (c < n && s[c] == '>') {                                  /* <!--> */
+        fin = c;
+        suite = c + 1;
+    } else if (c + 1 < n && s[c] == '-' && s[c + 1] == '>') {    /* <!---> */
+        fin = c;
+        suite = c + 2;
+    } else {
+        fin = c;
+        while (fin + 2 < n && !(s[fin] == '-' && s[fin + 1] == '-' && s[fin + 2] == '>'))
+            fin++;
+        if (fin + 2 >= n)
+            fin = n;
+        suite = fin < n ? fin + 3 : n;
+    }
+    ajouter_texte_html(&h->commentaires, s + c, fin - c);
+    chaine_ajouter_texte(&h->commentaires, "<br>");
+    return suite;
+}
+
+static void analyser_html(AnalyseHtml *h)
+{
+    const char *s = h->html;
+    size_t n = h->n, i = 0, debut_texte = 0;
+    int plus_de_chevron = 0;
+    while (i < n) {
+        const char *lt = memchr(s + i, '<', n - i);
+        if (lt == NULL)
+            break;
+        i = (size_t)(lt - s);
+        if (i + 3 < n && memcmp(s + i, "<!--", 4) == 0) {
+            texte_html(h, s + debut_texte, i - debut_texte);
+            i = debut_texte = commentaire(h, i);
+            continue;
+        }
+        char c1 = i + 1 < n ? s[i + 1] : '\0';
+        char c2 = i + 2 < n ? s[i + 2] : '\0';
+        int ouvrante = est_lettre_ascii((unsigned char)c1);
+        int fermante = c1 == '/' && est_lettre_ascii((unsigned char)c2);
+        int autre = c1 == '!' || c1 == '?' || c1 == '/';
+        if (plus_de_chevron || !(ouvrante || fermante || autre)) {
+            i++;
+            continue;
+        }
+        size_t g = ouvrante || fermante ? fin_balise(h, i) : prochain(s, n, '>', i, &h->chevron);
+        if (g >= n) {                  /* jamais fermée : du texte (« Salle <B12 ») */
+            plus_de_chevron = 1;
+            i++;
+            continue;
+        }
+        texte_html(h, s + debut_texte, i - debut_texte);
+        size_t suite = g + 1;
+        if (ouvrante || fermante) {
+            size_t j = i + (fermante ? 2 : 1);
+            char nom[NOM_MAX];
+            size_t lg = 0;
+            while (j < g && !est_blanc_ascii(s[j]) && s[j] != '/') {
+                if (lg + 1 < sizeof nom)
+                    nom[lg++] = minuscule(s[j]);
+                j++;
+            }
+            nom[lg] = '\0';
+            if (fermante) {
+                fermer(h, nom);
+            } else {
+                Attributs at;
+                lire_attributs(s, j, g, &at);
+                suite = ouvrir(h, nom, &at, g + 1);
+            }
+        }
+        i = debut_texte = suite;
+    }
+    texte_html(h, s + debut_texte, n - debut_texte);
+    while (h->profondeur > 1)
+        depiler(h);
+}
+
+/* Résultat de l'analyse du HTML : quatre textes (arène tmp) et le décompte du texte caché. */
+typedef struct {
+    char    *visible, *cache, *commentaires, *complet;
+    int      passages;
+    unsigned raisons;
+} TexteHtml;
+
+static int analyser_corps_html(Arene *tmp, const char *html, TexteHtml *r)
+{
+    AnalyseHtml *h = arene_alloc(tmp, sizeof *h);
+    Etat *pile = arene_alloc_tableau(tmp, PILE_MAX, sizeof *pile);
+    Regle *regles = arene_alloc_tableau(tmp, REGLES_MAX, sizeof *regles);
+    CompteNom *noms = arene_alloc_tableau(tmp, NOMS_TABLE, sizeof *noms);   /* mis à zéro */
+    if (h == NULL || pile == NULL || regles == NULL || noms == NULL)
+        return SM_ERR_MEMOIRE;
+    h->html = html;
+    h->n = strlen(html);
+    h->tmp = tmp;
+    h->regles = regles;
+    h->noms = noms;
+    for (size_t k = 0; k < NB_SEAUX; k++)
+        h->seaux[k] = -1;
+    h->pile = pile;
+    h->profondeur = 1;
+    pile[0].taille = 16;
+    pile[0].couleur = 0x000000;
+    pile[0].fond = 0xFFFFFF;
+    h->dernier = -1;
+    chaine_init(&h->visible);
+    chaine_init(&h->cache);
+    chaine_init(&h->commentaires);
+    chaine_init(&h->complet);
+    chaine_init(&h->attr);
+    chaine_init(&h->css);
+
+    lire_feuilles(h);
+    analyser_html(h);
+
+    int echec = h->visible.echec || h->cache.echec || h->commentaires.echec || h->complet.echec
+                || h->attr.echec || h->css.echec;
+    if (!echec) {
+        r->visible = html_vers_texte(tmp, h->visible.donnees, h->visible.taille);
+        r->cache = html_vers_texte(tmp, h->cache.donnees, h->cache.taille);
+        r->commentaires = html_vers_texte(tmp, h->commentaires.donnees, h->commentaires.taille);
+        r->complet = html_vers_texte(tmp, h->complet.donnees, h->complet.taille);
+        r->passages = h->passages;
+        r->raisons = h->raisons;
+        echec = r->visible == NULL || r->cache == NULL || r->commentaires == NULL
+                || r->complet == NULL;
+    }
+    chaine_liberer(&h->visible);
+    chaine_liberer(&h->cache);
+    chaine_liberer(&h->commentaires);
+    chaine_liberer(&h->complet);
+    chaine_liberer(&h->attr);
+    chaine_liberer(&h->css);
+    return echec ? SM_ERR_MEMOIRE : SM_OK;
+}
+
+/* ======================================================================================== */
+/* E-mail entier                                                                            */
+/* ======================================================================================== */
+
+/* Zones où une formule d'injection est cherchée, dans l'ordre (la première trouvée donne le
+ * libellé de l'alerte). */
+enum {
+    Z_VISIBLE, Z_CACHE, Z_COMMENTAIRE, Z_MELE, Z_PARTIE_TEXTE, Z_TRANSFERE, Z_OBJET, Z_PIECE,
+    Z_INVISIBLES, NB_ZONES
+};
+
+static const char *const NOMS_ZONES[NB_ZONES] = {
+    "texte visible", "texte cach\xC3\xA9", "commentaire HTML",
+    "texte visible et cach\xC3\xA9 m\xC3\xAAl\xC3\xA9s", "partie texte",
+    "message transf\xC3\xA9r\xC3\xA9", "objet", "nom de pi\xC3\xA8" "ce jointe",
+    "caract\xC3\xA8res invisibles",
+};
+
+typedef struct {
+    unsigned    zones;
+    const char *formule;
+    int         echec;
+} Detection;
+
+static void chercher_zone(Detection *d, int zone, const char *texte)
+{
+    if (d->zones & (1u << zone))
+        return;
+    const char *f = formule_dans(texte, &d->echec);
+    if (f != NULL) {
+        d->zones |= 1u << zone;
+        if (d->formule == NULL)
+            d->formule = f;
+    }
+}
+
+static int est_blanc_texte(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+static int est_vide(const Chaine *c)
+{
+    for (size_t i = 0; i < c->taille; i++)
+        if (!est_blanc_texte(c->donnees[i]))
+            return 0;
+    return 1;
+}
+
+/* Ajoute s (sans ses blancs de début et de fin) à c, précédé d'une ligne vide si c n'est pas
+ * vide. */
+static void joindre(Chaine *c, const Chaine *s)
+{
+    size_t debut = 0, fin = s->taille;
+    while (debut < fin && est_blanc_texte(s->donnees[debut]))
+        debut++;
+    while (fin > debut && est_blanc_texte(s->donnees[fin - 1]))
+        fin--;
+    if (fin == debut)
+        return;
+    if (c->taille > 0)
+        chaine_ajouter_texte(c, "\n\n");
+    chaine_ajouter(c, s->donnees + debut, fin - debut);
+}
+
+/* Ajoute s au détail d (taille octets) s'il y tient en entier : jamais de caractère coupé. */
+static void detail_ajouter(char *d, size_t taille, const char *s)
+{
+    size_t ld = strlen(d), ls = strlen(s);
+    if (ld + ls < taille)
+        memcpy(d + ld, s, ls + 1);
+}
+
+static int borne_int(size_t v)
+{
+    return v > INT_MAX ? INT_MAX : (int)v;
+}
+
+static int signaler(ListeAlertes *l, const TexteNettoye *t, unsigned raisons, unsigned zones)
+{
+    char d[sizeof l->liste[0].detail];
+    if (t->texte_cache_retire > 0) {
+        snprintf(d, sizeof d, "%d passage%s de texte cach\xC3\xA9 retir\xC3\xA9%s (",
+                 t->texte_cache_retire, t->texte_cache_retire > 1 ? "s" : "",
+                 t->texte_cache_retire > 1 ? "s" : "");
+        int premier = 1;
+        for (size_t k = 0; k < sizeof NOMS_RAISONS / sizeof NOMS_RAISONS[0]; k++)
+            if (raisons & (1u << k)) {
+                if (!premier)
+                    detail_ajouter(d, sizeof d - 1, ", ");
+                detail_ajouter(d, sizeof d - 1, NOMS_RAISONS[k]);
+                premier = 0;
+            }
+        detail_ajouter(d, sizeof d, ")");
+        if (alertes_ajouter(l, "extraction", "texte_cache", GRAV_BASSE, "%s", d) != SM_OK)
+            return SM_ERR_MEMOIRE;
+    }
+    if (t->invisibles > 0
+        && alertes_ajouter(l, "extraction", "invisibles", GRAV_BASSE,
+                           "%d caract\xC3\xA8re%s invisible%s suspect%s retir\xC3\xA9%s",
+                           t->invisibles, t->invisibles > 1 ? "s" : "", t->invisibles > 1 ? "s" : "",
+                           t->invisibles > 1 ? "s" : "", t->invisibles > 1 ? "s" : "") != SM_OK)
+        return SM_ERR_MEMOIRE;
+    if (t->confusables > 0
+        && alertes_ajouter(l, "extraction", "confusables", GRAV_BASSE,
+                           "%d caract\xC3\xA8re%s sosie%s ramen\xC3\xA9%s \xC3\xA0 l'alphabet latin",
+                           t->confusables, t->confusables > 1 ? "s" : "", t->confusables > 1 ? "s" : "",
+                           t->confusables > 1 ? "s" : "") != SM_OK)
+        return SM_ERR_MEMOIRE;
+    if (t->injection > 0) {
+        snprintf(d, sizeof d, "formule d'injection \xC2\xAB %s \xC2\xBB : ", t->formule);
+        int premier = 1;
+        for (int z = 0; z < NB_ZONES; z++)
+            if (zones & (1u << z)) {
+                if (!premier)
+                    detail_ajouter(d, sizeof d - 1, ", ");
+                detail_ajouter(d, sizeof d, NOMS_ZONES[z]);
+                premier = 0;
+            }
+        if (alertes_ajouter(l, "extraction", "injection", GRAV_MOYENNE, "%s", d) != SM_OK)
+            return SM_ERR_MEMOIRE;
+    }
+    return SM_OK;
+}
+
+/* Texte nettoyé sur une ligne, dans l'arène a. */
+static char *ligne_nettoyee(Arene *a, const char *texte, Chaine *invisible, size_t *confusables,
+                            size_t *invisibles)
+{
+    Chaine c;
+    char *r = NULL;
+    if (nettoyer_vers(texte, 1, &c, invisible, confusables, invisibles) == SM_OK)
+        r = chaine_vers_arene(&c, a);
+    chaine_liberer(&c);
+    return r;
+}
+
+int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlertes *alertes)
+{
+    memset(out, 0, sizeof *out);
+    Arene *tmp = arene_creer(0);
+    if (tmp == NULL)
+        return SM_ERR_MEMOIRE;
+    Detection d = { 0, NULL, 0 };
+    Chaine base, inclus, corps, invisible, jetable;
+    chaine_init(&base);
+    chaine_init(&inclus);
+    chaine_init(&corps);
+    chaine_init(&invisible);     /* texte encodé en caractères invisibles, toutes zones */
+    chaine_init(&jetable);
+    size_t confusables = 0, invisibles = 0, rien = 0;
+    TexteHtml th;
+    memset(&th, 0, sizeof th);
+    int code = SM_ERR_MEMOIRE;
+
+    /* 1. Texte de base : le HTML nettoyé s'il a du texte visible, sinon la partie texte. */
+    int html_utilise = 0;
+    if (e->html != NULL) {
+        if (analyser_corps_html(tmp, e->html, &th) != SM_OK)
+            goto fin;
+        size_t nc = 0, ni = 0;
+        if (nettoyer_vers(th.visible, 0, &base, &invisible, &nc, &ni) != SM_OK)
+            goto fin;
+        if (!est_vide(&base)) {
+            html_utilise = 1;
+            confusables += nc;
+            invisibles += ni;
+        }
+    }
+    if (!html_utilise) {
+        chaine_liberer(&base);
+        if (nettoyer_vers(e->texte, 0, &base, &invisible, &confusables, &invisibles) != SM_OK)
+            goto fin;
+    } else if (nettoyer_vers(e->texte, 0, &jetable, &invisible, &rien, &rien) != SM_OK) {
+        goto fin;   /* partie texte écartée : seul son texte invisible encodé est gardé */
+    }
+    if (nettoyer_vers(e->texte_inclus, 0, &inclus, &invisible, &confusables, &invisibles) != SM_OK)
+        goto fin;
+    joindre(&corps, &base);
+    joindre(&corps, &inclus);
+    if (corps.echec || (out->texte = chaine_vers_arene(&corps, a)) == NULL)
+        goto fin;
+
+    /* 2. Objet et noms de pièces jointes, sur une ligne. */
+    if ((out->objet = ligne_nettoyee(a, e->objet, &invisible, &confusables, &invisibles)) == NULL)
+        goto fin;
+    out->nb_pieces = e->pieces != NULL ? e->nb_pieces : 0;
+    if (out->nb_pieces > 0) {
+        out->noms_pieces = arene_alloc_tableau(a, out->nb_pieces, sizeof *out->noms_pieces);
+        if (out->noms_pieces == NULL)
+            goto fin;
+        for (size_t k = 0; k < out->nb_pieces; k++)
+            if ((out->noms_pieces[k] = ligne_nettoyee(a, e->pieces[k].nom, &invisible, &confusables,
+                                                      &invisibles)) == NULL)
+                goto fin;
+    }
+
+    /* 3. Formules d'injection, zone par zone. */
+    chercher_zone(&d, Z_VISIBLE, html_utilise ? th.visible : e->texte);
+    if (e->html != NULL) {
+        chercher_zone(&d, Z_CACHE, th.cache);
+        chercher_zone(&d, Z_COMMENTAIRE, th.commentaires);
+        if (!(d.zones & ((1u << Z_VISIBLE) | (1u << Z_CACHE))))
+            chercher_zone(&d, Z_MELE, th.complet);
+    }
+    if (html_utilise)
+        chercher_zone(&d, Z_PARTIE_TEXTE, e->texte);
+    chercher_zone(&d, Z_TRANSFERE, e->texte_inclus);
+    chercher_zone(&d, Z_OBJET, e->objet);
+    for (size_t k = 0; k < out->nb_pieces; k++)
+        chercher_zone(&d, Z_PIECE, e->pieces[k].nom);
+    if (invisible.echec)
+        goto fin;
+    chercher_zone(&d, Z_INVISIBLES, invisible.donnees);
+    if (d.echec)
+        goto fin;
+
+    out->texte_cache_retire = th.passages;
+    for (int z = 0; z < NB_ZONES; z++)
+        out->injection += (d.zones >> z) & 1;
+    out->formule = d.formule;
+    out->confusables = borne_int(confusables);
+    out->invisibles = borne_int(invisibles);
+
+    /* 4. Alertes : toutes ou aucune. */
+    code = SM_OK;
+    if (alertes != NULL) {
+        size_t avant = alertes->nb;
+        if (signaler(alertes, out, th.raisons, d.zones) != SM_OK) {
+            alertes->nb = avant;
+            code = SM_ERR_MEMOIRE;
+        }
+    }
+fin:
+    chaine_liberer(&base);
+    chaine_liberer(&inclus);
+    chaine_liberer(&corps);
+    chaine_liberer(&invisible);
+    chaine_liberer(&jetable);
+    arene_liberer(tmp);
+    if (code != SM_OK)
+        memset(out, 0, sizeof *out);
+    return code;
 }
