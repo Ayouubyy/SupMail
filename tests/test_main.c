@@ -45,6 +45,7 @@ void suite_pieges(void);
 void suite_client_ia(void);
 void suite_garde_fou(void);
 void suite_prompt(void);
+void suite_contexte_ia(void);
 
 int main(int argc, char **argv)
 {
@@ -92,6 +93,7 @@ int main(int argc, char **argv)
     suite_client_ia();
     suite_garde_fou();
     suite_prompt();
+    suite_contexte_ia();
 
     return mt_resume();
 }
