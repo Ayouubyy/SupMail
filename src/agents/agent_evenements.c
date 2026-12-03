@@ -1,12 +1,14 @@
 /* agent_evenements.c — agent c : événements écrits dans le texte (voir agent_evenements.h). */
 #include "agents/agent_evenements.h"
 #include "agents/prompt.h"
+#include "security/extraction.h"
 #include "util/erreurs.h"
 
 #include <string.h>
 
 #define INSTANT_MAX 253402300799LL   /* 9999-12-31T23:59:59Z */
 #define TUNIS       3600             /* Africa/Tunis : UTC+1 toute l'année */
+#define PROCHE_MAX  (3 * 86400LL)    /* « à quelques jours » d'une date des règles */
 
 /* Contexte du garde-fou de l'agent c : la réponse acceptée est rangée dans evs. */
 typedef struct {
@@ -26,6 +28,13 @@ static int garder(void *contexte, const char *reponse, size_t n, GardeMotif *mot
 static int64_t ecart(int64_t x, int64_t y)
 {
     return x > y ? x - y : y - x;   /* x et y entre -1 jour et l'an 9999 : pas de débordement */
+}
+
+/* Un début de date des règles assez borné pour les calculs (jour à Tunis, écarts) : ceux de
+ * l'extracteur le sont toujours ; une structure rendue par l'appelant est vérifiée. */
+static int debut_borne(int64_t t)
+{
+    return t >= -INSTANT_MAX && t <= INSTANT_MAX;
 }
 
 /* Date de départ des dates relatives : la date d'envoi, sauf absente ou à plus d'un an de la
@@ -142,12 +151,142 @@ static void lire_regles(ResultatEvenements *r, const char *texte, int64_t ref, i
     }
 }
 
-/* Même moment : même début, ou même jour à Tunis quand l'un des deux est sans heure. */
-static int meme_moment(const EvenementTexte *ev, const EvenementIA *x)
+/* Même moment qu'une date des règles (telle que l'extracteur l'a lue) : même début, ou même jour
+ * à Tunis quand l'un des deux est sans heure. */
+static int meme_moment(const DateTexte *d, const EvenementIA *x)
 {
-    if (ev->debut == x->debut)
+    if (d->debut == x->debut)
         return 1;
-    return (ev->journee || x->journee) && jour_tunis(ev->debut) == jour_tunis(x->debut);
+    return (d->journee || x->journee) && jour_tunis(d->debut) == jour_tunis(x->debut);
+}
+
+/* ---- « Même phrase » : titres proches, même lieu ---- */
+
+/* Formes de comparaison (extraction_normaliser : sans accents ni casse, sosies ramenés au latin,
+ * ponctuation → espace) des titres et des lieux, calculées avant de toucher au résultat : la
+ * fusion elle-même ne peut plus échouer. */
+typedef struct {
+    const char *titre_regle[AGENT_EVENEMENTS_REGLES_MAX];  /* titre de l'événement des règles */
+    int         titre_phrase[AGENT_EVENEMENTS_REGLES_MAX]; /* 1 : écrit par les règles, pas l'objet */
+    const char *lieu_regle[AGENT_EVENEMENTS_REGLES_MAX];
+    const char *titre_ia[GARDE_EVENEMENTS_MAX];
+    const char *lieu_ia[GARDE_EVENEMENTS_MAX];
+} Formes;
+
+/* Forme de comparaison d'un texte UTF-8 terminé par NUL (au plus max octets lus) ; NULL si la
+ * mémoire manque. */
+static const char *forme(Arene *a, const char *src, size_t max)
+{
+    char tampon[GARDE_TITRE_POINTS * 4 + 1];
+    copier(tampon, sizeof tampon, src, max);
+    return extraction_normaliser(a, tampon);
+}
+
+static int preparer_formes(Arene *a, const ResultatEvenements *r, const char *titre_objet,
+                           const EvenementsIA *ia, Formes *f)
+{
+    memset(f, 0, sizeof *f);
+    for (size_t j = 0; j < r->nb_regles && j < AGENT_EVENEMENTS_REGLES_MAX; j++) {
+        const DateTexte *d = &r->regles[j];
+        f->titre_phrase[j] = d->titre[0] != '\0';
+        f->titre_regle[j] = f->titre_phrase[j] ? forme(a, d->titre, sizeof d->titre)
+                                               : forme(a, titre_objet, GARDE_TITRE_POINTS * 4 + 1);
+        f->lieu_regle[j] = forme(a, d->lieu, sizeof d->lieu);
+        if (f->titre_regle[j] == NULL || f->lieu_regle[j] == NULL)
+            return SM_ERR_MEMOIRE;
+    }
+    for (size_t i = 0; i < ia->nb && i < GARDE_EVENEMENTS_MAX; i++) {
+        const EvenementIA *x = &ia->evenements[i];
+        f->titre_ia[i] = forme(a, x->titre, sizeof x->titre);
+        f->lieu_ia[i] = forme(a, x->lieu, sizeof x->lieu);
+        if (f->titre_ia[i] == NULL || f->lieu_ia[i] == NULL)
+            return SM_ERR_MEMOIRE;
+    }
+    return SM_OK;
+}
+
+/* Mots qui ne disent rien de l'événement : articles, prépositions, mois et jours (une date
+ * reste parfois dans le titre de l'IA, les règles l'ont retirée du leur). */
+static const char *const MOTS_VIDES[] = {
+    "a", "au", "aux", "avec", "d", "dans", "de", "des", "du", "en", "et", "l", "la", "le", "les",
+    "ou", "par", "pour", "sur", "un", "une", "and", "at", "for", "in", "of", "on", "the", "to",
+    "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre",
+    "octobre", "novembre", "decembre", "janv", "fevr", "avr", "juil", "sept", "oct", "nov", "dec",
+    "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche", NULL
+};
+
+static int mot_vide(const char *m, size_t l)
+{
+    if (l == 1 && *m == ':')
+        return 1;
+    for (const char *const *v = MOTS_VIDES; *v != NULL; v++)
+        if (strlen(*v) == l && memcmp(*v, m, l) == 0)
+            return 1;
+    return 0;
+}
+
+/* Mot suivant (hors mots vides) d'une forme, à partir de *s ; 0 à la fin. */
+static int mot_suivant(const char **s, const char **mot, size_t *l)
+{
+    const char *p = *s;
+    for (;;) {
+        while (*p == ' ' || *p == '\n')
+            p++;
+        if (*p == '\0') {
+            *s = p;
+            return 0;
+        }
+        const char *debut = p;
+        while (*p != '\0' && *p != ' ' && *p != '\n')
+            p++;
+        if (!mot_vide(debut, (size_t)(p - debut))) {
+            *mot = debut;
+            *l = (size_t)(p - debut);
+            *s = p;
+            return 1;
+        }
+    }
+}
+
+/* 1 si la forme f contient le mot (m, l), parmi ses mots qui commencent avant fin. */
+static int contient_mot(const char *f, const char *fin, const char *m, size_t l)
+{
+    const char *s = f, *x;
+    size_t n;
+    while (mot_suivant(&s, &x, &n) && x < fin)
+        if (n == l && memcmp(x, m, l) == 0)
+            return 1;
+    return 0;
+}
+
+/* Mots distincts de x (hors mots vides) : *nb ; parmi eux, *communs sont aussi dans y. */
+static void compter_mots(const char *x, const char *y, size_t *nb, size_t *communs)
+{
+    const char *s = x, *m;
+    size_t l;
+    *nb = 0;
+    *communs = 0;
+    while (mot_suivant(&s, &m, &l)) {
+        if (contient_mot(x, m, m, l))
+            continue;   /* déjà compté */
+        (*nb)++;
+        if (contient_mot(y, y + strlen(y), m, l))
+            (*communs)++;
+    }
+}
+
+/* Titres de la même phrase : plus de la moitié des mots du plus court sont dans l'autre
+ * (« DS Traitement du signal » et « DS de traitement du signal », « Épreuve » et « épreuve » ;
+ * pas « Réunion du club » et « Réunion des délégués »). */
+static int titres_proches(const char *x, const char *y)
+{
+    size_t nx, ny, communs, inutile;
+    compter_mots(x, y, &nx, &communs);
+    compter_mots(y, x, &ny, &inutile);
+    if (nx == 0 || ny == 0)
+        return 0;
+    size_t court = nx < ny ? nx : ny;
+    return 2 * communs > court;
 }
 
 /* L'IA complète un événement des règles : ce qui manque seulement. */
@@ -170,17 +309,25 @@ static void completer(EvenementTexte *ev, const DateTexte *d, const EvenementIA 
     ev->par_ia = 1;
 }
 
-/* Un événement de l'IA qui ne tombe sur aucune date des règles contredit-il l'une d'elles
- * (même phrase : même titre ou même lieu, écrits par les règles) ? Marque les dates contredites. */
-static int contredit(ResultatEvenements *r, const EvenementIA *x)
+/* L'événement i de l'IA, qui ne tombe sur aucune date des règles, contredit-il l'une d'elles ?
+ * Même phrase, autre jour :
+ *   - titre proche du titre écrit par les règles (pas l'objet), ou même lieu ;
+ *   - ou même type (pas « autre ») à PROCHE_MAX au plus d'une date des règles que l'IA n'a pas
+ *     rendue (rendue[j] = 0) : la date mal lue d'un titre reformulé sans aucun mot commun.
+ * Marque les dates contredites. */
+static int contredit(ResultatEvenements *r, const Formes *f, size_t i, const EvenementIA *x,
+                     const unsigned char *rendue)
 {
     int oui = 0;
     for (size_t j = 0; j < r->nb_regles && j < r->nb; j++) {
-        /* Les copies bornées de l'événement : titre et lieu des règles quand ils existent. */
         const DateTexte *d = &r->regles[j];
-        const EvenementTexte *ev = &r->evenements[j];
-        if ((d->titre[0] != '\0' && x->titre[0] != '\0' && textes_egaux(ev->titre, x->titre)) ||
-            (d->lieu[0] != '\0' && x->lieu[0] != '\0' && textes_egaux(ev->lieu, x->lieu))) {
+        if (meme_moment(d, x))
+            continue;   /* même jour : pas une autre date */
+        const EvenementTexte *ev = &r->evenements[j];   /* type des règles si pas rendue */
+        if ((f->titre_phrase[j] && titres_proches(f->titre_regle[j], f->titre_ia[i])) ||
+            (f->lieu_regle[j][0] != '\0' && strcmp(f->lieu_regle[j], f->lieu_ia[i]) == 0) ||
+            (!rendue[j] && ev->type != EVT_AUTRE && x->type == ev->type &&
+             ecart(x->debut, d->debut) <= PROCHE_MAX)) {
             r->contredite[j] = 1;
             oui = 1;
         }
@@ -211,22 +358,31 @@ static void ajouter_ia(ResultatEvenements *r, const EvenementIA *x, const char *
     r->evenements[r->nb++] = ev;
 }
 
-/* Fusion d'une réponse acceptée avec le résultat des règles (déjà dans r). */
-static void fusionner(ResultatEvenements *r, const EvenementsIA *ia, const char *titre_objet)
+/* Fusion d'une réponse acceptée avec le résultat des règles (déjà dans r, sans la part de l'IA) ;
+ * f : formes des titres et lieux (preparer_formes). D'abord chaque événement de l'IA qui tombe
+ * sur une date des règles la complète ; puis les autres contredisent une date, ou s'ajoutent. */
+static void fusionner(ResultatEvenements *r, const EvenementsIA *ia, const Formes *f,
+                      const char *titre_objet)
 {
-    for (size_t i = 0; i < ia->nb && i < GARDE_EVENEMENTS_MAX; i++) {
+    size_t nb_ia = ia->nb < GARDE_EVENEMENTS_MAX ? ia->nb : GARDE_EVENEMENTS_MAX;
+    unsigned char rangee[GARDE_EVENEMENTS_MAX] = { 0 };       /* l'IA tombe sur une date */
+    unsigned char rendue[AGENT_EVENEMENTS_REGLES_MAX] = { 0 }; /* la date est rendue par l'IA */
+    for (size_t i = 0; i < nb_ia; i++) {
         const EvenementIA *x = &ia->evenements[i];
-        int trouve = 0;
         for (size_t j = 0; j < r->nb_regles && j < r->nb; j++) {
-            if (meme_moment(&r->evenements[j], x)) {
+            if (meme_moment(&r->regles[j], x)) {
                 completer(&r->evenements[j], &r->regles[j], x);
-                trouve = 1;
+                rangee[i] = 1;
+                rendue[j] = 1;
                 break;
             }
         }
-        if (trouve)
+    }
+    for (size_t i = 0; i < nb_ia; i++) {
+        if (rangee[i])
             continue;
-        if (contredit(r, x)) {
+        const EvenementIA *x = &ia->evenements[i];
+        if (contredit(r, f, i, x, rendue)) {
             r->contradictions++;   /* les règles l'emportent, sauf relecture (agent f) */
             continue;
         }
@@ -285,9 +441,15 @@ int agent_evenements(const ContexteIa *ctx, Arene *a, const PromptEntree *entree
         return code == SM_ERR_ARGUMENT ? SM_ERR_ARGUMENT : SM_ERR_MEMOIRE;
     }
     switch (out->demande.issue) {
-    case IA_ISSUE_ACCEPTEE:
-        fusionner(out, &g.evs, titre_objet);
+    case IA_ISSUE_ACCEPTEE: {
+        Formes f;
+        if (preparer_formes(a, out, titre_objet, &g.evs, &f) != SM_OK) {
+            out->demande.issue = IA_ISSUE_SANS_IA;   /* *out garde le résultat des règles */
+            return SM_ERR_MEMOIRE;
+        }
+        fusionner(out, &g.evs, &f, titre_objet);
         break;
+    }
     case IA_ISSUE_REJETEE:
         out->a_verifier = 1;   /* §7.6 : les règles restent, à vérifier */
         if (ia_alerte_rejet(alertes, AGENT_IA_EVENEMENTS, out->demande.motif) != SM_OK)
@@ -309,6 +471,9 @@ int agent_evenements_relire(const ContexteIa *ctx, Arene *a, const PromptEntree 
     if (a == NULL || entree == NULL || io == NULL || !reception_valide(reception) ||
         io->nb_regles > AGENT_EVENEMENTS_REGLES_MAX)
         return SM_ERR_ARGUMENT;
+    for (size_t i = 0; i < io->nb_regles; i++)
+        if (!debut_borne(io->regles[i].debut))
+            return SM_ERR_ARGUMENT;
     if (io->suspect)
         return SM_OK;
 
@@ -336,8 +501,11 @@ int agent_evenements_relire(const ContexteIa *ctx, Arene *a, const PromptEntree 
     if (code != SM_OK)
         return code;
     if (demande->issue == IA_ISSUE_ACCEPTEE) {
+        Formes f;
+        if (preparer_formes(a, io, titre_objet, &g.evs, &f) != SM_OK)
+            return SM_ERR_MEMOIRE;   /* io tel quel */
         reconstruire(io, titre_objet, objet);
-        fusionner(io, &g.evs, titre_objet);
+        fusionner(io, &g.evs, &f, titre_objet);
         io->demande = *demande;
     }
     return SM_OK;

@@ -274,6 +274,36 @@ static void test_relecteur_evenements(void)
     banc_ia_fermer(&b);
 }
 
+/* Titre reformulé par l'IA, sans lieu dans le texte : la contradiction est vue, c est relu et
+ * sa réponse corrigée complète la date des règles (un seul événement, à la bonne date). */
+static void test_relecteur_evenements_reformules(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    PromptEntree e = entree();
+    e.texte = "DS de traitement du signal le 3 d\xC3\xA9" "cembre \xC3\xA0 9h.";
+    ResultatEvenements rc;
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"DS Traitement du signal\","
+                         "\"debut\":\"2026-12-04T09:00\",\"type\":\"examen\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, reception(), 0, NULL, &rc), SM_OK);
+    VERIFIER_EGAL_ENTIER(rc.contradictions, 1);
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"DS Traitement du signal\","
+                         "\"debut\":\"2026-12-03T09:00\",\"type\":\"examen\"}]}");
+    Classification a = regles(CAT_EXAMEN, 0.9f);
+    ResultatRelecteur f;
+    VERIFIER_EGAL_ENTIER(relecteur_relire(&b.ctx, b.a, &e, &a, 1, reception(), NULL, &rc, &f), SM_OK);
+    VERIFIER_EGAL_ENTIER(f.relectures_c, 1);
+    VERIFIER_EGAL_ENTIER(rc.contradictions, 0);
+    VERIFIER_EGAL_ENTIER(rc.nb, 1);
+    if (rc.nb == 1) {
+        VERIFIER_EGAL_ENTIER(rc.evenements[0].debut, temps_jours_depuis_epoque(2026, 12, 3) * 86400 + 8 * 3600);
+        VERIFIER_EGAL_ENTIER(rc.evenements[0].par_ia, 1);
+    }
+    VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 2);
+    banc_ia_fermer(&b);
+}
+
 /* E-mail suspect : rien n'est relu, rien n'est demandé. */
 static void test_relecteur_suspect(void)
 {
@@ -327,6 +357,7 @@ void suite_relecteur(void)
     LANCER(test_relecteur_regle_tres_sure);
     LANCER(test_relecteur_sans_ia);
     LANCER(test_relecteur_evenements);
+    LANCER(test_relecteur_evenements_reformules);
     LANCER(test_relecteur_suspect);
     LANCER(test_relecteur_arguments);
 }

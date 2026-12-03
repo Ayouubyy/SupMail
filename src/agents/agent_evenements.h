@@ -12,9 +12,12 @@
  *      - un événement de l'IA au même début qu'une date des règles (ou le même jour, l'un des
  *        deux sans heure) la complète : titre et lieu qui manquent, fin, heure quand les règles
  *        n'en ont pas, type quand les règles ne donnent que « autre » ;
- *      - un événement de l'IA qui contredit une date des règles pour la même phrase (même titre
- *        ou même lieu, autre date) est écarté et compté dans contradictions : l'agent f peut
- *        redemander (agent_evenements_relire) ; sinon les règles l'emportent ;
+ *      - un événement de l'IA qui contredit une date des règles pour la même phrase (autre jour)
+ *        est écarté et compté dans contradictions : l'agent f peut redemander
+ *        (agent_evenements_relire) ; sinon les règles l'emportent. Même phrase : titre proche
+ *        du titre écrit par les règles (accents, casse, ponctuation et mots vides ignorés ;
+ *        plus de la moitié des mots du plus court titre dans l'autre), même lieu, ou même type
+ *        (pas « autre ») à trois jours au plus d'une date des règles que l'IA n'a pas rendue ;
  *      - un autre événement de l'IA est ajouté (les règles ne l'avaient pas vu).
  *    Une réponse rejetée deux fois : le résultat des règles reste, statut a_verifier, alerte
  *    ia_rejet (moyenne, motif seul) comme pour l'agent b.
@@ -78,7 +81,8 @@ int agent_evenements(const ContexteIa *ctx, Arene *a, const PromptEntree *entree
  * Relecture demandée par l'agent f quand io->contradictions > 0 : une seule demande, qui énonce
  * les dates des règles contredites ; une réponse acceptée remplace la part de l'IA dans io (même
  * fusion), une réponse rejetée ou absente laisse io tel quel. demande reçoit le détail.
- * SM_OK ; SM_ERR_ARGUMENT ; SM_ERR_MEMOIRE.
+ * SM_OK ; SM_ERR_ARGUMENT (dont io->nb_regles ou un début des dates des règles hors bornes) ;
+ * SM_ERR_MEMOIRE (io tel quel).
  */
 int agent_evenements_relire(const ContexteIa *ctx, Arene *a, const PromptEntree *entree,
                             int64_t reception, ResultatEvenements *io, DemandeIa *demande);

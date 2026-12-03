@@ -191,6 +191,69 @@ static void test_agent_evenements_contradiction(void)
     banc_ia_fermer(&b);
 }
 
+/* Même phrase, titre reformulé par l'IA et pas de lieu : c'est une contradiction (accents et
+ * casse ignorés, mots vides sautés) ; un événement du même type (autre qu'« autre ») à quelques
+ * jours d'une date des règles que l'IA n'a pas rendue aussi. Ni un titre qui ne partage qu'un mot
+ * sur deux, ni un autre examen quand l'IA a rendu la date des règles ne sont des contradictions. */
+static void test_agent_evenements_contradiction_reformulee(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    const char *texte = "DS de traitement du signal le 3 d\xC3\xA9" "cembre \xC3\xA0 9h.";
+    PromptEntree e = entree("Rappel", texte);
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"DS Traitement du signal\","
+                         "\"debut\":\"2026-12-04T09:00\",\"type\":\"examen\"}]}");
+    ResultatEvenements r;
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb_regles, 1);
+    VERIFIER_EGAL_ENTIER(r.nb, 1);
+    VERIFIER_EGAL_ENTIER(r.contradictions, 1);
+    VERIFIER_EGAL_ENTIER(r.contredite[0], 1);
+    if (r.nb == 1) {
+        VERIFIER_EGAL_ENTIER(r.evenements[0].debut, jour(2026, 12, 3) + 8 * 3600);
+        VERIFIER_EGAL_ENTIER(r.evenements[0].par_ia, 0);
+    }
+
+    /* « Épreuve » et « épreuve » : le type est « autre », seul le titre compte. */
+    e = entree("Rappel 2", "\xC3\x89preuve de physique le 5 d\xC3\xA9" "cembre.");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"\xC3\xA9preuve de PHYSIQUE\",\"debut\":\"2026-12-06\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb_regles, 1);
+    VERIFIER_EGAL_ENTIER(r.nb, 1);
+    VERIFIER_EGAL_ENTIER(r.contradictions, 1);
+
+    /* Aucun mot commun, même type, deux jours après une date des règles restée sans réponse. */
+    e = entree("Rappel 3", texte);
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"Examen\",\"debut\":\"2026-12-05T09:00\",\"type\":\"examen\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb, 1);
+    VERIFIER_EGAL_ENTIER(r.contradictions, 1);
+    VERIFIER_EGAL_ENTIER(r.contredite[0], 1);
+
+    /* L'IA rend la date des règles : l'autre examen est un autre événement. */
+    e = entree("Rappel 4", texte);
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"DS de traitement du signal\",\"debut\":\"2026-12-03T09:00\"},"
+                         "{\"titre\":\"Examen de rattrapage\",\"debut\":\"2026-12-05T09:00\",\"type\":\"examen\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.contradictions, 0);
+    VERIFIER_EGAL_ENTIER(r.nb, 2);
+    if (r.nb == 2) {
+        VERIFIER_EGAL_ENTIER(r.evenements[0].par_ia, 1);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].par_regles, 0);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].debut, jour(2026, 12, 5) + 8 * 3600);
+    }
+
+    /* Un mot commun sur deux (« réunion »), type « autre » : deux réunions distinctes. */
+    e = entree("Club", "R\xC3\xA9union du club le 3 d\xC3\xA9" "cembre.");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"R\xC3\xA9union des d\xC3\xA9l\xC3\xA9gu\xC3\xA9s\","
+                         "\"debut\":\"2026-12-04\"}]}");
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.contradictions, 0);
+    VERIFIER_EGAL_ENTIER(r.nb, 2);
+    banc_ia_fermer(&b);
+}
+
 /* Relecture (agent f) : les dates des règles énoncées ; une réponse acceptée remplace la part
  * de l'IA ; une réponse rejetée laisse tout en place. */
 static void test_agent_evenements_relire(void)
@@ -226,6 +289,12 @@ static void test_agent_evenements_relire(void)
     VERIFIER_EGAL_ENTIER(r.evenements[0].par_ia, 1);
     VERIFIER_EGAL_ENTIER(r.ia_utilisee, 1);
     VERIFIER_EGAL_ENTIER(agent_evenements_relire(&b.ctx, b.a, &e, envoi(), NULL, &d), SM_ERR_ARGUMENT);
+    /* Une date des règles hors bornes (structure abîmée par l'appelant) : refusée, sans calcul. */
+    ResultatEvenements abime = r;
+    abime.regles[0].debut = INT64_MAX;
+    int n = faux_llama_nb_completions(b.f);
+    VERIFIER_EGAL_ENTIER(agent_evenements_relire(&b.ctx, b.a, &e, envoi(), &abime, &d), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), n);
     banc_ia_fermer(&b);
 }
 
@@ -384,6 +453,7 @@ void suite_agent_evenements(void)
     LANCER(test_agent_evenements_ia_complete);
     LANCER(test_agent_evenements_ia_ajoute);
     LANCER(test_agent_evenements_contradiction);
+    LANCER(test_agent_evenements_contradiction_reformulee);
     LANCER(test_agent_evenements_relire);
     LANCER(test_agent_evenements_rejet);
     LANCER(test_agent_evenements_suspect);

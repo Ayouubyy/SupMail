@@ -12,8 +12,9 @@
  *         relecture rejetée par le garde-fou laisse la réponse précédente et compte ;
  *       . a est « très sûre » : b n'est pas relu (la règle l'emportera) ; f est seulement
  *         consulté et rend une note pour la justification ;
- *   - un événement de c contredit une date de l'extracteur à règles pour la même phrase (même
- *     titre ou même lieu, autre date : ResultatEvenements.contradictions) : c est relu, les
+ *   - un événement de c contredit une date de l'extracteur à règles pour la même phrase (titre
+ *     proche, même lieu, ou même type à quelques jours ; autre jour : voir agent_evenements.h,
+ *     ResultatEvenements.contradictions) : c est relu, les
  *     dates des règles énoncées (agent_evenements_relire) ; on s'arrête dès qu'il n'y a plus de
  *     contradiction, ou quand les mêmes dates restent contredites (même demande) ; sinon les
  *     règles l'emportent (l'événement contradictoire est déjà écarté).
