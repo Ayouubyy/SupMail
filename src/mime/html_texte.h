@@ -20,7 +20,8 @@
  * ainsi que le contenu de <script>, <style> et <head>. <br>, </p>, </div>, </tr>,
  * <li> et </h1>…</h6> deviennent des sauts de ligne (au plus deux à la suite).
  * Les suites de blancs deviennent une espace. Entités numériques et usuelles
- * décodées (&nbsp; → espace) ; entité inconnue laissée telle quelle.
+ * décodées (&nbsp; → espace) ; entité inconnue laissée telle quelle. Un « < » dont la
+ * balise n'est jamais fermée est gardé comme texte, avec tout ce qui le suit.
  */
 char *html_vers_texte(Arene *a, const char *html, size_t n);
 

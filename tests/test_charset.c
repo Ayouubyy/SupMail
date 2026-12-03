@@ -61,7 +61,11 @@ static void test_charset_utf8_validation(void)
     verifier_conversion("\xC3\x28", 2, CS_UTF8, "\xEF\xBF\xBD(", AV_UTF8_INVALIDE);
     verifier_conversion("\xC0\xAF", 2, CS_UTF8, "\xEF\xBF\xBD\xEF\xBF\xBD", AV_UTF8_INVALIDE);
     verifier_conversion("\xED\xA0\x80", 3, CS_UTF8, "\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD", AV_UTF8_INVALIDE);
-    verifier_conversion("a\0b", 3, CS_ASCII, "a", 0);   /* un NUL coupe la chaîne C */
+    /* Revue : un NUL ne coupe plus le texte (chaîne C) : il devient U+FFFD. */
+    verifier_conversion("a\0b", 3, CS_ASCII, "a\xEF\xBF\xBD" "b", 0);
+    verifier_conversion("a\0b", 3, CS_UTF8, "a\xEF\xBF\xBD" "b", 0);
+    verifier_conversion("a\0b", 3, CS_LATIN1, "a\xEF\xBF\xBD" "b", 0);
+    verifier_conversion("a\0b", 3, CS_CP1252, "a\xEF\xBF\xBD" "b", 0);
 }
 
 static void test_charset_inconnu(void)

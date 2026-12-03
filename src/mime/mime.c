@@ -279,7 +279,10 @@ static int analyser_multipart(Analyse *an, const char *corps, size_t n, const ch
 {
     size_t lg = strlen(frontiere);
     size_t pos = 0;
-    long debut_partie = -1;   /* début de la partie en cours, -1 avant le premier délimiteur */
+    /* Début de la partie en cours (size_t : un long ne fait que 32 bits sous Windows) ;
+     * AUCUNE_PARTIE avant le premier délimiteur. */
+    const size_t AUCUNE_PARTIE = SIZE_MAX;
+    size_t debut_partie = AUCUNE_PARTIE;
     int ferme = 0;
 
     while (pos < n) {
@@ -287,15 +290,15 @@ static int analyser_multipart(Analyse *an, const char *corps, size_t n, const ch
         size_t suivante = lf ? (size_t)(lf - corps) + 1 : n;
         int d = est_delimiteur(corps, n, pos, frontiere, lg);
         if (d != 0) {
-            if (debut_partie >= 0) {
+            if (debut_partie != AUCUNE_PARTIE) {
                 /* Le saut de ligne avant le délimiteur lui appartient. */
                 size_t fin = pos;
-                if (fin > (size_t)debut_partie && corps[fin - 1] == '\n')
+                if (fin > debut_partie && corps[fin - 1] == '\n')
                     fin--;
-                if (fin > (size_t)debut_partie && corps[fin - 1] == '\r')
+                if (fin > debut_partie && corps[fin - 1] == '\r')
                     fin--;
                 const char *partie = corps + debut_partie;
-                size_t lg_partie = fin - (size_t)debut_partie;
+                size_t lg_partie = fin - debut_partie;
                 BlocEntetes h;
                 size_t debut_corps;
                 int code = entetes_analyser(an->a, partie, lg_partie, 0, &h, &debut_corps);
@@ -308,16 +311,16 @@ static int analyser_multipart(Analyse *an, const char *corps, size_t n, const ch
                 ferme = 1;
                 break;
             }
-            debut_partie = (long)suivante;
+            debut_partie = suivante;
         }
         pos = suivante;
     }
 
     if (!ferme) {
         an->e->avertissements |= AV_FRONTIERE_NON_FERMEE;
-        if (debut_partie >= 0 && (size_t)debut_partie < n) {
+        if (debut_partie != AUCUNE_PARTIE && debut_partie < n) {
             const char *partie = corps + debut_partie;
-            size_t lg_partie = n - (size_t)debut_partie;
+            size_t lg_partie = n - debut_partie;
             BlocEntetes h;
             size_t debut_corps;
             int code = entetes_analyser(an->a, partie, lg_partie, 0, &h, &debut_corps);

@@ -27,24 +27,32 @@ static Ligne lire_ligne(const char *src, size_t n, size_t pos)
     return l;
 }
 
-/* Longueur du nom de champ au début de la ligne (avant ':'), 0 si ce n'est pas un champ. */
-static size_t longueur_nom(const Ligne *l)
+static int est_blanc(char c)
+{
+    return c == ' ' || c == '\t';
+}
+
+/* Longueur du nom de champ au début de la ligne, 0 si ce n'est pas un champ. *deux_points reçoit
+ * la position du ':'. Forme obsolète acceptée (RFC 5322 §4.5) : des blancs entre le nom et le
+ * deux-points (« Subject : x ») ; ils ne font pas partie du nom. */
+static size_t longueur_nom(const Ligne *l, size_t *deux_points)
 {
     size_t i = 0;
     while (i < l->longueur) {
         unsigned char c = (unsigned char)l->debut[i];
         if (c == ':')
-            return i;
+            break;
         if (c < 33 || c > 126)
-            return 0;
+            break;
         i++;
     }
-    return 0;
-}
-
-static int est_blanc(char c)
-{
-    return c == ' ' || c == '\t';
+    size_t nom = i;
+    while (i < l->longueur && est_blanc(l->debut[i]))
+        i++;
+    if (nom == 0 || i >= l->longueur || l->debut[i] != ':')
+        return 0;
+    *deux_points = i;
+    return nom;
 }
 
 /* Champ en cours de construction. */
@@ -91,9 +99,13 @@ int entetes_analyser(Arene *a, const char *src, size_t n, int exiger_un_champ,
     int code = SM_OK;
     size_t pos = 0;
 
-    /* Ligne « From » d'un fichier mbox. */
-    if (n >= 5 && memcmp(src, "From ", 5) == 0)
-        pos = lire_ligne(src, n, 0).suivante;
+    /* Ligne « From » d'un fichier mbox (mais « From : x » est un champ, en forme obsolète). */
+    size_t deux_points = 0;
+    if (n >= 5 && memcmp(src, "From ", 5) == 0) {
+        Ligne premiere = lire_ligne(src, n, 0);
+        if (longueur_nom(&premiere, &deux_points) == 0)
+            pos = premiere.suivante;
+    }
 
     while (pos < n) {
         Ligne l = lire_ligne(src, n, pos);
@@ -112,7 +124,7 @@ int entetes_analyser(Arene *a, const char *src, size_t n, int exiger_un_champ,
             pos = l.suivante;
             continue;
         }
-        size_t lg_nom = longueur_nom(&l);
+        size_t lg_nom = longueur_nom(&l, &deux_points);
         if (lg_nom == 0) {                   /* ligne qui n'est pas un champ */
             if (courant.nom == NULL && nb == 0) {
                 if (exiger_un_champ)
@@ -136,11 +148,11 @@ int entetes_analyser(Arene *a, const char *src, size_t n, int exiger_un_champ,
         courant.nom = l.debut;
         courant.lg_nom = lg_nom;
         chaine_vider(&courant.valeur);
-        if (l.longueur - lg_nom - 1 > ENTETES_LIGNE_MAX) {
+        if (l.longueur - deux_points - 1 > ENTETES_LIGNE_MAX) {
             code = SM_ERR_LIMITE;
             break;
         }
-        chaine_ajouter(&courant.valeur, l.debut + lg_nom + 1, l.longueur - lg_nom - 1);
+        chaine_ajouter(&courant.valeur, l.debut + deux_points + 1, l.longueur - deux_points - 1);
         pos = l.suivante;
     }
 

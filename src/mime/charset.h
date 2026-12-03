@@ -20,7 +20,8 @@ JeuCaracteres charset_identifier(const char *nom);
 
 /* Convertit n octets en UTF-8 terminé par NUL, alloué dans l'arène (NULL si mémoire insuffisante).
  * CS_UTF8, CS_ASCII et CS_INCONNU sont vérifiés comme de l'UTF-8 : chaque octet invalide
- * devient U+FFFD et ajoute AV_UTF8_INVALIDE à *avert ; CS_INCONNU ajoute aussi AV_CHARSET_INCONNU. */
+ * devient U+FFFD et ajoute AV_UTF8_INVALIDE à *avert ; CS_INCONNU ajoute aussi AV_CHARSET_INCONNU.
+ * Un octet NUL devient U+FFFD (sans avertissement) : le texte n'est jamais coupé en chaîne C. */
 char *charset_vers_utf8(Arene *a, const unsigned char *src, size_t n, JeuCaracteres cs, unsigned *avert);
 
 #endif

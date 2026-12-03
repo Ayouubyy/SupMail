@@ -24,7 +24,10 @@ static void test_html_base(void)
     verifier_html("<head><title>T</title></head><body>X</body>", "X");
     verifier_html("a   \n\n  b", "a b");
     verifier_html("<li>un<li>deux", "un\ndeux");
-    verifier_html("texte<p", "texte");
+    /* Revue : une balise jamais fermée est du texte, la suite n'est pas perdue. */
+    verifier_html("texte<p", "texte<p");
+    verifier_html("<p>Salle B12</p>Rendez-vous <b et la suite", "Salle B12\nRendez-vous <b et la suite");
+    verifier_html("a <x b <y c", "a <x b <y c");
     verifier_html("1 < 2 et 3 > 2", "1 < 2 et 3 > 2");
     verifier_html("", "");
 }

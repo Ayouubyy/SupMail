@@ -83,7 +83,11 @@ char *charset_vers_utf8(Arene *a, const unsigned char *src, size_t n, JeuCaracte
             av |= AV_CHARSET_INCONNU;
         for (size_t i = 0; i < n;) {
             size_t lg = utf8_sequence_valide(src + i, n - i);
-            if (lg > 0) {
+            if (lg == 1 && src[i] == '\0') {
+                /* Un NUL couperait le texte (chaîne C) : il devient U+FFFD. */
+                o += (size_t)utf8_encoder(0xFFFD, sortie + o);
+                i++;
+            } else if (lg > 0) {
                 memcpy(sortie + o, src + i, lg);
                 o += lg;
                 i += lg;
@@ -101,6 +105,8 @@ char *charset_vers_utf8(Arene *a, const unsigned char *src, size_t n, JeuCaracte
                 cp = CP1252_80_9F[c - 0x80];
             else if (cs == CS_LATIN9)
                 cp = latin9(c);
+            if (cp == 0)
+                cp = 0xFFFD;   /* NUL : voir plus haut */
             o += (size_t)utf8_encoder(cp, sortie + o);
         }
     }

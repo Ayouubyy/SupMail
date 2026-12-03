@@ -129,6 +129,7 @@ char *html_vers_texte(Arene *a, const char *html, size_t n)
     t.sauts_en_attente = 0;
 
     size_t i = 0;
+    int plus_de_chevron = 0;   /* plus aucun '>' dans la suite : inutile de le rechercher encore */
     while (i < n) {
         char c = html[i];
         if (c == '<' && i + 3 < n && memcmp(html + i, "<!--", 4) == 0) {
@@ -136,11 +137,17 @@ char *html_vers_texte(Arene *a, const char *html, size_t n)
             i = fin < n ? fin + 3 : n;
             continue;
         }
-        if (c == '<' && i + 1 < n && (isalpha((unsigned char)html[i + 1]) || html[i + 1] == '/'
-                                      || html[i + 1] == '!' || html[i + 1] == '?')) {
+        if (c == '<' && !plus_de_chevron && i + 1 < n
+            && (isalpha((unsigned char)html[i + 1]) || html[i + 1] == '/'
+                || html[i + 1] == '!' || html[i + 1] == '?')) {
             const char *fin_balise = memchr(html + i, '>', n - i);
-            if (fin_balise == NULL)
-                break;                                   /* balise non fermée : on s'arrête */
+            if (fin_balise == NULL) {
+                /* Balise jamais fermée : c'est du texte (« Salle <B12 »), la suite est gardée. */
+                plus_de_chevron = 1;
+                ecrire(&t, html + i, 1);
+                i++;
+                continue;
+            }
             size_t j = i + 1;
             int fermante = html[j] == '/';
             if (fermante)

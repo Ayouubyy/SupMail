@@ -125,6 +125,33 @@ static void test_entetes_ligne_invalide_ignoree(void)
     arene_liberer(a);
 }
 
+/* Revue : forme obsolète « Nom : valeur » (RFC 5322 §4.5, blancs avant le deux-points), y compris
+ * en première ligne : l'e-mail ne doit pas partir en quarantaine pour si peu. */
+static void test_entetes_forme_obsolete(void)
+{
+    Arene *a = arene_creer(0);
+    BlocEntetes b;
+    size_t debut = 0;
+    const char *s = "Subject : Bonjour\r\nFrom\t: a@b.tn\r\nTo: c@d.tn\r\n\r\nCorps";
+    VERIFIER_EGAL_ENTIER(analyser(a, s, 1, &b, &debut), SM_OK);
+    VERIFIER_EGAL_ENTIER(b.nb, 3);
+    VERIFIER_EGAL_TEXTE(entetes_trouver(&b, "Subject"), "Bonjour");
+    VERIFIER_EGAL_TEXTE(entetes_trouver(&b, "From"), "a@b.tn");
+    if (b.nb == 3) {
+        VERIFIER_EGAL_TEXTE(b.liste[0].nom, "Subject");
+        VERIFIER_EGAL_TEXTE(b.liste[1].nom, "From");
+    }
+    VERIFIER_EGAL_TEXTE(s + debut, "Corps");
+    /* « From : » en première ligne est un champ, pas une ligne « From » de fichier mbox. */
+    VERIFIER_EGAL_ENTIER(analyser(a, "From : a@b.tn\r\nSubject: x\r\n\r\n", 1, &b, &debut), SM_OK);
+    VERIFIER_EGAL_ENTIER(b.nb, 2);
+    VERIFIER_EGAL_TEXTE(entetes_trouver(&b, "From"), "a@b.tn");
+    /* Un blanc à l'intérieur du nom n'est pas la forme obsolète. */
+    VERIFIER_EGAL_ENTIER(analyser(a, "Ceci n'est pas : un en-tete\r\n\r\n", 1, &b, &debut), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(analyser(a, " : rien\r\n\r\n", 1, &b, &debut), SM_ERR_FORMAT);
+    arene_liberer(a);
+}
+
 static void test_entetes_limites(void)
 {
     Arene *a = arene_creer(0);
@@ -200,6 +227,7 @@ void suite_entetes(void)
     LANCER(test_entetes_ligne_mbox);
     LANCER(test_entetes_sans_corps);
     LANCER(test_entetes_ligne_invalide_ignoree);
+    LANCER(test_entetes_forme_obsolete);
     LANCER(test_entetes_limites);
     LANCER(test_mots_encodes);
 }

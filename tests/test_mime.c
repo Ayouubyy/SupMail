@@ -326,6 +326,21 @@ static void test_mime_import_ignore_x_supmail(void)
     email_liberer(e);
 }
 
+/* Revue : un e-mail dont la première ligne est « Subject : … » (forme obsolète) est analysé, et un
+ * NUL dans le corps ne coupe pas le texte. */
+static void test_mime_cas_limites(void)
+{
+    static const char s[] = "Subject : Rappel\r\nFrom: a@b.tn\r\nMessage-ID: <c@x>\r\n\r\ndebut\0fin";
+    int code;
+    Email *e = analyser(s, sizeof s - 1, &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e != NULL) {
+        VERIFIER_EGAL_TEXTE(e->objet, "Rappel");
+        VERIFIER_EGAL_TEXTE(e->texte, "debut\xEF\xBF\xBD" "fin");
+    }
+    email_liberer(e);
+}
+
 static void test_mime_identite_absente(void)
 {
     const char *s = "X-Rien: 1\r\nDate: hier\r\nFrom: personne\r\n\r\ncorps";
@@ -378,4 +393,5 @@ void suite_mime(void)
     LANCER(test_mime_identite_absente);
     LANCER(test_mime_corps_indisponible);
     LANCER(test_mime_import_ignore_x_supmail);
+    LANCER(test_mime_cas_limites);
 }

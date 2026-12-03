@@ -2,7 +2,8 @@
  * entetes.h — lecture d'un bloc d'en-têtes (RFC 5322 §2.2).
  *
  * Un bloc d'en-têtes est une suite de lignes « Nom: valeur », terminée par une
- * ligne vide. Une ligne qui commence par une espace ou une tabulation continue
+ * ligne vide. La forme obsolète « Nom : valeur » (blancs avant le deux-points,
+ * RFC 5322 §4.5) est acceptée ; ces blancs ne font pas partie du nom. Une ligne qui commence par une espace ou une tabulation continue
  * le champ précédent (« pliage ») : on la recolle en retirant seulement le
  * retour à la ligne.
  */
