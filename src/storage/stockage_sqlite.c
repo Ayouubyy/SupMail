@@ -161,9 +161,17 @@ int migrations_colonne_existe(sqlite3 *bd, const char *table, const char *colonn
 }
 
 /* Ajoute les colonnes de la v2 qui manquent (une base v1 de la phase 1 les a déjà presque toutes
- * pour pieces_jointes ; une base recréée en même temps par un autre processus les a toutes). */
+ * pour pieces_jointes ; une base recréée en même temps par un autre processus les a toutes).
+ * Revue : les extraits d'une base de la phase 1 n'étaient ni nettoyés (texte caché compris) ni
+ * masqués (§7.3, §9), et l'e-mail d'origine n'est plus là pour les refaire : ils sont vidés, dans
+ * la transaction de la migration (statut inchangé). Une base sans la colonne emails.suspect vient
+ * de la phase 1 ; une étape rejouée sur une base v2 ne touche donc à aucun extrait. */
 static int completer_v2(sqlite3 *bd)
 {
+    int phase1 = migrations_colonne_existe(bd, "emails", "suspect");
+    if (phase1 < 0)
+        return SM_ERR_BD;
+    phase1 = !phase1;
     for (size_t i = 0; i < sizeof COLONNES_V2 / sizeof COLONNES_V2[0]; i++) {
         int existe = migrations_colonne_existe(bd, COLONNES_V2[i].table, COLONNES_V2[i].colonne);
         if (existe < 0)
@@ -171,6 +179,9 @@ static int completer_v2(sqlite3 *bd)
         if (!existe && executer(bd, COLONNES_V2[i].alter) != SM_OK)
             return SM_ERR_BD;
     }
+    if (phase1 && executer(bd, "UPDATE emails SET extrait = '' WHERE extrait IS NOT NULL AND extrait <> ''")
+                      != SM_OK)
+        return SM_ERR_BD;
     return SM_OK;
 }
 

@@ -94,6 +94,9 @@ Un fichier ne quitte `depot/` qu'une fois ses données enregistrées, ou s'il s'
 En cas d'erreur (base occupée, disque plein), il reste en place et est réessayé de plus en plus
 rarement, puis immédiatement au redémarrage.
 
+Une base créée par la phase 1 est mise à jour à la première ouverture. Ses extraits, qui n'étaient
+ni nettoyés ni masqués, sont alors vidés (le reste de chaque e-mail est gardé, statut compris).
+
 ## Sécurité
 
 Avant d'être enregistré, chaque e-mail passe par cinq couches (`src/security/securite.c`). Aucune

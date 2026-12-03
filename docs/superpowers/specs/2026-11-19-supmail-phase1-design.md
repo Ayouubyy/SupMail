@@ -530,7 +530,8 @@ couches s'enchaînent dans cet ordre :
 - **Schéma v2** (`stockage_sqlite.c`, migration par étapes avec `completer` qui ajoute les colonnes
   manquantes) : `emails.suspect`, `pieces_jointes.type_reel`, `verdict`, `raison_rejet`, table
   `reglages` (`domaines_confiance`, `noms_proteges`). `stockage_ajouter_alerte` enregistre une
-  alerte sans e-mail (`email_id` NULL).
+  alerte sans e-mail (`email_id` NULL). Depuis une base de la phase 1 (sans `emails.suspect`), les
+  extraits, ni nettoyés ni masqués, sont vidés dans la transaction de la migration.
 - **Limite de débit** (`surveillance.c`) : fenêtre glissante de 60 s dans `EtatPasses` (horloge
   injectable pour les tests). À 50 traitements, la passe s'arrête, les fichiers restants attendent
   dans `depot/` et une alerte `porte/debit` (moyenne) est enregistrée au plus une fois par minute.
