@@ -2,6 +2,7 @@
 #include "mini_test.h"
 #include "outils_courriel.h"
 #include "outils_test.h"
+#include "outils_web.h"
 #include "cli/cli.h"
 #include "security/securite.h"
 #include "storage/stockage.h"
@@ -9,6 +10,9 @@
 #include "util/erreurs.h"
 #include "util/journal.h"
 #include "util/plateforme.h"
+#include "web/serveur.h"
+
+#include "cJSON.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -659,6 +663,299 @@ static void test_cli_variable_donnees_accentuee(void)
     free(base);
 }
 
+/* ---------- Phase 3 : classement, événements, tableau de bord ---------- */
+
+/* « lister » : catégorie (libellé), confiance, nombre d'événements, puis la justification sur une
+ * ligne en retrait ; « afficher » : classement complet et événements. Rien de brut au terminal. */
+static void test_cli_lister_afficher_classement(void)
+{
+    char *source = mt_dossier_temp("cli_classement_src");
+    const char *fixtures[2] = { "classement/evenement.eml", "classement/examen.eml" };
+    const char *noms[2] = { "evenement.eml", "examen.eml" };
+    for (int i = 0; i < 2; i++) {
+        char *src = mt_chemin_fixture(fixtures[i]);
+        char *dst = pf_joindre(source, noms[i]);
+        VERIFIER_EGAL_ENTIER(pf_copier_fichier(src, dst), SM_OK);
+        free(dst);
+        free(src);
+    }
+    char *d = mt_dossier_temp("cli_classement");
+    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", source };
+    Resultat r = lancer(5, argv_imp);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    liberer(&r);
+
+    const char *argv_lst[] = { "supmail", "--donnees", d, "lister" };
+    r = lancer(4, argv_lst);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    char *l = ligne_de(r.sortie, "Convocation");
+    VERIFIER(l != NULL && strstr(l, "[traite]  PJ:0  EXAMEN (") != NULL);
+    VERIFIER(l != NULL && strstr(l, " %)") != NULL);
+    free(l);
+    l = ligne_de(r.sortie, "Invitation : conf");
+    VERIFIER(l != NULL && strstr(l, "\xC3\x89V\xC3\x89NEMENT (") != NULL);
+    VERIFIER(l != NULL && strstr(l, "1 \xC3\xA9v\xC3\xA9nement(s)") != NULL);
+    free(l);
+    /* Justification : ligne en retrait sous chaque e-mail classé. */
+    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "      "), 2);
+    VERIFIER_EGAL_ENTIER(compter_lignes_commencant_par(r.sortie, "#"), 2);
+    char id_evt[16], id_exa[16];
+    identifiant(r.sortie, "Invitation : conf", id_evt);
+    identifiant(r.sortie, "Convocation", id_exa);
+    liberer(&r);
+
+    const char *argv_a[] = { "supmail", "--donnees", d, "afficher", id_exa };
+    r = lancer(5, argv_a);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "Statut : traite\nSuspect : non\nCat\xC3\xA9gorie : EXAMEN (confiance ") != NULL);
+    VERIFIER(strstr(r.sortie, " %, source : regle)\n") != NULL);
+    VERIFIER(strstr(r.sortie, "\xC3\x89tiquettes : ") != NULL);
+    VERIFIER(strstr(r.sortie, "Justification : ") != NULL);
+    VERIFIER(strstr(r.sortie, "\xC3\x89v\xC3\xA9nements :\n  (aucun)\n") != NULL);
+    liberer(&r);
+
+    const char *argv_e[] = { "supmail", "--donnees", d, "afficher", id_evt };
+    r = lancer(5, argv_e);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "Cat\xC3\xA9gorie : \xC3\x89V\xC3\x89NEMENT (confiance ") != NULL);
+    const char *ev = strstr(r.sortie, "\xC3\x89v\xC3\xA9nements :\n  - ");
+    VERIFIER(ev != NULL);
+    VERIFIER(ev != NULL && strstr(ev, "Conf\xC3\xA9rence IA et t\xC3\xA9l\xC3\xA9" "communications") != NULL);
+    VERIFIER(ev != NULL && strstr(ev, "(autre, priorit\xC3\xA9 ") != NULL);
+    VERIFIER(ev != NULL && strstr(ev, "Amphith\xC3\xA9\xC3\xA2tre principal") != NULL);
+    VERIFIER(strchr(r.sortie, 0x1b) == NULL);
+    liberer(&r);
+
+    /* Un e-mail jamais classé (enregistré avant la phase 3) : « non classé ». */
+    char *bd = pf_joindre(d, "supmail.db");
+    Stockage *s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    EnregistrementEmail e;
+    memset(&e, 0, sizeof e);
+    e.message_id = "ancien@supcom.tn";
+    e.empreinte = "ancien";
+    e.expediteur = "a@supcom.tn";
+    e.objet = "Ancien";
+    e.statut = "recu";
+    int64_t id = 0;
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e, NULL, 0, &id), SM_OK);
+    stockage_fermer(s);
+    free(bd);
+    r = lancer(4, argv_lst);
+    l = ligne_de(r.sortie, "Ancien");
+    VERIFIER(l != NULL && strstr(l, "[recu]  PJ:0  non class\xC3\xA9") != NULL);
+    free(l);
+    liberer(&r);
+    char id_ancien[24];
+    snprintf(id_ancien, sizeof id_ancien, "%lld", (long long)id);
+    const char *argv_n[] = { "supmail", "--donnees", d, "afficher", id_ancien };
+    r = lancer(5, argv_n);
+    VERIFIER(strstr(r.sortie, "Cat\xC3\xA9gorie : non class\xC3\xA9\n") != NULL);
+    liberer(&r);
+    free(d);
+    free(source);
+}
+
+/* Port refusé avant de toucher à quoi que ce soit : ports privilégiés (dont 80), hors bornes,
+ * illisible ; --port avec --sans-web. Messages en français, code 2. */
+static void test_cli_port_invalide(void)
+{
+    char *d = mt_dossier_temp("cli_port");
+    static const char *const PORTS[] = { "80", "1", "1023", "65536", "70000", "abc", "-5", "8080x", "" };
+    for (size_t i = 0; i < sizeof PORTS / sizeof PORTS[0]; i++) {
+        const char *argv[] = { "supmail", "--donnees", d, "surveiller", "--port", PORTS[i] };
+        Resultat r = lancer(6, argv);
+        VERIFIER_EGAL_ENTIER(r.code, 2);
+        VERIFIER(strstr(r.erreurs, "Erreur : port invalide") != NULL);
+        VERIFIER(strstr(r.erreurs, "entre 1024 et 65535") != NULL);
+        liberer(&r);
+        const char *argv_t[] = { "supmail", "--donnees", d, "tableau", "--port", PORTS[i] };
+        r = lancer(6, argv_t);
+        VERIFIER_EGAL_ENTIER(r.code, 2);
+        VERIFIER(strstr(r.erreurs, "Erreur : port invalide") != NULL);
+        liberer(&r);
+    }
+    const char *argv_m[] = { "supmail", "--donnees", d, "surveiller", "--port" };
+    Resultat r = lancer(5, argv_m);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    const char *argv_s[] = { "supmail", "--donnees", d, "surveiller", "--sans-web", "--port", "9000" };
+    r = lancer(7, argv_s);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    VERIFIER(strstr(r.erreurs, "--sans-web") != NULL);
+    liberer(&r);
+    const char *argv_x[] = { "supmail", "--donnees", d, "tableau", "--sans-web" };
+    r = lancer(5, argv_x);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    /* Rien n'a été créé : pas même la base. */
+    char *bd = pf_joindre(d, "supmail.db");
+    VERIFIER(!pf_existe(bd));
+    free(bd);
+    free(d);
+}
+
+static int gestionnaire_vide(void *contexte, const char *methode, const char *chemin, const char *corps,
+                             size_t n, Chaine *reponse_json, int *statut_http)
+{
+    (void)contexte;
+    (void)methode;
+    (void)chemin;
+    (void)corps;
+    (void)n;
+    (void)statut_http;
+    return chaine_ajouter_texte(reponse_json, "{}");
+}
+
+/* Port déjà pris (un autre serveur l'écoute) : message clair, code 1, verrou rendu. */
+static void test_cli_port_pris(void)
+{
+    ServeurWeb *autre = NULL;
+    VERIFIER_EGAL_ENTIER(serveur_demarrer(&autre, 0, gestionnaire_vide, NULL), SM_OK);
+    char port[16];
+    snprintf(port, sizeof port, "%d", serveur_port(autre));
+    char *d = mt_dossier_temp("cli_port_pris");
+    const char *argv[] = { "supmail", "--donnees", d, "surveiller", "--port", port };
+    Resultat r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    char attendu[96];
+    snprintf(attendu, sizeof attendu, "Erreur : le port %s est d\xC3\xA9j\xC3\xA0 utilis\xC3\xA9", port);
+    VERIFIER(strstr(r.erreurs, attendu) != NULL);
+    VERIFIER(strstr(r.erreurs, "--sans-web") != NULL);
+    liberer(&r);
+    const char *argv_t[] = { "supmail", "--donnees", d, "tableau", "--port", port };
+    r = lancer(6, argv_t);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.erreurs, attendu) != NULL);
+    liberer(&r);
+    serveur_arreter(autre);
+    /* Le verrou a été rendu. */
+    char *chemin = pf_joindre(d, "supmail.lock");
+    Verrou *v = NULL;
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v), SM_OK);
+    pf_verrou_rendre(v);
+    free(chemin);
+    free(d);
+}
+
+/* Ce que fait le crochet pendant « surveiller » ou « tableau ». */
+typedef struct {
+    int   appels;
+    int   attendus;       /* nombre d'e-mails à voir dans /api/emails avant d'arrêter */
+    int   total;          /* dernier total lu */
+    int   statut_tableau, statut_categories, statut_visite, statut_page;
+    int   sans_serveur;   /* appelé avec serveur NULL */
+} Pilote;
+
+static int total_emails(ServeurWeb *s)
+{
+    Chaine c;
+    chaine_init(&c);
+    int total = -1;
+    if (mt_http(s, "GET", "/api/emails", NULL, &c) == 200) {
+        cJSON *j = cJSON_ParseWithLength(c.donnees, c.taille);
+        const cJSON *t = cJSON_GetObjectItemCaseSensitive(j, "total");
+        if (cJSON_IsNumber(t))
+            total = t->valueint;
+        cJSON_Delete(j);
+    }
+    chaine_liberer(&c);
+    return total;
+}
+
+static int piloter(void *contexte, ServeurWeb *s)
+{
+    Pilote *p = contexte;
+    p->appels++;
+    if (s == NULL) {
+        p->sans_serveur++;
+        return p->appels >= 3;
+    }
+    if (p->appels == 1) {
+        p->statut_tableau = mt_http(s, "GET", "/api/tableau", NULL, NULL);
+        p->statut_categories = mt_http(s, "GET", "/api/categories", NULL, NULL);
+        p->statut_visite = mt_http(s, "POST", "/api/visite", NULL, NULL);
+        p->statut_page = mt_http(s, "GET", "/", NULL, NULL);
+    }
+    p->total = total_emails(s);
+    /* 100 appels (10 s environ) au plus. */
+    return p->total >= p->attendus || p->appels >= 100;
+}
+
+/* « surveiller » avec le tableau de bord : une seule boucle fait les passes et répond à l'API ;
+ * un fichier déposé pendant la surveillance apparaît dans l'API ; arrêt propre. */
+static void test_cli_surveiller_web(void)
+{
+    Resultat r;
+    char *d = mt_dossier_temp("cli_surveiller_web");
+    char *depot = pf_joindre(d, "depot");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(depot), SM_OK);
+    char *src = mt_chemin_fixture("04-pieces-jointes.eml");
+    char *dst = pf_joindre(depot, "a.eml");
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(src, dst), SM_OK);
+    Pilote p;
+    memset(&p, 0, sizeof p);
+    p.attendus = 1;
+    cli_definir_crochet(piloter, &p);
+    const char *argv[] = { "supmail", "--donnees", d, "surveiller", "--port", "0" };
+    r = lancer(6, argv);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "Tableau de bord : http://127.0.0.1:") != NULL);
+    VERIFIER(strstr(r.sortie, "Surveillance arr\xC3\xAAt\xC3\xA9" "e.\n") != NULL);
+    VERIFIER_EGAL_ENTIER(p.statut_tableau, 200);
+    VERIFIER_EGAL_ENTIER(p.statut_categories, 200);
+    VERIFIER_EGAL_ENTIER(p.statut_visite, 200);
+    VERIFIER_EGAL_ENTIER(p.statut_page, 200);
+    VERIFIER_EGAL_ENTIER(p.total, 1);
+    VERIFIER(!pf_existe(dst));
+    liberer(&r);
+
+    /* --sans-web : pas de serveur, le crochet le voit. */
+    memset(&p, 0, sizeof p);
+    cli_definir_crochet(piloter, &p);
+    const char *argv_s[] = { "supmail", "--donnees", d, "surveiller", "--sans-web" };
+    r = lancer(5, argv_s);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "Tableau de bord") == NULL);
+    VERIFIER_EGAL_ENTIER(p.sans_serveur, 3);
+    liberer(&r);
+    free(dst);
+    free(src);
+    free(depot);
+    free(d);
+}
+
+/* « tableau » : le serveur seul, sans verrou (une surveillance peut tourner à côté). */
+static void test_cli_tableau(void)
+{
+    char *d = mt_dossier_temp("cli_tableau");
+    char *chemin_verrou = pf_joindre(d, "supmail.lock");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(d), SM_OK);
+    Verrou *v = NULL;
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin_verrou, &v), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v, "surveiller"), SM_OK);
+    Pilote p;
+    memset(&p, 0, sizeof p);
+    p.attendus = 0;
+    cli_definir_crochet(piloter, &p);
+    const char *argv[] = { "supmail", "--donnees", d, "tableau", "--port", "0" };
+    Resultat r = lancer(6, argv);
+    cli_definir_crochet(NULL, NULL);
+    pf_verrou_rendre(v);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "Tableau de bord : http://127.0.0.1:") != NULL);
+    VERIFIER(strstr(r.sortie, "Tableau de bord arr\xC3\xAAt\xC3\xA9.\n") != NULL);
+    VERIFIER_EGAL_ENTIER(p.statut_tableau, 200);
+    VERIFIER_EGAL_ENTIER(p.statut_categories, 200);
+    VERIFIER_EGAL_ENTIER(p.statut_visite, 200);
+    VERIFIER_EGAL_ENTIER(p.total, 0);
+    liberer(&r);
+    free(chemin_verrou);
+    free(d);
+}
+
 void suite_cli(void)
 {
     LANCER(test_cli_variable_donnees_accentuee);
@@ -676,4 +973,9 @@ void suite_cli(void)
     LANCER(test_cli_securite);
     LANCER(test_cli_importer_sans_limite_debit);
     LANCER(test_cli_importer_reglages);
+    LANCER(test_cli_lister_afficher_classement);
+    LANCER(test_cli_port_invalide);
+    LANCER(test_cli_port_pris);
+    LANCER(test_cli_surveiller_web);
+    LANCER(test_cli_tableau);
 }
