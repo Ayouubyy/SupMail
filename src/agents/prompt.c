@@ -391,11 +391,20 @@ static void rendre_schema(Chaine *c, AgentIA agent)
                      "\"items\":{\"type\":\"object\",\"properties\":{\"titre\":{\"type\":\"string\",\"maxLength\":%d},"
                      "\"debut\":%s,\"fin\":%s,\"lieu\":{\"type\":\"string\",\"maxLength\":%d},"
                      "\"type\":{\"type\":\"string\",\"enum\":[",
-                  GARDE_EVENEMENTS_MAX, GARDE_TITRE_POINTS, DATE, DATE, GARDE_LIEU_POINTS);
+                  GARDE_EVENEMENTS_MAX, PROMPT_TITRE_SCHEMA_POINTS, DATE, DATE, GARDE_LIEU_POINTS);
     for (int t = EVT_EXAMEN; t <= EVT_AUTRE; t++)
         chaine_printf(c, "%s\"%s\"", t != EVT_EXAMEN ? "," : "", evenement_type_nom((TypeEvenement)t));
     chaine_ajouter_texte(c, "]}},\"required\":[\"titre\",\"debut\"],\"additionalProperties\":false}}},"
                             "\"required\":[\"evenements\"],\"additionalProperties\":false}");
+}
+
+_Static_assert(PROMPT_TITRE_SCHEMA_POINTS <= GARDE_TITRE_POINTS, "le schéma reste dans le garde-fou");
+
+int prompt_max_tokens(AgentIA agent)
+{
+    if (!agent_valide(agent))
+        return 0;
+    return agent == AGENT_IA_CATEGORIE ? PROMPT_JETONS_CATEGORIE : PROMPT_JETONS_EVENEMENTS;
 }
 
 char *prompt_schema(Arene *a, AgentIA agent)
@@ -521,6 +530,7 @@ int prompt_construire_source(Arene *a, AgentIA agent, const PromptEntree *e, con
     out->systeme = systeme;
     out->utilisateur = utilisateur;
     out->schema = schema;
+    out->max_tokens = prompt_max_tokens(agent);
     octets_vers_hex(condensat, sizeof condensat, out->cle_cache);
     code = SM_OK;
 fin:

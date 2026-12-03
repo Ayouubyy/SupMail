@@ -74,6 +74,11 @@
 #define PROMPT_CONTENU_OCTETS_MAX   6144   /* tout ce qui vient de l'e-mail dans le message
                                               utilisateur : le texte a le reste */
 #define PROMPT_TIRAGES_MAX          16     /* délimiteurs tirés au plus par requête */
+#define PROMPT_TITRE_SCHEMA_POINTS  80     /* titre d'un événement demandé au modèle (schéma) ;
+                                              le garde-fou en tolère GARDE_TITRE_POINTS */
+#define PROMPT_JETONS_CATEGORIE     300    /* max_tokens de l'agent b */
+#define PROMPT_JETONS_EVENEMENTS    1280   /* max_tokens de l'agent c : GARDE_EVENEMENTS_MAX
+                                              événements de la taille maximale du schéma */
 #define PROMPT_LECTURE_MAX          65536  /* octets lus d'un texte d'entrée (borne le travail) */
 
 typedef enum { AGENT_IA_CATEGORIE, AGENT_IA_EVENEMENTS } AgentIA;
@@ -114,6 +119,7 @@ typedef struct {
     char *utilisateur;     /* message utilisateur (arène) */
     char *schema;          /* schéma JSON de response_format (arène), comme prompt_schema */
     char  cle_cache[65];   /* SHA-256 en hexadécimal minuscule */
+    int   max_tokens;      /* à envoyer à llama-server : prompt_max_tokens(agent) */
 } Prompt;
 
 /* Source d'octets aléatoires : SM_OK, ou un autre code si elle ne peut pas en donner. */
@@ -141,11 +147,26 @@ int prompt_construire_source(Arene *a, AgentIA agent, const PromptEntree *e, con
  *             liste autorisée (garde_etiquette), confiance: nombre de 0 à 1, justification:
  *             120 caractères au plus}, tous obligatoires, aucun autre champ ;
  *   agent c : {evenements: GARDE_EVENEMENTS_MAX objets au plus {titre, debut, fin, lieu, type}},
- *             titre et debut obligatoires, dates « AAAA-MM-JJ » ou « AAAA-MM-JJTHH:MM ».
+ *             titre et debut obligatoires, titre de PROMPT_TITRE_SCHEMA_POINTS caractères au
+ *             plus (pour tenir dans prompt_max_tokens), lieu de GARDE_LIEU_POINTS, dates
+ *             « AAAA-MM-JJ » ou « AAAA-MM-JJTHH:MM ».
  * Le garde-fou (garde_fou.h) revérifie tout : la grammaire n'est qu'une aide. NULL si mémoire
  * insuffisante ou agent inconnu.
  */
 char *prompt_schema(Arene *a, AgentIA agent);
+
+/*
+ * max_tokens de la requête de l'agent (PROMPT_JETONS_CATEGORIE, PROMPT_JETONS_EVENEMENTS) ; 0
+ * pour un agent inconnu. Le budget suit le schéma : la plus longue réponse qu'il permet y tient
+ * (estimation large pour Qwen2.5, qui découpe les nombres chiffre par chiffre : environ
+ * 110 jetons par événement de titre de PROMPT_TITRE_SCHEMA_POINTS caractères, deux dates et un
+ * lieu de GARDE_LIEU_POINTS). Une réponse coupée par max_tokens serait du JSON invalide, refusée
+ * deux fois, puis remplacée par les règles. Le client vérifie que les jetons du prompt plus
+ * max_tokens tiennent dans n_ctx (voir plus haut). Le délai de 10 s (§8) borne aussi la
+ * réponse : sur un portable sans GPU (10 à 20 jetons/s), une longue liste d'événements dépasse
+ * le délai, et l'extracteur à règles (dates_texte) reste seul.
+ */
+int prompt_max_tokens(AgentIA agent);
 
 /*
  * Neutralise un texte venu d'un e-mail (étape 1 plus haut) et le coupe à points_max points de

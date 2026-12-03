@@ -850,7 +850,9 @@ static void test_prompt_schema_evenements(void)
     VERIFIER(contient_chaine(req, "titre") && contient_chaine(req, "debut"));
     const cJSON *props = cJSON_GetObjectItemCaseSensitive(item, "properties");
     VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(props), 5);
-    VERIFIER_EGAL_ENTIER(chemin(props, "titre", "maxLength", NULL)->valueint, GARDE_TITRE_POINTS);
+    /* Titre court demandé au modèle (budget de jetons) ; le garde-fou en tolère davantage. */
+    VERIFIER_EGAL_ENTIER(chemin(props, "titre", "maxLength", NULL)->valueint, PROMPT_TITRE_SCHEMA_POINTS);
+    VERIFIER(PROMPT_TITRE_SCHEMA_POINTS <= GARDE_TITRE_POINTS);
     VERIFIER_EGAL_ENTIER(chemin(props, "lieu", "maxLength", NULL)->valueint, GARDE_LIEU_POINTS);
     const char *motif = cJSON_GetStringValue(chemin(props, "debut", "pattern", NULL));
     VERIFIER(motif != NULL);
@@ -867,6 +869,103 @@ static void test_prompt_schema_evenements(void)
     EvenementsIA ev;
     int64_t maintenant = temps_jours_depuis_epoque(2026, 12, 1) * 86400 + 36000;
     VERIFIER_EGAL_ENTIER(garde_fou_evenements(reponse, strlen(reponse), maintenant, NULL, 0, &ev, NULL), SM_OK);
+    arene_liberer(a);
+}
+
+/* ---- Budget de jetons de la réponse (max_tokens) ---- */
+
+/* Jetons d'une réponse ASCII, estimés largement pour le découpage de Qwen2.5 : un par chiffre (les
+ * nombres sont découpés chiffre par chiffre), un pour 4 lettres d'un mot, un pour 2 signes de
+ * ponctuation à la suite ; une espace va avec le mot qui la suit. */
+static size_t estimer_jetons(const char *s)
+{
+    size_t jetons = 0;
+    for (size_t i = 0; s[i] != '\0';) {
+        unsigned char c = (unsigned char)s[i];
+        size_t j = i + 1;
+        if (c >= '0' && c <= '9') {
+            jetons++;
+        } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            while ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z'))
+                j++;
+            jetons += (j - i + 3) / 4;
+        } else if (c != ' ') {
+            while (s[j] != '\0' && s[j] != ' ' && !((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z') ||
+                                                    (s[j] >= '0' && s[j] <= '9')))
+                j++;
+            jetons += (j - i + 1) / 2;
+        }
+        i = j;
+    }
+    return jetons;
+}
+
+/* n caractères tirés de motif répété, sans espace finale. */
+static void remplir(char *d, const char *motif, size_t n)
+{
+    size_t l = strlen(motif);
+    for (size_t i = 0; i < n; i++)
+        d[i] = motif[i % l];
+    if (n > 0 && d[n - 1] == ' ')
+        d[n - 1] = 'x';
+    d[n] = '\0';
+}
+
+static void test_prompt_jetons(void)
+{
+    VERIFIER_EGAL_ENTIER(prompt_max_tokens(AGENT_IA_CATEGORIE), PROMPT_JETONS_CATEGORIE);
+    VERIFIER_EGAL_ENTIER(prompt_max_tokens(AGENT_IA_EVENEMENTS), PROMPT_JETONS_EVENEMENTS);
+    VERIFIER_EGAL_ENTIER(prompt_max_tokens((AgentIA)7), 0);
+    Arene *a = arene_creer(0);
+    PromptEntree e = entree_simple();
+    VERIFIER_EGAL_ENTIER(construire(a, AGENT_IA_CATEGORIE, &e, "m").max_tokens, PROMPT_JETONS_CATEGORIE);
+    VERIFIER_EGAL_ENTIER(construire(a, AGENT_IA_EVENEMENTS, &e, "m").max_tokens, PROMPT_JETONS_EVENEMENTS);
+    int64_t maintenant = temps_jours_depuis_epoque(2026, 12, 1) * 86400 + 36000;
+
+    /* Revue : l'emploi du temps de 8 examens ne tenait pas dans 300 jetons. */
+    Chaine r;
+    chaine_init(&r);
+    chaine_ajouter_texte(&r, "{\"evenements\":[");
+    for (int i = 0; i < 8; i++)
+        chaine_printf(&r, "%s{\"titre\":\"DS de traitement du signal\",\"debut\":\"2026-12-%02dT09:00\","
+                          "\"fin\":\"2026-12-%02dT11:00\",\"lieu\":\"amphi A\",\"type\":\"examen\"}",
+                      i ? "," : "", 3 + i, 3 + i);
+    chaine_ajouter_texte(&r, "]}");
+    VERIFIER(!r.echec);
+    VERIFIER(estimer_jetons(r.donnees) > 300);
+    VERIFIER(estimer_jetons(r.donnees) <= PROMPT_JETONS_EVENEMENTS);
+    chaine_liberer(&r);
+
+    /* GARDE_EVENEMENTS_MAX événements de la taille maximale du schéma tiennent dans le budget, et
+     * le garde-fou les accepte. */
+    char titre[PROMPT_TITRE_SCHEMA_POINTS + 1], lieu[GARDE_LIEU_POINTS + 1];
+    remplir(titre, "examen de ", PROMPT_TITRE_SCHEMA_POINTS);
+    remplir(lieu, "amphi ", GARDE_LIEU_POINTS);
+    chaine_init(&r);
+    chaine_ajouter_texte(&r, "{\"evenements\":[");
+    for (int i = 0; i < GARDE_EVENEMENTS_MAX; i++)
+        chaine_printf(&r, "%s{\"titre\":\"%s\",\"debut\":\"2026-12-%02dT09:00\",\"fin\":\"2026-12-%02dT11:00\","
+                          "\"lieu\":\"%s\",\"type\":\"examen\"}", i ? "," : "", titre, 3 + i, 3 + i, lieu);
+    chaine_ajouter_texte(&r, "]}");
+    VERIFIER(!r.echec);
+    VERIFIER(estimer_jetons(r.donnees) <= PROMPT_JETONS_EVENEMENTS);
+    EvenementsIA ev;
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(r.donnees, r.taille, maintenant, NULL, 0, &ev, NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(ev.nb, GARDE_EVENEMENTS_MAX);
+    chaine_liberer(&r);
+
+    /* Agent b : la plus longue réponse permise tient dans son budget. */
+    char just[CLASSIFICATION_JUSTIFICATION_POINTS + 1];
+    remplir(just, "Mots-cles examen et DS dans l'objet ", CLASSIFICATION_JUSTIFICATION_POINTS);
+    chaine_init(&r);
+    chaine_printf(&r, "{\"categorie\":\"ADMINISTRATION\",\"etiquettes\":[\"changement-salle\",\"administration\","
+                      "\"inscription\",\"attestation\",\"newsletter\"],\"confiance\":0.85,\"justification\":\"%s\"}",
+                  just);
+    VERIFIER(!r.echec);
+    VERIFIER(estimer_jetons(r.donnees) <= PROMPT_JETONS_CATEGORIE);
+    Classification c;
+    VERIFIER_EGAL_ENTIER(garde_fou_categorie(r.donnees, r.taille, NULL, 0, &c, NULL), SM_OK);
+    chaine_liberer(&r);
     arene_liberer(a);
 }
 
@@ -1024,6 +1123,7 @@ void suite_prompt(void)
     LANCER(test_prompt_cle_cache);
     LANCER(test_prompt_schema_categorie);
     LANCER(test_prompt_schema_evenements);
+    LANCER(test_prompt_jetons);
     LANCER(test_prompt_arguments);
     LANCER(test_prompt_entrees_hostiles);
 }
