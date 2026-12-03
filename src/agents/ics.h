@@ -55,7 +55,8 @@
 #include "agents/echeances.h"
 #include "util/arene.h"
 
-#define ICS_LIGNES_MAX       1000   /* lignes physiques lues (vides et pliées comprises) */
+#define ICS_LIGNES_MAX       1000   /* lignes logiques lues (vides comprises ; les suites pliées
+                                       ne comptent pas : base64 d'une pièce jointe, HTML…) */
 #define ICS_LIGNE_MAX        8192   /* octets gardés d'une ligne dépliée (la suite est ignorée) */
 #define ICS_EVENEMENTS_MAX   50     /* VEVENT par fichier (écartés compris) */
 #define ICS_PROFONDEUR_MAX   8      /* composants imbriqués, VCALENDAR compris */

@@ -834,6 +834,26 @@ static void test_ics_limites_nombre(void)
     VERIFIER_EGAL_ENTIER(analyser(a, c.donnees, NULL, &e, &nb), SM_ERR_LIMITE);
     VERIFIER_EGAL_ENTIER(nb, 1);   /* l'événement complet lu avant reste */
 
+    /* La limite compte les lignes dépliées : une pièce jointe en base64 (Outlook l'écrit dans
+     * ATTACH, pliée tous les 75 octets) ou une longue X-ALT-DESC tiennent sur bien plus de
+     * ICS_LIGNES_MAX lignes physiques, avant DTSTART, sans faire perdre l'événement. */
+    chaine_vider(&c);
+    chaine_ajouter_texte(&c, "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:affiche\r\n"
+                             "ATTACH;ENCODING=BASE64;VALUE=BINARY;X-FILENAME=affiche.pdf:JVBERi0xLjcK");
+    for (int i = 0; i < 2 * ICS_LIGNES_MAX; i++)
+        chaine_ajouter_texte(&c, "\r\n QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAx");
+    chaine_ajouter_texte(&c, "\r\nX-ALT-DESC;FMTTYPE=text/html:<html>");
+    for (int i = 0; i < ICS_LIGNES_MAX; i++)
+        chaine_ajouter_texte(&c, "\r\n <tr><td>ligne</td></tr>");
+    chaine_ajouter_texte(&c, "</html>\r\nDTSTART:20261210T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    VERIFIER(!c.echec);
+    VERIFIER_EGAL_ENTIER(analyser(a, c.donnees, NULL, &e, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    if (nb == 1) {
+        VERIFIER_EGAL_TEXTE(e[0].uid, "affiche");
+        VERIFIER_EGAL_ENTIER(e[0].debut, utc(2026, 12, 10, 8, 0, 0));
+    }
+
     /* Événement coupé par la limite : écarté. */
     construire(&c, 0, ICS_LIGNES_MAX - 3, 0);
     chaine_ajouter_texte(&c, "BEGIN:VEVENT\r\nUID:coupe\r\nDTSTART:20261210T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");

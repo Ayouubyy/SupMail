@@ -219,8 +219,11 @@ static void ajouter(Analyse *an, size_t deb, size_t fin)
 
 /*
  * Ligne logique suivante, dépliée, dans an->ligne : 1 ; 0 en fin de fichier ; -1 s'il faudrait
- * lire plus de ICS_LIGNES_MAX lignes physiques (la ligne logique commencée est alors perdue).
- * Les lignes vides sont sautées ; une ligne pliée qui ne prolonge rien est ignorée.
+ * commencer une ligne de plus que ICS_LIGNES_MAX. Seules les lignes non pliées comptent (vides
+ * comprises) : une pièce jointe en base64 pliée sur des milliers de lignes physiques n'en coûte
+ * qu'une. Le travail reste linéaire : au-delà de ICS_LIGNE_MAX octets, une suite pliée ne coûte
+ * que sa recherche de fin de ligne. Les lignes vides sont sautées ; une ligne pliée qui ne
+ * prolonge rien est ignorée.
  */
 static int lire_ligne(Analyse *an)
 {
@@ -231,9 +234,11 @@ static int lire_ligne(Analyse *an)
         int pliee = fin > deb && (an->d[deb] == ' ' || an->d[deb] == '\t');
         if (en_cours && !pliee)
             return 1;
-        if (an->nb_lignes == ICS_LIGNES_MAX)
-            return -1;
-        an->nb_lignes++;
+        if (!pliee) {
+            if (an->nb_lignes == ICS_LIGNES_MAX)
+                return -1;
+            an->nb_lignes++;
+        }
         an->pos = suite;
         if (pliee) {
             if (en_cours)
