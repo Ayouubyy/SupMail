@@ -1,0 +1,931 @@
+"use strict";
+/*
+ * test_app.js — tests de l'interface du tableau de bord (make test-ui).
+ *
+ * src/web/static/app.js tourne dans un contexte vm de Node.js, sur le document construit à partir
+ * de src/web/static/index.html (faux_dom.js), avec une fausse API qui suit le contrat
+ * (fausse_api.js), une horloge fixe (3 décembre 2026, 10:00 à Tunis) et des minuteries tenues à
+ * la main. Aucun navigateur, aucune dépendance : node tests/ui/test_app.js.
+ */
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const assert = require("assert/strict");
+const { Evenement, Fenetre, lireHtml } = require("./faux_dom");
+const { FausseApi, JETON, VISITE_ENREGISTREE, courriel } = require("./fausse_api");
+
+const RACINE = path.join(__dirname, "..", "..");
+const HTML = fs.readFileSync(path.join(RACINE, "src", "web", "static", "index.html"), "utf8");
+const APP = fs.readFileSync(path.join(RACINE, "src", "web", "static", "app.js"), "utf8");
+const MAINTENANT = Date.parse("2026-12-03T10:00:00+01:00");
+
+/* Adresses que app.js a le droit d'appeler : identifiants numériques seulement. */
+const ADRESSES_PERMISES = /^\/api\/(tableau|categories|visite|emails\?(statut=[a-z_]+&)?(categorie=[A-Z]+&)?page=[1-9][0-9]*|email\/[1-9][0-9]*(\/(categorie|confirmer|ignorer))?|evenement\/[1-9][0-9]*\/supprimer)$/;
+
+/* ---- Page ---- */
+
+function ouvrir(reglages) {
+  const r = reglages || {};
+  const doc = lireHtml(HTML.replace("{{JETON}}", r.jeton === undefined ? JETON : r.jeton));
+  doc.hidden = !!r.cache;                                /* onglet en arrière-plan */
+  const api = new FausseApi();
+  if (r.preparer) r.preparer(api);
+  const fenetre = new Fenetre(doc);
+  const minuteries = [];
+  let numero = 1;
+  const programmer = (repete) => (f, ms) => {
+    if (typeof f !== "function") throw new Error("minuterie avec une chaîne");
+    const id = numero++;
+    minuteries.push({ id, f, ms, repete });
+    return id;
+  };
+  const annuler = (id) => {
+    const i = minuteries.findIndex((m) => m.id === id);
+    if (i >= 0) minuteries.splice(i, 1);
+  };
+  const location = { hash: r.hash || "", rechargements: 0, reload() { this.rechargements++; } };
+  Object.assign(fenetre, {
+    document: doc,
+    fetch: (url, options) => api.fetch(url, options),
+    location,
+    console,
+    setTimeout: programmer(false),
+    setInterval: programmer(true),
+    clearTimeout: annuler,
+    clearInterval: annuler,
+  });
+  fenetre.window = fenetre;
+  const contexte = vm.createContext(fenetre);
+  vm.runInContext("Date.now = function () { return " + MAINTENANT + "; };", contexte);
+  vm.runInContext(APP, contexte, { filename: "app.js" });
+  return { doc, api, fenetre, minuteries, location };
+}
+
+async function attendre() {
+  for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+}
+
+async function ouvrirEtAttendre(reglages) {
+  const p = ouvrir(reglages);
+  await attendre();
+  return p;
+}
+
+/* ---- Outils ---- */
+
+function parId(p, id) {
+  const e = p.doc.getElementById(id);
+  assert.ok(e, "élément #" + id + " absent");
+  return e;
+}
+
+function parCle(p, cle) {
+  return p.doc.trouver((n) => n.getAttribute("data-cle") === cle);
+}
+
+function exigerCle(p, cle) {
+  const e = parCle(p, cle);
+  assert.ok(e, "élément de clé « " + cle + " » absent");
+  return e;
+}
+
+function requetes(p, methode, url) {
+  return p.api.requetes.filter((r) => r.methode === methode && (url === undefined ||
+    (url instanceof RegExp ? url.test(r.url) : r.url === url)));
+}
+
+function evenement(cible, type, init) {
+  cible.dispatchEvent(new Evenement(type, init));
+}
+
+function choisir(select, valeur) {
+  select.value = valeur;
+  evenement(select, "change");
+}
+
+function intervalle(p) {
+  const m = p.minuteries.find((x) => x.repete);
+  return m || null;
+}
+
+/* Le focus est sur e. Comparaison par identité, message lisible : assert.equal sur deux nœuds du
+ * faux DOM afficherait tout le document. */
+function exigerFocus(p, e, message) {
+  const a = p.doc.activeElement;
+  const decrire = (n) => !n ? "rien" : n.getAttribute("data-cle") ||
+    (n.getAttribute("id") ? "#" + n.getAttribute("id")
+      : n.tagName + " « " + n.textContent.replace(/s+/g, " ").trim().slice(0, 30) + " »");
+  assert.ok(a === e, (message || "focus") + " : attendu sur " + decrire(e) + ", trouvé sur " + decrire(a));
+}
+
+function verifierAdresses(p) {
+  for (const r of p.api.requetes) assert.match(r.url, ADRESSES_PERMISES, "adresse inattendue " + r.url);
+}
+
+/* ---- Tests ---- */
+
+const TESTS = [];
+function test(nom, f) { TESTS.push({ nom, f }); }
+
+test("nouveautés : compteurs par catégorie depuis la dernière visite, puis POST /api/visite", async () => {
+  let compteursAuMomentDeLaVisite = null;
+  let page = null;
+  const p = ouvrir({
+    preparer: (api) => {
+      api.surRequete = (req) => {
+        if (req.url === "/api/visite") {
+          compteursAuMomentDeLaVisite = page.doc.getElementById("nouveautes-liste").textContent;
+        }
+      };
+    },
+  });
+  page = p;
+  await attendre();
+  const cours = exigerCle(p, "n-COURS");
+  assert.match(cours.textContent, /Cours/);
+  assert.match(cours.textContent, /3/);
+  assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen.*2/);
+  assert.match(exigerCle(p, "n-INCONNU").textContent, /Non class/);
+  assert.ok(exigerCle(p, "n-CLUB").classList.contains("zero"));
+  assert.ok(cours.classList.contains("categorie-cours"), "couleur de la catégorie");
+  assert.ok(exigerCle(p, "n-INCONNU").classList.contains("categorie-inconnu"));
+  assert.match(parId(p, "nouveautes-depuis").textContent, /hier à 18:20/);
+  assert.match(parId(p, "nouveautes-depuis").textContent, /11\u00a0e-mails/);
+  const visite = requetes(p, "POST", "/api/visite");
+  assert.equal(visite.length, 1);
+  assert.ok(compteursAuMomentDeLaVisite && /Cours/.test(compteursAuMomentDeLaVisite),
+    "POST /api/visite envoyé avant l'affichage des compteurs");
+  const iTableau = p.api.requetes.findIndex((r) => r.url === "/api/tableau");
+  assert.ok(iTableau >= 0 && iTableau < p.api.requetes.indexOf(visite[0]));
+});
+
+test("nouveautés : après la visite, l'actualisation ajoute les arrivées aux compteurs de départ", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.nouveautesApresVisite = { COURS: 2, CLUB: 1 }; } });
+  intervalle(p).f();
+  await attendre();
+  assert.match(exigerCle(p, "n-COURS").textContent, /5/);
+  assert.match(exigerCle(p, "n-CLUB").textContent, /1/);
+  assert.ok(!exigerCle(p, "n-CLUB").classList.contains("zero"));
+  assert.match(parId(p, "nouveautes-depuis").textContent, /hier à 18:20.*14\u00a0e-mails/);
+  assert.equal(requetes(p, "POST", "/api/visite").length, 1, "une seule visite par chargement");
+});
+
+for (const forme of ["2026-12-03T10:00:05.123+01:00", "2026-12-03T09:00:05Z", "2026-12-03T10:00:05+0100"]) {
+  test("nouveautés : visite renvoyée sous la forme " + forme + ", relue sous une autre", async () => {
+    const p = await ouvrirEtAttendre({
+      preparer: (api) => {
+        api.nouveautesApresVisite = { COURS: 2 };
+        api.visiteRenvoyee = forme;
+      },
+    });
+    intervalle(p).f();
+    await attendre();
+    assert.match(exigerCle(p, "n-COURS").textContent, /Cours5$/, "compteurs de départ gardés");
+    assert.match(parId(p, "nouveautes-depuis").textContent, /hier à 18:20.*13\u00a0e-mails/);
+  });
+}
+
+test("nouveautés : visite enregistrée par un autre onglet, les compteurs repartent de là", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.nouveautesApresVisite = { COURS: 2 }; } });
+  p.api.tableau.derniere_visite = "2026-12-03T10:00:07+01:00";
+  intervalle(p).f();
+  await attendre();
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours2$/);
+  assert.match(parId(p, "nouveautes-depuis").textContent, /aujourd'hui à 10:00.*2\u00a0e-mails/);
+});
+
+test("nouveautés : première visite (derniere_visite nulle)", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.tableau.derniere_visite = null; } });
+  assert.match(parId(p, "nouveautes-depuis").textContent, /Première visite/);
+});
+
+test("à faire : examen et devoir, priorité, date en français, lieu, bouton Supprimer", async () => {
+  const p = await ouvrirEtAttendre();
+  const examen = exigerCle(p, "e-12");
+  const texte = examen.textContent;
+  assert.match(texte, /Examen de traitement du signal/);
+  assert.match(texte, /Demain/);
+  assert.match(texte, /09:00 – 11:00/);
+  assert.match(texte, /Priorité haute/);
+  assert.match(texte, /Amphi A/);
+  const devoir = exigerCle(p, "e-13");
+  assert.match(devoir.textContent, /mar\. 8 déc\./);
+  assert.match(devoir.textContent, /Toute la journée/);
+  assert.match(devoir.textContent, /Priorité normale/);
+  assert.equal(exigerCle(p, "e-12-supprimer").textContent, "Supprimer");
+  assert.equal(p.api.tableau.a_faire[0].id, 12);
+  const ordre = parId(p, "a-faire-liste").children.map((li) => li.getAttribute("data-cle"));
+  assert.deepEqual(ordre, ["e-12", "e-13"]);
+  assert.equal(parId(p, "a-faire-nombre").textContent, "2");
+  assert.equal(parId(p, "titre-a-faire").textContent, "À faire (7 jours)");
+});
+
+test("à faire : Supprimer demande une confirmation, puis POST /api/evenement/<id>/supprimer", async () => {
+  const p = await ouvrirEtAttendre();
+  const bouton = exigerCle(p, "e-12-supprimer");
+  bouton.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", /evenement/).length, 0);
+  assert.match(bouton.textContent, /Confirmer la suppression/);
+  bouton.click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/evenement/12/supprimer");
+  assert.equal(r.length, 1);
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(r[0].entetes["content-type"], "application/json");
+  assert.equal(parCle(p, "e-12"), null);
+  assert.match(parId(p, "annonce").textContent, /Événement supprimé/);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "e-13-titre");
+});
+
+test("à faire : Supprimer se désarme quand le bouton perd le focus", async () => {
+  const p = await ouvrirEtAttendre();
+  const bouton = exigerCle(p, "e-12-supprimer");
+  bouton.click();
+  exigerCle(p, "e-13-titre").focus();
+  assert.equal(bouton.textContent, "Supprimer");
+  bouton.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", /evenement/).length, 0);
+});
+
+test("à vérifier : expéditeur, objet, catégorie, étiquettes, confiance, justification, actions", async () => {
+  const p = await ouvrirEtAttendre();
+  const ligne = exigerCle(p, "v-5");
+  const t = ligne.textContent;
+  assert.match(t, /Scolarité SUP'COM <scolarite@supcom\.tn>/);
+  assert.match(t, /Convocation à l'examen de rattrapage/);
+  assert.match(t, /Examen/);
+  assert.match(t, /examen/);
+  assert.match(t, /convocation/);
+  assert.match(t, /Confiance 55\u00a0%/);
+  assert.match(t, /mot-clé « examen » dans l'objet/);
+  assert.match(t, /08:15/);
+  assert.equal(exigerCle(p, "v-5-confirmer").textContent, "Confirmer");
+  assert.equal(exigerCle(p, "v-5-ignorer").textContent, "Ignorer");
+  const select = exigerCle(p, "v-5-categorie");
+  assert.equal(select.tagName, "SELECT");
+  const etiquette = p.doc.trouver((n) => n.tagName === "LABEL" && n.getAttribute("for") === select.id);
+  assert.ok(etiquette && /catégorie/i.test(etiquette.textContent), "le select a une étiquette");
+  const options = select.options;
+  assert.equal(options[0].value, "");
+  assert.equal(options.length, 11);
+  assert.ok(options.find((o) => o.value === "EXAMEN").disabled, "catégorie actuelle non proposée");
+  assert.ok(!options.some((o) => o.value === "INCONNU"));
+  assert.equal(parId(p, "a-verifier-nombre").textContent, "2");
+});
+
+test("à vérifier : une correction de catégorie se fait en 2 clics (ouvrir, choisir)", async () => {
+  const p = await ouvrirEtAttendre();
+  const select = exigerCle(p, "v-5-categorie");
+  evenement(select, "mousedown");                    /* clic 1 : ouvre la liste */
+  select.focus();
+  choisir(select, "COURS");                          /* clic 2 : choisit */
+  await attendre();
+  const r = requetes(p, "POST", "/api/email/5/categorie");
+  assert.equal(r.length, 1);
+  assert.deepEqual(JSON.parse(r[0].corps), { categorie: "COURS" });
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(r[0].entetes["content-type"], "application/json");
+  assert.equal(parCle(p, "v-5"), null, "e-mail traité : il quitte le bloc");
+  assert.match(parId(p, "annonce").textContent, /Classé en Cours/);
+  assert.equal(parId(p, "annonce").getAttribute("aria-live"), "polite");
+  assert.equal(parId(p, "a-verifier-nombre").textContent, "1");
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-6-objet", "focus sur la ligne suivante");
+});
+
+test("à vérifier : au clavier, une flèche ne corrige pas ; Entrée valide, Échap annule", async () => {
+  const p = await ouvrirEtAttendre();
+  const select = exigerCle(p, "v-5-categorie");
+  select.focus();
+  evenement(select, "keydown", { key: "ArrowDown" });
+  choisir(select, "COURS");
+  await attendre();
+  assert.equal(requetes(p, "POST", /categorie/).length, 0, "la flèche seule n'envoie rien");
+  evenement(select, "keydown", { key: "Escape" });
+  assert.equal(select.value, "");
+  evenement(select, "keydown", { key: "ArrowDown" });
+  choisir(select, "DEVOIR");
+  evenement(select, "keydown", { key: "Enter" });
+  await attendre();
+  const r = requetes(p, "POST", "/api/email/5/categorie");
+  assert.equal(r.length, 1);
+  assert.deepEqual(JSON.parse(r[0].corps), { categorie: "DEVOIR" });
+});
+
+test("à vérifier : un choix au clavier abandonné (perte du focus) n'envoie rien", async () => {
+  const p = await ouvrirEtAttendre();
+  const select = exigerCle(p, "v-5-categorie");
+  select.focus();
+  evenement(select, "keydown", { key: "ArrowUp" });
+  choisir(select, "CLUB");
+  exigerCle(p, "v-5-confirmer").focus();
+  await attendre();
+  assert.equal(select.value, "");
+  assert.equal(requetes(p, "POST", /categorie/).length, 0);
+});
+
+test("à vérifier : Confirmer et Ignorer", async () => {
+  const p = await ouvrirEtAttendre();
+  exigerCle(p, "v-5-confirmer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/5/confirmer").length, 1);
+  assert.match(parId(p, "annonce").textContent, /Confirmé/);
+  exigerCle(p, "v-6-ignorer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/6/ignorer").length, 1);
+  assert.match(parId(p, "annonce").textContent, /Ignoré/);
+  assert.match(parId(p, "a-verifier-liste").textContent, /Rien à vérifier/);
+  for (const r of requetes(p, "POST")) {
+    assert.equal(r.entetes["x-supmail-jeton"], JETON);
+    assert.equal(r.entetes["content-type"], "application/json");
+    JSON.parse(r.corps);
+  }
+});
+
+test("à vérifier : une action refusée par le serveur est annoncée et la ligne reste", async () => {
+  const p = await ouvrirEtAttendre();
+  p.api.panne = 500;
+  p.api.panneUrl = /confirmer/;
+  exigerCle(p, "v-5-confirmer").click();
+  await attendre();
+  assert.ok(parCle(p, "v-5"), "la ligne reste");
+  assert.equal(exigerCle(p, "v-5-confirmer").disabled, false);
+  assert.equal(exigerCle(p, "v-5-confirmer").getAttribute("aria-disabled"), null);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-5-confirmer", "le focus reste sur le bouton");
+  assert.match(parId(p, "annonce").textContent, /Base de données indisponible/);
+});
+
+test("quarantaine : raisons de l'alerte en français", async () => {
+  const p = await ouvrirEtAttendre();
+  const t = exigerCle(p, "q-7").textContent;
+  assert.match(t, /Votre attestation/);
+  assert.match(t, /Bombe de décompression : archive ZIP 1 200 pour 1/);
+  assert.match(t, /Domaine sosie supc0m\.tn/);
+  assert.match(t, /Élevée/);
+  assert.match(t, /regle_future/);
+  assert.equal(parCle(p, "q-7-confirmer"), null, "pas de libération depuis le bloc");
+});
+
+test("données hostiles : <img onerror>, balises et RLO restent du texte", async () => {
+  const p = await ouvrirEtAttendre();
+  const ligne = exigerCle(p, "v-6");
+  assert.equal(exigerCle(p, "v-6-objet").textContent, "<img src=x onerror=alert(1)>");
+  assert.match(ligne.textContent, /<b>gras<\/b>/);
+  assert.match(ligne.textContent, /<script>alert\(1\)<\/script>/);
+  assert.ok(!ligne.textContent.includes("\u202E"), "caractère RLO affiché tel quel");
+  assert.match(ligne.textContent, /\[U\+202E\]fdp\.exe/);
+  assert.match(ligne.textContent, /Non classé/);
+  for (const balise of ["IMG", "SCRIPT", "IFRAME", "OBJECT", "EMBED", "STYLE", "LINK", "A"]) {
+    assert.ok(!p.doc.creations.includes(balise), "élément " + balise + " créé");
+  }
+  assert.equal(p.doc.getElementsByTagName("img").length, 0);
+  assert.equal(p.doc.getElementsByTagName("script").length, 1, "seul le script de la page");
+});
+
+test("identifiants : seuls des nombres entiers positifs entrent dans les adresses", async () => {
+  const p = await ouvrirEtAttendre({
+    preparer: (api) => {
+      api.tableau.a_verifier.push(courriel("5/../../visite", { statut: "a_verifier" }));
+      api.tableau.a_verifier.push(courriel(-3, { statut: "a_verifier" }));
+      api.tableau.a_verifier.push(courriel(1e21, { statut: "a_verifier" }));
+      api.tableau.a_faire.push({ id: "12/x", email_id: "?", titre: "Piège", debut: "2026-12-05T09:00:00+01:00",
+        type: "examen", priorite: "basse", journee: false, annule: false });
+    },
+  });
+  assert.match(parId(p, "a-verifier-liste").textContent, /Objet 5\/\.\.\/\.\.\/visite/);
+  for (const b of p.doc.getElementsByTagName("button")) {
+    if (!b.disabled && b.getAttribute("id") !== "actualiser") {
+      b.click();
+      b.click();
+    }
+  }
+  await attendre();
+  verifierAdresses(p);
+});
+
+test("chaque requête porte le jeton de la page", async () => {
+  const p = await ouvrirEtAttendre();
+  exigerCle(p, "v-5-objet").click();
+  await attendre();
+  assert.ok(p.api.requetes.length >= 4);
+  for (const r of p.api.requetes) assert.equal(r.entetes["x-supmail-jeton"], JETON, r.url);
+  verifierAdresses(p);
+});
+
+test("détail : extrait, pièces avec verdict, alertes, événements ; Échap le ferme", async () => {
+  const p = await ouvrirEtAttendre();
+  const objet = exigerCle(p, "v-5-objet");
+  objet.click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/email/5").length, 1);
+  const panneau = parId(p, "detail");
+  assert.equal(panneau.hidden, false);
+  assert.equal(parId(p, "detail-titre").textContent, "Convocation à l'examen de rattrapage");
+  const t = parId(p, "detail-contenu").textContent;
+  assert.match(t, /Vous êtes convoqué\(e\) à l'examen de rattrapage/);
+  assert.match(t, /\[TEL_1\]/);
+  assert.match(t, /convocation\.pdf/);
+  assert.match(t, /47,1\u00a0Kio/);
+  assert.match(t, /Saine/);
+  assert.match(t, /devoir\.pdf\.exe/);
+  assert.match(t, /Bloquée/);
+  assert.match(t, /double extension \.pdf\.exe/);
+  assert.match(t, /Texte caché/);
+  assert.match(t, /Examen de traitement du signal/);
+  assert.equal(p.doc.activeElement.getAttribute("id"), "detail-titre");
+  evenement(p.doc.activeElement, "keydown", { key: "Escape" });
+  assert.equal(panneau.hidden, true);
+  assert.equal(p.doc.activeElement, objet, "le focus revient à l'objet");
+});
+
+test("détail : correction en 2 clics et suppression d'un événement", async () => {
+  const p = await ouvrirEtAttendre();
+  exigerCle(p, "v-5-objet").click();
+  await attendre();
+  const select = exigerCle(p, "d-categorie");
+  evenement(select, "mousedown");                    /* clic 1 : ouvre la liste (et la focalise) */
+  select.focus();
+  choisir(select, "ADMINISTRATION");
+  await attendre();
+  const r = requetes(p, "POST", "/api/email/5/categorie");
+  assert.equal(r.length, 1);
+  assert.deepEqual(JSON.parse(r[0].corps), { categorie: "ADMINISTRATION" });
+  assert.match(parId(p, "detail-contenu").textContent, /Administration/);
+  assert.equal(parCle(p, "v-5"), null);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "d-categorie", "focus sur la liste redessinée");
+  const supprimer = exigerCle(p, "d-evt-12-supprimer");
+  supprimer.click();
+  supprimer.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/12/supprimer").length, 1);
+  assert.equal(parCle(p, "e-12"), null);
+  assert.match(parId(p, "detail-contenu").textContent, /Supprimé/);
+  assert.equal(p.doc.activeElement.getAttribute("id"), "detail-titre", "focus gardé dans le panneau");
+});
+
+test("détail : e-mail introuvable (404)", async () => {
+  const p = await ouvrirEtAttendre();
+  exigerCle(p, "q-7-objet").click();
+  await attendre();
+  assert.match(parId(p, "detail-contenu").textContent, /E-mail introuvable/);
+  parId(p, "detail-fermer").click();
+  assert.equal(parId(p, "detail").hidden, true);
+});
+
+test("liste : filtres statut et catégorie, pagination", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  assert.equal(parId(p, "vue-emails").hidden, false);
+  assert.equal(parId(p, "vue-tableau").hidden, true);
+  assert.equal(parId(p, "lien-emails").getAttribute("aria-current"), "page");
+  assert.equal(requetes(p, "GET", "/api/emails?page=1").length, 1);
+  assert.match(parId(p, "page-etat").textContent, /Page 1 sur 2/);
+  assert.match(parId(p, "emails-resume").textContent, /57\u00a0e-mails/);
+  assert.equal(parId(p, "emails-liste").children.length, 50);
+  assert.equal(parId(p, "page-precedente").disabled, true);
+  parId(p, "page-suivante").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/emails?page=2").length, 1);
+  assert.equal(parId(p, "emails-liste").children.length, 7);
+  assert.equal(parId(p, "page-suivante").disabled, true);
+  choisir(parId(p, "filtre-statut"), "a_verifier");
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/emails?statut=a_verifier&page=1").length, 1);
+  choisir(parId(p, "filtre-categorie"), "EXAMEN");
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/emails?statut=a_verifier&categorie=EXAMEN&page=1").length, 1);
+  assert.match(parId(p, "emails-liste").textContent, /Message 6/);
+  const options = parId(p, "filtre-categorie").options.map((o) => o.value);
+  assert.deepEqual(options.slice(0, 3), ["", "COURS", "DEVOIR"]);
+  verifierAdresses(p);
+});
+
+test("liste : chaque ligne montre aussi étiquettes, confiance et justification", async () => {
+  const p = await ouvrirEtAttendre({
+    hash: "#emails",
+    preparer: (api) => {
+      Object.assign(api.courriels[0], {
+        etiquettes: ["examen", "convocation", "\u202Eexe.pdf", "a", "b", "sixième"],
+        justification: "mot-clé « examen » dans l'objet\nsuite",
+        confiance: 0.55,
+      });
+    },
+  });
+  const ligne = exigerCle(p, "l-101");
+  const t = ligne.textContent;
+  assert.match(t, /examen/);
+  assert.match(t, /convocation/);
+  assert.match(t, /\[U\+202E\]exe\.pdf/, "RLO rendu visible");
+  assert.ok(!t.includes("\u202E"), "RLO jamais affiché tel quel");
+  assert.doesNotMatch(t, /sixième/, "5 étiquettes au plus");
+  assert.match(t, /Confiance 55\u00a0%/);
+  assert.match(t, /mot-clé « examen » dans l'objet suite/, "justification sur une ligne");
+  const j = p.doc.trouver((n) => ligne.contains(n) && n.getAttribute("class") === "justification");
+  assert.ok(j && j.dir === "auto", "sens d'écriture de la justification");
+  const sans = exigerCle(p, "l-102");
+  assert.equal(p.doc.trouver((n) => sans.contains(n) && n.getAttribute("class") === "justification"), null);
+});
+
+test("liste : vide, erreur du serveur, retour au tableau par l'adresse", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails", preparer: (api) => { api.courriels = []; } });
+  assert.match(parId(p, "emails-liste").textContent, /Aucun e-mail/);
+  p.api.erreurListe = { statut: 400, erreur: "Statut inconnu." };
+  choisir(parId(p, "filtre-statut"), "recu");
+  await attendre();
+  assert.match(parId(p, "emails-liste").textContent, /Statut inconnu\./);
+  p.location.hash = "#tableau";
+  evenement(p.fenetre, "hashchange");
+  assert.equal(parId(p, "vue-tableau").hidden, false);
+  assert.equal(parId(p, "lien-tableau").getAttribute("aria-current"), "page");
+  assert.equal(parId(p, "lien-emails").getAttribute("aria-current"), null);
+});
+
+test("chargement : blocs marqués occupés tant que la réponse n'est pas arrivée", async () => {
+  const p = ouvrir({ preparer: (api) => { api.retenir = true; } });
+  await attendre();
+  const liste = parId(p, "a-verifier-liste");
+  assert.equal(liste.getAttribute("aria-busy"), "true");
+  assert.match(parId(p, "contenu").textContent, /Chargement/);
+  p.api.liberer();
+  await attendre();
+  assert.equal(liste.getAttribute("aria-busy"), null);
+  assert.ok(parCle(p, "v-5"));
+});
+
+test("vide : messages d'état quand il n'y a rien", async () => {
+  const p = await ouvrirEtAttendre({
+    preparer: (api) => {
+      api.tableau.a_faire = [];
+      api.tableau.a_verifier = [];
+      api.tableau.quarantaine = [];
+      api.tableau.nouveautes = {};
+    },
+  });
+  assert.match(parId(p, "a-faire-liste").textContent, /Aucun examen ni devoir/);
+  assert.match(parId(p, "a-verifier-liste").textContent, /Rien à vérifier/);
+  assert.match(parId(p, "quarantaine-liste").textContent, /Aucun e-mail en quarantaine/);
+  assert.match(parId(p, "nouveautes-depuis").textContent, /aucun nouvel e-mail/);
+});
+
+test("serveur arrêté : bandeau, puis retour à la normale à l'actualisation suivante", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.panne = "reseau"; } });
+  const bandeau = parId(p, "bandeau");
+  assert.equal(bandeau.hidden, false);
+  assert.match(bandeau.textContent, /ne répond pas/);
+  assert.match(bandeau.textContent, /Réessayer/);
+  assert.equal(requetes(p, "POST", "/api/visite").length, 0);
+  p.api.panne = null;
+  intervalle(p).f();
+  await attendre();
+  assert.equal(bandeau.hidden, true);
+  assert.ok(parCle(p, "v-5"));
+  assert.equal(requetes(p, "POST", "/api/visite").length, 1);
+});
+
+test("jeton refusé (403) : « rechargez la page », plus d'actualisation automatique", async () => {
+  const p = await ouvrirEtAttendre({ jeton: "ancien" });
+  const bandeau = parId(p, "bandeau");
+  assert.equal(bandeau.hidden, false);
+  assert.match(bandeau.textContent, /Rechargez la page/);
+  assert.equal(intervalle(p), null, "actualisation arrêtée");
+  const recharger = p.doc.trouver((n) => n.tagName === "BUTTON" && bandeau.contains(n));
+  recharger.click();
+  assert.equal(p.location.rechargements, 1);
+});
+
+test("jeton refusé pendant une action : même bandeau", async () => {
+  const p = await ouvrirEtAttendre();
+  p.api.panne = 403;
+  exigerCle(p, "v-5-confirmer").click();
+  await attendre();
+  assert.match(parId(p, "bandeau").textContent, /Rechargez la page/);
+  assert.equal(intervalle(p), null);
+});
+
+test("erreur 500 au chargement : message du serveur", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.panne = 500; api.panneUrl = /tableau/; } });
+  assert.match(parId(p, "bandeau").textContent, /Base de données indisponible/);
+});
+
+test("actualisation toutes les 30 s, sans fermer un select ouvert ni perdre le focus", async () => {
+  const p = await ouvrirEtAttendre();
+  const tic = intervalle(p);
+  assert.ok(tic);
+  assert.equal(tic.ms, 30000);
+  const select = exigerCle(p, "v-5-categorie");
+  select.focus();
+  const avant = requetes(p, "GET", "/api/tableau").length;
+  tic.f();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/tableau").length, avant, "pas d'actualisation, select ouvert");
+  assert.ok(p.doc.contains(select));
+  exigerCle(p, "v-5-confirmer").focus();
+  p.api.tableau.a_verifier.push(courriel(8, { statut: "a_verifier", objet: "Nouveau", categorie: "COURS" }));
+  tic.f();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/tableau").length, avant + 1);
+  assert.ok(parCle(p, "v-8"), "nouvelle ligne affichée");
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-5-confirmer", "focus conservé");
+  assert.equal(parId(p, "a-verifier-nombre").textContent, "3");
+});
+
+test("une réponse qui arrive pendant qu'un select est ouvert n'est pas affichée", async () => {
+  const p = await ouvrirEtAttendre();
+  p.api.retenir = true;
+  exigerCle(p, "v-5-confirmer").focus();
+  intervalle(p).f();
+  await attendre();
+  const select = exigerCle(p, "v-5-categorie");
+  select.focus();
+  p.api.tableau.a_verifier = [];
+  p.api.liberer();
+  await attendre();
+  assert.ok(p.doc.contains(select), "le select ouvert reste en place");
+});
+
+test("annonce : effacée après quelques secondes", async () => {
+  const p = await ouvrirEtAttendre();
+  exigerCle(p, "v-5-confirmer").click();
+  await attendre();
+  const annonce = parId(p, "annonce");
+  assert.notEqual(annonce.textContent, "");
+  const m = p.minuteries.filter((x) => !x.repete).pop();
+  m.f();
+  assert.equal(annonce.textContent, "");
+});
+
+test("le jeton vient de la balise meta, jamais d'ailleurs", async () => {
+  const p = await ouvrirEtAttendre();
+  assert.ok(p.api.requetes.every((r) => r.entetes["x-supmail-jeton"] === JETON));
+  assert.equal(requetes(p, "POST", "/api/visite")[0].corps, "{}");
+  assert.equal(VISITE_ENREGISTREE.length > 0, true);
+});
+
+test("nouveautés : page ouverte sur la liste, la visite attend l'affichage du tableau", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  assert.equal(requetes(p, "GET", "/api/tableau").length, 1);
+  assert.equal(requetes(p, "POST", "/api/visite").length, 0, "compteurs pas encore vus");
+  p.location.hash = "#tableau";
+  evenement(p.fenetre, "hashchange");
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/visite").length, 1);
+  assert.match(exigerCle(p, "n-COURS").textContent, /3/, "compteurs de départ gardés");
+});
+
+test("nouveautés : onglet en arrière-plan, la visite attend qu'il soit affiché", async () => {
+  const p = await ouvrirEtAttendre({ cache: true });
+  assert.equal(requetes(p, "POST", "/api/visite").length, 0);
+  const avant = requetes(p, "GET", "/api/tableau").length;
+  p.doc.hidden = false;
+  evenement(p.doc, "visibilitychange");
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/visite").length, 1);
+  assert.equal(requetes(p, "GET", "/api/tableau").length, avant + 1, "actualisé au retour sur l'onglet");
+});
+
+test("détail : un extrait aux fins de ligne CRLF reste lisible", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.extrait = "Ligne 1\r\nLigne 2\rLigne 3"; } });
+  exigerCle(p, "v-5-objet").click();
+  await attendre();
+  const extrait = p.doc.trouver((n) => n.getAttribute("class") === "extrait");
+  assert.equal(extrait.textContent, "Ligne 1\nLigne 2\nLigne 3");
+});
+
+test("liste : une correction faite depuis le détail met la ligne à jour", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  assert.match(exigerCle(p, "l-101").textContent, /Cours/);
+  exigerCle(p, "l-101-objet").click();
+  await attendre();
+  const select = exigerCle(p, "d-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "OPPORTUNITE");
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/101/categorie").length, 1);
+  const ligne = exigerCle(p, "l-101");
+  assert.match(ligne.textContent, /Opportunité/);
+  assert.doesNotMatch(ligne.textContent, /Cours/);
+});
+
+test("dates illisibles ou impossibles : « Date inconnue », jamais une date décalée", async () => {
+  const p = await ouvrirEtAttendre({
+    preparer: (api) => {
+      api.tableau.a_faire[0].debut = "2026-02-31T09:00:00+01:00";
+      api.tableau.a_faire[1].debut = "<b>demain</b>";
+      api.tableau.a_verifier[0].date = "2026-13-01T00:00:00Z";
+    },
+  });
+  assert.match(exigerCle(p, "e-12").textContent, /Date inconnue/);
+  assert.doesNotMatch(exigerCle(p, "e-12").textContent, /mars/);
+  assert.match(exigerCle(p, "e-13").textContent, /Date inconnue/);
+  assert.ok(exigerCle(p, "v-5"));
+});
+
+test("quarantaine : règles de la porte d'entrée en français", async () => {
+  const p = await ouvrirEtAttendre({
+    preparer: (api) => {
+      api.tableau.quarantaine[0].alertes.push({ couche: "porte", regle: "taille_email", gravite: "moyenne",
+        detail: "" });
+    },
+  });
+  assert.match(exigerCle(p, "q-7").textContent, /E-mail trop gros/);
+});
+
+test("nouveautés : une correction déplace l'e-mail d'un compteur à l'autre, et le reste", async () => {
+  const p = await ouvrirEtAttendre();
+  const select = exigerCle(p, "v-5-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "COURS");
+  await attendre();
+  assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen1$/);
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours4$/);
+  intervalle(p).f();
+  await attendre();
+  assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen1$/, "après l'actualisation");
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours4$/);
+});
+
+test("nouveautés : correction faite avant l'enregistrement de la visite", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  exigerCle(p, "v-5-objet").click();                 /* ligne du tableau, vue masquée */
+  await attendre();
+  const select = exigerCle(p, "d-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "COURS");
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/visite").length, 0);
+  assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen1$/);
+  assert.match(exigerCle(p, "n-COURS").textContent, /Cours4$/);
+});
+
+/* ---- Focus au clavier : une action ne renvoie jamais en haut de la page ---- */
+
+test("focus : Confirmer au clavier, le focus passe à la ligne suivante du bloc", async () => {
+  const p = await ouvrirEtAttendre();
+  const ok = exigerCle(p, "v-5-confirmer");
+  ok.focus();
+  ok.click();                                        /* Entrée sur un bouton */
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/5/confirmer").length, 1);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-6-objet");
+});
+
+test("focus : catégorie choisie au clavier sur la dernière ligne, le focus remonte d'une ligne", async () => {
+  const p = await ouvrirEtAttendre();
+  const select = exigerCle(p, "v-6-categorie");
+  select.focus();
+  evenement(select, "keydown", { key: "ArrowDown" });
+  choisir(select, "COURS");
+  evenement(select, "keydown", { key: "Enter" });
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/6/categorie").length, 1);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-5-objet");
+});
+
+test("focus : pendant la requête, le contrôle garde le focus (aria-disabled) et ignore les clics", async () => {
+  const p = await ouvrirEtAttendre();
+  p.api.retenir = true;
+  const ok = exigerCle(p, "v-5-confirmer");
+  ok.focus();
+  ok.click();
+  await attendre();
+  exigerFocus(p, ok, "focus gardé pendant la requête");
+  for (const c of ["v-5-confirmer", "v-5-categorie", "v-5-ignorer"]) {
+    assert.equal(exigerCle(p, c).getAttribute("aria-disabled"), "true", c);
+  }
+  ok.click();
+  exigerCle(p, "v-5-ignorer").click();
+  const select = exigerCle(p, "v-5-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "COURS");
+  assert.equal(select.value, "", "choix ignoré pendant la requête");
+  select.focus();
+  evenement(select, "keydown", { key: "ArrowDown" });
+  choisir(select, "DEVOIR");
+  evenement(select, "keydown", { key: "Enter" });
+  await attendre();
+  assert.equal(requetes(p, "POST", /\/api\/email\/5\//).length, 1, "une seule requête");
+  ok.focus();
+  p.api.liberer();
+  await attendre();
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "v-6-objet");
+});
+
+test("focus : Confirmer dans le détail, le focus reste dans le panneau", async () => {
+  const p = await ouvrirEtAttendre();
+  exigerCle(p, "v-5-objet").click();
+  await attendre();
+  const ok = exigerCle(p, "d-confirmer");
+  ok.focus();
+  ok.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/5/confirmer").length, 1);
+  assert.equal(parCle(p, "d-confirmer"), null, "e-mail traité : plus de bouton Confirmer");
+  assert.equal(p.doc.activeElement.getAttribute("id"), "detail-titre");
+});
+
+function ajouterCourriels(api, jusqua) {
+  for (let i = api.courriels.length + 1; i <= jusqua; i++) {
+    api.courriels.push(courriel(100 + i, { objet: "Message " + i, categorie: "COURS" }));
+  }
+}
+
+test("focus : Suivante au clavier, le focus reste sur le bouton tant qu'il sert", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails", preparer: (api) => ajouterCourriels(api, 120) });
+  assert.match(parId(p, "page-etat").textContent, /Page 1 sur 3/);
+  const suivante = parId(p, "page-suivante");
+  p.api.retenir = true;
+  suivante.focus();
+  suivante.click();
+  await attendre();
+  exigerFocus(p, suivante, "focus gardé pendant le chargement");
+  assert.equal(suivante.getAttribute("aria-disabled"), "true");
+  assert.equal(parId(p, "page-precedente").getAttribute("aria-disabled"), "true");
+  suivante.click();
+  parId(p, "page-precedente").click();
+  p.api.liberer();
+  await attendre();
+  assert.equal(requetes(p, "GET", /^\/api\/emails/).length, 2, "un seul chargement de page");
+  assert.match(parId(p, "page-etat").textContent, /Page 2 sur 3/);
+  exigerFocus(p, suivante);
+  assert.equal(suivante.getAttribute("aria-disabled"), null);
+  assert.equal(parId(p, "page-precedente").disabled, false);
+});
+
+test("focus : dernière page atteinte au clavier, le focus passe à la première ligne", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  const suivante = parId(p, "page-suivante");
+  suivante.focus();
+  suivante.click();
+  await attendre();
+  assert.match(parId(p, "page-etat").textContent, /Page 2 sur 2/);
+  assert.equal(suivante.disabled, true);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-151-objet");
+  const precedente = parId(p, "page-precedente");
+  precedente.focus();
+  precedente.click();
+  await attendre();
+  assert.match(parId(p, "page-etat").textContent, /Page 1 sur 2/);
+  assert.equal(precedente.disabled, true);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-101-objet");
+});
+
+test("focus : liste en erreur, le bouton de page garde le focus", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  p.api.erreurListe = { statut: 500, erreur: "Base de données indisponible." };
+  const suivante = parId(p, "page-suivante");
+  suivante.focus();
+  suivante.click();
+  await attendre();
+  assert.match(parId(p, "emails-liste").textContent, /Base de données indisponible/);
+  exigerFocus(p, suivante);
+  assert.equal(suivante.getAttribute("aria-disabled"), null);
+});
+
+test("focus : Réessayer au clavier reste dans le bandeau, puis rend le focus au tableau", async () => {
+  const p = await ouvrirEtAttendre({ preparer: (api) => { api.panne = "reseau"; } });
+  const bandeau = parId(p, "bandeau");
+  const boutonBandeau = () => p.doc.trouver((n) => n.tagName === "BUTTON" && bandeau.contains(n));
+  boutonBandeau().focus();
+  boutonBandeau().click();
+  await attendre();
+  assert.equal(bandeau.hidden, false, "toujours hors ligne");
+  exigerFocus(p, boutonBandeau(), "focus sur le nouveau bouton Réessayer");
+  p.api.panne = null;
+  boutonBandeau().click();
+  await attendre();
+  assert.equal(bandeau.hidden, true);
+  assert.equal(p.doc.activeElement.getAttribute("id"), "titre-tableau");
+});
+
+test("focus : Fermer le détail rend le focus à la ligne de la liste, même redessinée", async () => {
+  const p = await ouvrirEtAttendre({ hash: "#emails" });
+  exigerCle(p, "l-101-objet").click();
+  await attendre();
+  const select = exigerCle(p, "d-categorie");
+  evenement(select, "mousedown");
+  choisir(select, "OPPORTUNITE");
+  await attendre();
+  parId(p, "detail-fermer").click();
+  assert.equal(parId(p, "detail").hidden, true);
+  assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-101-objet");
+});
+
+/* ---- Lancement ---- */
+
+(async () => {
+  let echecs = 0;
+  const filtre = process.argv[2] || "";            /* node tests/ui/test_app.js "focus" */
+  for (const t of TESTS.filter((x) => x.nom.startsWith(filtre))) {
+    try {
+      await t.f();
+      console.log("  ok    " + t.nom);
+    } catch (e) {
+      echecs++;
+      console.log("  ÉCHEC " + t.nom);
+      console.log(String(e && e.stack ? e.stack : e).split("\n").map((l) => "        " + l).join("\n"));
+    }
+  }
+  const nombre = TESTS.filter((x) => x.nom.startsWith(filtre)).length;
+  console.log(nombre + " tests de l'interface, " + echecs + " échec" + (echecs > 1 ? "s" : ""));
+  process.exitCode = echecs ? 1 : 0;
+})();

@@ -7,6 +7,9 @@ tests/fixtures/** -text
 *.inc text eol=lf
 Makefile text eol=lf
 tests/docker/* text eol=lf
+# Tableau de bord : intégré octet pour octet au programme, identique sous Windows et Linux.
+src/web/static/* text eol=lf
+tests/ui/* text eol=lf
 # Bibliothèques fournies : octets identiques à l'original (SHA-256 dans VERSION).
 third_party/mongoose/** -text
 third_party/cjson/** -text

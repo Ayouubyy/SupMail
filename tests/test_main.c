@@ -35,6 +35,7 @@ void suite_regles(void);
 void suite_echeances(void);
 void suite_ics(void);
 void suite_ressources(void);
+void suite_ressources_embarquer(void);
 void suite_serveur(void);
 void suite_dates_texte(void);
 void suite_encodage(void);
@@ -85,6 +86,7 @@ int main(int argc, char **argv)
     suite_echeances();
     suite_ics();
     suite_ressources();
+    suite_ressources_embarquer();
     suite_serveur();
     suite_dates_texte();
     suite_encodage();

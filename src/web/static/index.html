@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="jeton" content="{{JETON}}">
+<meta name="color-scheme" content="light dark">
+<title>SupMail – tableau de bord</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="evitement" href="#contenu">Aller au contenu</a>
+<header class="entete">
+  <p class="marque">SupMail</p>
+  <nav class="navigation" aria-label="Vues">
+    <a id="lien-tableau" href="#tableau" aria-current="page">Tableau de bord</a>
+    <a id="lien-emails" href="#emails">Tous les e-mails</a>
+  </nav>
+  <div class="etat-maj">
+    <span id="maj" class="maj">Chargement…</span>
+    <button id="actualiser" class="bouton" type="button">Actualiser</button>
+  </div>
+</header>
+<div id="bandeau" class="bandeau" role="alert" hidden></div>
+<main id="contenu" class="contenu" tabindex="-1">
+  <div id="vue-tableau" class="vue-tableau">
+    <h1 id="titre-tableau" class="visuellement-cache" tabindex="-1">Tableau de bord</h1>
+    <section class="bloc bloc-nouveautes" aria-labelledby="titre-nouveautes">
+      <div class="bloc-tete">
+        <h2 id="titre-nouveautes" tabindex="-1">Nouveautés</h2>
+        <p id="nouveautes-depuis" class="bloc-note"></p>
+      </div>
+      <ul id="nouveautes-liste" class="compteurs"></ul>
+    </section>
+    <section class="bloc bloc-a-faire" aria-labelledby="titre-a-faire">
+      <div class="bloc-tete">
+        <h2 id="titre-a-faire" tabindex="-1">À faire <span class="bloc-portee">(7 jours)</span></h2>
+        <span id="a-faire-nombre" class="nombre"></span>
+      </div>
+      <ul id="a-faire-liste" class="liste"></ul>
+    </section>
+    <section class="bloc bloc-a-verifier" aria-labelledby="titre-a-verifier">
+      <div class="bloc-tete">
+        <h2 id="titre-a-verifier" tabindex="-1">À vérifier</h2>
+        <span id="a-verifier-nombre" class="nombre"></span>
+        <p class="bloc-note">Classement peu sûr : confirmez, changez la catégorie ou ignorez.</p>
+      </div>
+      <ul id="a-verifier-liste" class="liste"></ul>
+    </section>
+    <section class="bloc bloc-quarantaine" aria-labelledby="titre-quarantaine">
+      <div class="bloc-tete">
+        <h2 id="titre-quarantaine" tabindex="-1">Quarantaine</h2>
+        <span id="quarantaine-nombre" class="nombre"></span>
+        <p class="bloc-note">Bloqués par les contrôles de sécurité ; l'e-mail d'origine reste dans Outlook.</p>
+      </div>
+      <ul id="quarantaine-liste" class="liste"></ul>
+    </section>
+  </div>
+  <div id="vue-emails" class="vue-emails" hidden>
+    <div class="bloc-tete">
+      <h1 id="titre-emails" tabindex="-1">Tous les e-mails</h1>
+      <p id="emails-resume" class="bloc-note"></p>
+    </div>
+    <div class="filtres">
+      <div class="champ">
+        <label for="filtre-statut">Statut</label>
+        <select id="filtre-statut">
+          <option value="" selected>Tous</option>
+          <option value="recu">Reçu</option>
+          <option value="traite">Traité</option>
+          <option value="a_verifier">À vérifier</option>
+          <option value="quarantaine">Quarantaine</option>
+        </select>
+      </div>
+      <div class="champ">
+        <label for="filtre-categorie">Catégorie</label>
+        <select id="filtre-categorie">
+          <option value="" selected>Toutes</option>
+        </select>
+      </div>
+    </div>
+    <ul id="emails-liste" class="liste liste-emails"></ul>
+    <nav class="pagination" aria-label="Pages">
+      <button id="page-precedente" class="bouton" type="button">Précédente</button>
+      <span id="page-etat" class="page-etat"></span>
+      <button id="page-suivante" class="bouton" type="button">Suivante</button>
+    </nav>
+  </div>
+</main>
+<aside id="detail" class="detail" aria-labelledby="detail-titre" hidden>
+  <div class="detail-tete">
+    <h2 id="detail-titre" tabindex="-1"></h2>
+    <button id="detail-fermer" class="bouton" type="button">Fermer</button>
+  </div>
+  <div id="detail-contenu" class="detail-contenu"></div>
+</aside>
+<div id="annonce" class="annonce" role="status" aria-live="polite" aria-atomic="true"></div>
+<noscript><p class="sans-script">Le tableau de bord de SupMail a besoin de JavaScript.</p></noscript>
+</body>
+</html>

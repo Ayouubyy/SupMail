@@ -235,6 +235,41 @@ Les e-mails piégés (les sept du §13, plus un `.eml` joint en `application/oct
 `tests/fixtures/pieges/` (voir [tests/fixtures/README.md](tests/fixtures/README.md)) ;
 `make pieges` les régénère.
 
+## Tableau de bord
+
+Le tableau de bord est une page web locale, servie par SupMail lui-même sur `http://127.0.0.1:8080`
+(jamais sur le réseau). Tout tient sur un écran, en quatre blocs :
+
+| Bloc | Contenu |
+|---|---|
+| **Nouveautés** | nombre d'e-mails reçus par catégorie depuis la dernière visite (tous, à la première). La visite n'est enregistrée qu'une fois les compteurs affichés à l'écran ; ils restent valables tant que la page est ouverte. |
+| **À faire (7 jours)** | examens et devoirs des sept prochains jours, priorité haute d'abord : jour et heure (heure de Tunis), lieu, priorité. Le titre ouvre l'e-mail d'origine. **Supprimer** retire un événement mal détecté, en deux temps (Supprimer, puis Confirmer la suppression). |
+| **À vérifier** | e-mails au statut « à vérifier » (classement peu sûr, ou alerte de sécurité moyenne) : expéditeur, objet, catégorie, étiquettes, confiance, justification. **Confirmer** garde la catégorie ; la liste des catégories corrige en deux clics (ouvrir, choisir), sans autre confirmation ; **Ignorer** range l'e-mail sans changer sa catégorie. Chaque changement de catégorie est noté dans le journal des corrections. |
+| **Quarantaine** | e-mails bloqués par les couches de sécurité, avec la raison de chaque alerte en français (« Bombe de décompression : archive ZIP 1 200 pour 1 », « Domaine sosie supc0m.tn »). Aucun bouton ne les libère ; l'original reste dans Outlook. |
+
+Un clic sur l'objet d'un e-mail ouvre son détail : extrait nettoyé et masqué, pièces jointes et leur
+verdict, alertes, événements détectés, avec les mêmes actions. **Tous les e-mails** liste l'ensemble,
+50 par page, filtrable par statut et par catégorie ; chaque ligne montre l'expéditeur, l'objet, la
+catégorie, le statut, les étiquettes, la confiance et la justification.
+
+La page s'actualise toutes les 30 secondes, sauf pendant qu'une liste de catégories est ouverte. Si
+SupMail est arrêté, un bandeau le dit et propose de réessayer ; si SupMail a été relancé depuis
+l'ouverture de la page, il faut la recharger. Tout se fait au clavier : une catégorie choisie avec les
+flèches n'est envoyée qu'avec Entrée (Échap annule), et le focus ne quitte jamais le bloc où l'on
+agit : il passe à la ligne qui prend la place de l'e-mail traité. Le thème clair ou sombre suit celui du système.
+
+**Sécurité de la page.** Le HTML d'un e-mail n'est jamais affiché, seulement son extrait nettoyé et
+masqué. Toute donnée venue d'un e-mail est insérée comme du texte, jamais interprétée ; les caractères
+de contrôle et ceux qui retournent le sens d'écriture apparaissent sous la forme `[U+202E]`. La page ne
+charge rien d'extérieur et n'a ni script ni style en ligne (politique CSP `default-src 'self'`) ;
+chacune de ses requêtes porte le jeton tiré au démarrage du serveur.
+
+**Fichiers.** `index.html`, `app.js` et `style.css` sont dans `src/web/static/`. `make` les intègre au
+programme (`outils/embarquer.c` les écrit en chaînes C dans `build/gen/`) : `supmail.exe` reste un seul
+fichier. `make test` vérifie que le contenu servi est identique, octet pour octet, à ces fichiers et
+qu'il respecte les règles ci-dessus ; `make test-ui` (facultatif, demande Node.js) fait tourner `app.js`
+dans un faux navigateur, face à une fausse API.
+
 ## Capture dans Outlook
 
 Voir [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) pour installer la macro dans Outlook classique.

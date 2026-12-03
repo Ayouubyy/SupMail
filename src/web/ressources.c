@@ -1,94 +1,42 @@
 /*
  * ressources.c — fichiers du tableau de bord intégrés (voir ressources.h).
  *
- * Page provisoire : la vraie interface (blocs Nouveautés, À faire, À vérifier,
- * Quarantaine) arrive au tour 2 de la phase 3. Règles à garder en l'écrivant :
+ * Les fichiers eux-mêmes sont dans src/web/static/ (index.html, app.js, style.css) ; make les
+ * transforme en chaînes C (outils/embarquer.c → ressources_integrees.h). Règles à garder en
+ * les modifiant :
  *   - aucun script ni style en ligne (la politique CSP du serveur les bloque) ;
  *   - les données des e-mails ne sont insérées qu'avec textContent, jamais innerHTML ;
  *   - toute requête vers /api/ porte le jeton (meta « jeton ») dans X-SupMail-Jeton ;
  *   - rien de distant (ni police, ni image, ni script).
- * Accents : en séquences \xC3\x.. (couper la chaîne si un chiffre hexadécimal suit).
+ * tests/test_ressources.c vérifie ces règles sur le contenu livré.
  */
 #include "web/ressources.h"
+#include "web/ressources_integrees.h"
 #include "util/erreurs.h"
 
 #include <string.h>
 
-static const char *const INDEX_HTML[] = {
-    "<!DOCTYPE html>\n",
-    "<html lang=\"fr\">\n",
-    "<head>\n",
-    "<meta charset=\"utf-8\">\n",
-    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
-    "<meta name=\"jeton\" content=\"" RESSOURCE_MARQUE_JETON "\">\n",
-    "<title>SupMail \xE2\x80\x93 tableau de bord</title>\n",
-    "<link rel=\"stylesheet\" href=\"/style.css\">\n",
-    "<script src=\"/app.js\" defer></script>\n",
-    "</head>\n",
-    "<body>\n",
-    "<header><h1>SupMail</h1></header>\n",
-    "<main>\n",
-    "<p id=\"etat\">Le tableau de bord arrive bient\xC3\xB4t.</p>\n",
-    "</main>\n",
-    "</body>\n",
-    "</html>\n",
-    NULL
-};
-
-static const char *const APP_JS[] = {
-    "\"use strict\";\n",
-    "(function () {\n",
-    "  var meta = document.querySelector('meta[name=\"jeton\"]');\n",
-    "  var jeton = meta ? meta.getAttribute(\"content\") : \"\";\n",
-    "  function api(methode, chemin, corps) {\n",
-    "    var options = { method: methode, headers: { \"X-SupMail-Jeton\": jeton } };\n",
-    "    if (corps !== undefined) {\n",
-    "      options.headers[\"Content-Type\"] = \"application/json\";\n",
-    "      options.body = JSON.stringify(corps);\n",
-    "    }\n",
-    "    return fetch(chemin, options).then(function (reponse) {\n",
-    "      if (!reponse.ok) { throw new Error(\"HTTP \" + reponse.status); }\n",
-    "      return reponse.json();\n",
-    "    });\n",
-    "  }\n",
-    "  window.supmail = { api: api };\n",
-    "})();\n",
-    NULL
-};
-
-static const char *const STYLE_CSS[] = {
-    "body { font-family: system-ui, sans-serif; margin: 2rem; color: #1b1b1b; background: #fafafa; }\n",
-    "h1 { font-size: 1.5rem; }\n",
-    NULL
-};
-
-static const Ressource RESSOURCES[] = {
-    { "/index.html", "text/html; charset=utf-8",       INDEX_HTML },
-    { "/app.js",     "text/javascript; charset=utf-8", APP_JS },
-    { "/style.css",  "text/css; charset=utf-8",        STYLE_CSS },
-};
-
-#define NB_RESSOURCES (sizeof RESSOURCES / sizeof RESSOURCES[0])
-
 size_t ressources_nombre(void)
 {
-    return NB_RESSOURCES;
+    return RESSOURCES_INTEGREES_NB;
 }
 
 const Ressource *ressource_numero(size_t i)
 {
-    return i < NB_RESSOURCES ? &RESSOURCES[i] : NULL;
+    return i < RESSOURCES_INTEGREES_NB ? &RESSOURCES_INTEGREES[i] : NULL;
 }
 
 const Ressource *ressource_trouver(const char *chemin, size_t n)
 {
-    if (chemin == NULL)
+    if (chemin == NULL || RESSOURCES_INTEGREES_NB == 0)
         return NULL;
     if (n == 1 && chemin[0] == '/')
-        return &RESSOURCES[0];
-    for (size_t i = 0; i < NB_RESSOURCES; i++)
-        if (strlen(RESSOURCES[i].chemin) == n && memcmp(RESSOURCES[i].chemin, chemin, n) == 0)
-            return &RESSOURCES[i];
+        return &RESSOURCES_INTEGREES[0];
+    for (size_t i = 0; i < RESSOURCES_INTEGREES_NB; i++) {
+        const char *c = RESSOURCES_INTEGREES[i].chemin;
+        if (strlen(c) == n && memcmp(c, chemin, n) == 0)
+            return &RESSOURCES_INTEGREES[i];
+    }
     return NULL;
 }
 

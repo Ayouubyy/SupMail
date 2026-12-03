@@ -2,11 +2,13 @@
 #include "mini_test.h"
 #include "util/chaine.h"
 #include "util/erreurs.h"
+#include "util/plateforme.h"
 #include "util/utf8.h"
 #include "web/ressources.h"
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int commence_par(const char *s, const char *prefixe)
@@ -386,6 +388,238 @@ static void test_ressources_compatibles_csp(void)
     }
 }
 
+/* ---- Fichiers sources : src/web/static/, intégrés à la compilation par outils/embarquer.c ---- */
+
+static const struct {
+    const char *chemin;     /* adresse servie */
+    const char *fichier;    /* source, relatif à la racine du projet (dossier de make test) */
+} SOURCES[] = {
+    { "/index.html", "src/web/static/index.html" },
+    { "/app.js",     "src/web/static/app.js" },
+    { "/style.css",  "src/web/static/style.css" },
+};
+
+#define NB_SOURCES (sizeof SOURCES / sizeof SOURCES[0])
+
+/* Contenu livré de la ressource (marque du jeton laissée telle quelle) ; à libérer. */
+static void contenu_livre(const char *chemin, Chaine *c)
+{
+    chaine_init(c);
+    const Ressource *r = ressource_trouver(chemin, strlen(chemin));
+    VERIFIER(r != NULL);
+    if (r != NULL)
+        VERIFIER_EGAL_ENTIER(ressource_assembler(r, NULL, c), SM_OK);
+}
+
+/* Ce que le serveur livre est, octet pour octet, le fichier de src/web/static/ : une
+ * modification du fichier source se retrouve dans le programme à la compilation suivante. */
+static void test_ressources_identiques_aux_sources(void)
+{
+    for (size_t i = 0; i < NB_SOURCES; i++) {
+        unsigned char *source = NULL;
+        size_t n = 0;
+        VERIFIER_EGAL_ENTIER(pf_lire_fichier(SOURCES[i].fichier, 1 << 20, &source, &n), SM_OK);
+        Chaine c;
+        contenu_livre(SOURCES[i].chemin, &c);
+        VERIFIER(n > 0);
+        VERIFIER_EGAL_OCTETS(c.donnees, c.taille, source, n);
+        free(source);
+        chaine_liberer(&c);
+    }
+}
+
+static size_t occurrences(const char *texte, const char *motif)
+{
+    size_t n = 0;
+    for (const char *p = strstr(texte, motif); p != NULL; p = strstr(p + 1, motif))
+        n++;
+    return n;
+}
+
+/* La marque du jeton n'apparaît qu'une fois, dans la balise meta d'index.html. */
+static void test_ressources_marque_du_jeton(void)
+{
+    Chaine c;
+    contenu_livre("/index.html", &c);
+    VERIFIER_EGAL_ENTIER(occurrences(c.donnees, RESSOURCE_MARQUE_JETON), 1);
+    VERIFIER(strstr(c.donnees, "<meta name=\"jeton\" content=\"" RESSOURCE_MARQUE_JETON "\">") != NULL);
+    chaine_liberer(&c);
+    contenu_livre("/app.js", &c);
+    VERIFIER_EGAL_ENTIER(occurrences(c.donnees, RESSOURCE_MARQUE_JETON), 0);
+    chaine_liberer(&c);
+    contenu_livre("/style.css", &c);
+    VERIFIER_EGAL_ENTIER(occurrences(c.donnees, RESSOURCE_MARQUE_JETON), 0);
+    chaine_liberer(&c);
+}
+
+static int car_identifiant(char c)
+{
+    return isalnum((unsigned char)c) || c == '_' || c == '$';
+}
+
+/* Appel de la fonction nom (identifiant entier, espaces admis avant « ( ») dans t.
+ * premier_texte : seulement si le premier argument est une chaîne littérale. */
+static int appel_present(const char *t, const char *nom, int premier_texte)
+{
+    size_t n = strlen(nom);
+    for (const char *p = strstr(t, nom); p != NULL; p = strstr(p + 1, nom)) {
+        if (p > t && car_identifiant(p[-1]))
+            continue;
+        const char *q = p + n;
+        while (espace(*q))
+            q++;
+        if (*q != '(')
+            continue;
+        q++;
+        while (espace(*q))
+            q++;
+        if (!premier_texte || *q == '"' || *q == '\'' || *q == '`')
+            return 1;
+    }
+    return 0;
+}
+
+/* app.js n'insère les données qu'avec textContent et createElement : aucune des voies qui
+ * interprètent une chaîne comme du HTML ou du code. Renvoie la première trouvée, ou NULL. */
+static const char *js_puits(const char *t)
+{
+    static const char *const INTERDITS[] = {
+        "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment",
+        "parseFromString", "srcdoc", ".style", "cssText", "javascript:", "setAttribute(\"on",
+        "setAttribute('on", "setAttribute(\"style", "setAttribute('style", "setAttribute(\"href",
+        "setAttribute(\"src", ".href", ".src",
+    };
+    for (size_t i = 0; i < sizeof INTERDITS / sizeof INTERDITS[0]; i++)
+        if (strstr(t, INTERDITS[i]) != NULL)
+            return INTERDITS[i];
+    if (appel_present(t, "eval", 0))
+        return "eval(";
+    if (appel_present(t, "Function", 0))
+        return "Function(";
+    if (appel_present(t, "setTimeout", 1))
+        return "setTimeout(chaîne";
+    if (appel_present(t, "setInterval", 1))
+        return "setInterval(chaîne";
+    return NULL;
+}
+
+/* Attribut on…= (gestionnaire d'événement en ligne) dans une balise HTML. */
+static int html_avec_gestionnaire(const char *t)
+{
+    int dans_balise = 0;
+    for (const char *p = t; *p != '\0'; p++) {
+        if (*p == '<')
+            dans_balise = 1;
+        else if (*p == '>')
+            dans_balise = 0;
+        else if (dans_balise && espace(*p) && min_ascii((unsigned char)p[1]) == 'o' &&
+                 min_ascii((unsigned char)p[2]) == 'n') {
+            const char *q = p + 3;
+            while (isalpha((unsigned char)*q))
+                q++;
+            while (espace(*q))
+                q++;
+            if (*q == '=')
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static void test_ressources_controle_puits(void)
+{
+    VERIFIER(js_puits("el.textContent = x; el.appendChild(document.createElement(\"li\"));") == NULL);
+    VERIFIER(js_puits("setTimeout(effacer, 6000); var evaluation = retrieval(1);") == NULL);
+    VERIFIER(js_puits("el.innerHTML = x;") != NULL);
+    VERIFIER(js_puits("document.write(x);") != NULL);
+    VERIFIER(js_puits("eval (x);") != NULL);
+    VERIFIER(js_puits("var f = new Function(\"a\", x);") != NULL);
+    VERIFIER(js_puits("setTimeout(\"rafraichir()\", 30000);") != NULL);
+    VERIFIER(js_puits("setInterval( 'x()', 1);") != NULL);
+    VERIFIER(js_puits("el.setAttribute(\"onclick\", x);") != NULL);
+    VERIFIER(js_puits("el.style.color = x;") != NULL);
+    VERIFIER(js_puits("lien.href = x;") != NULL);
+    VERIFIER(html_avec_gestionnaire("<button type=\"button\" onclick=\"x()\">"));
+    VERIFIER(html_avec_gestionnaire("<body\nONLOAD = x()>"));
+    VERIFIER(!html_avec_gestionnaire("<p class=\"note\">Si on = 2</p><button type=\"button\">"));
+}
+
+static void test_ressources_sans_puits_ni_gestionnaire(void)
+{
+    Chaine c;
+    contenu_livre("/app.js", &c);
+    const char *puits = js_puits(c.donnees);
+    if (puits != NULL)
+        printf("    interdit dans app.js : %s\n", puits);
+    VERIFIER(puits == NULL);
+    VERIFIER(strstr(c.donnees, "\"use strict\"") != NULL);
+    VERIFIER(strstr(c.donnees, "X-SupMail-Jeton") != NULL);
+    VERIFIER(strstr(c.donnees, "application/json") != NULL);
+    chaine_liberer(&c);
+    contenu_livre("/index.html", &c);
+    VERIFIER(!html_avec_gestionnaire(c.donnees));
+    VERIFIER(strstr(c.donnees, "<html lang=\"fr\">") != NULL);
+    chaine_liberer(&c);
+}
+
+/* Caractère qui ne se voit pas ou qui change le sens d'affichage du code source (« Trojan
+ * Source ») : contrôles C0 (sauf tabulation et saut de ligne), DEL, C1, espace insécable,
+ * U+200B–U+200F, U+202A–U+202E, U+2060–U+2069, U+FEFF. Les fichiers livrés les écrivent en
+ * échappement (\u00A0…). Renvoie la position du premier trouvé, ou -1. */
+static long invisible_present(const char *t, size_t n)
+{
+    const unsigned char *o = (const unsigned char *)t;
+    for (size_t i = 0; i < n; i++) {
+        if ((o[i] < 0x20 && o[i] != '\t' && o[i] != '\n') || o[i] == 0x7F)
+            return (long)i;
+        if (o[i] == 0xC2 && i + 1 < n && o[i + 1] >= 0x80 && o[i + 1] <= 0xA0)
+            return (long)i;                                      /* C1 et U+00A0 */
+        if (o[i] == 0xE2 && i + 2 < n &&
+            ((o[i + 1] == 0x80 && ((o[i + 2] >= 0x8B && o[i + 2] <= 0x8F) ||
+                                   (o[i + 2] >= 0xAA && o[i + 2] <= 0xAE))) ||
+             (o[i + 1] == 0x81 && o[i + 2] >= 0xA0 && o[i + 2] <= 0xA9)))
+            return (long)i;
+        if (o[i] == 0xEF && i + 2 < n && o[i + 1] == 0xBB && o[i + 2] == 0xBF)
+            return (long)i;
+    }
+    return -1;
+}
+
+static void test_ressources_controle_invisibles(void)
+{
+    static const char *const refuses[] = {
+        "var a = \"\xE2\x80\xAE\";\n",                  /* U+202E RLO */
+        "/* \xE2\x81\xA6 */\n",                         /* U+2066 LRI */
+        "x = 1;\xE2\x80\x8B\n",                         /* U+200B */
+        "n + \"\xC2\xA0\" + s\n",                       /* U+00A0 */
+        "\xEF\xBB\xBF\"use strict\";\n",                /* BOM */
+        "a\rb\n",
+        "a\x1B[31mb\n",
+    };
+    for (size_t i = 0; i < sizeof refuses / sizeof refuses[0]; i++)
+        VERIFIER(invisible_present(refuses[i], strlen(refuses[i])) >= 0);
+    static const char *const admis[] = {
+        "const NBSP = \"\\u00A0\"; // « É » à côté\n",
+        "\tif (a) { b(); }\n",
+        "<h2>\xC3\x80 faire \xE2\x80\x93 7 jours\xE2\x80\xA6</h2>\n",   /* À, tiret, points */
+    };
+    for (size_t i = 0; i < sizeof admis / sizeof admis[0]; i++)
+        VERIFIER(invisible_present(admis[i], strlen(admis[i])) < 0);
+}
+
+static void test_ressources_sans_invisibles(void)
+{
+    for (size_t i = 0; i < NB_SOURCES; i++) {
+        Chaine c;
+        contenu_livre(SOURCES[i].chemin, &c);
+        long pos = invisible_present(c.donnees, c.taille);
+        if (pos >= 0)
+            printf("    caractère invisible dans %s, octet %ld\n", SOURCES[i].chemin, pos);
+        VERIFIER(pos < 0);
+        chaine_liberer(&c);
+    }
+}
+
 void suite_ressources(void)
 {
     LANCER(test_ressources_les_trois_fichiers);
@@ -393,4 +627,10 @@ void suite_ressources(void)
     LANCER(test_ressources_jeton_dans_index);
     LANCER(test_ressources_controle_csp);
     LANCER(test_ressources_compatibles_csp);
+    LANCER(test_ressources_identiques_aux_sources);
+    LANCER(test_ressources_marque_du_jeton);
+    LANCER(test_ressources_controle_puits);
+    LANCER(test_ressources_sans_puits_ni_gestionnaire);
+    LANCER(test_ressources_controle_invisibles);
+    LANCER(test_ressources_sans_invisibles);
 }
