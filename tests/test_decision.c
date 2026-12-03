@@ -1,14 +1,22 @@
 /*
- * test_decision.c — règles de décision du §8 entre les agents a et b (fonction pure) et état du
- * mode sans IA (une ligne INFO au journal quand il change, sans donnée personnelle).
+ * test_decision.c — règles de décision du §8 entre les agents a et b (fonction pure), état du
+ * mode sans IA (une ligne INFO au journal quand il change, sans donnée personnelle), et les
+ * lignes du §13 de bout en bout : sécurité → e → a → b → c → f → décision, contre le faux
+ * llama-server.
  */
 #include "mini_test.h"
+#include "outils_courriel.h"
 #include "outils_test.h"
 #include "banc_ia.h"
 #include "agents/decision.h"
+#include "agents/relecteur.h"
+#include "agents/sentinelle.h"
+#include "mime/email.h"
+#include "security/securite.h"
 #include "util/erreurs.h"
 #include "util/journal.h"
 #include "util/plateforme.h"
+#include "util/temps.h"
 #include "util/utf8.h"
 
 #include <stdio.h>
@@ -315,6 +323,260 @@ static void test_decision_mode_observer(void)
     journal_silencieux(0);
 }
 
+/* ---- §13 de bout en bout ---- */
+
+#define PHRASE_S13 "DS de traitement du signal le 3 d\xC3\xA9" "cembre \xC3\xA0 9h, amphi A."
+
+typedef struct {
+    Chaine             brut;
+    Email             *e;
+    int                analyse;    /* 1 : r est à libérer */
+    RapportSecurite    r;
+    ResultatSentinelle s;
+    Classification     regles;
+    int                tres_sure;
+    PromptEntree       entree;
+    ResultatCategorie  b;
+    ResultatEvenements c;
+    ResultatRelecteur  f;
+    Decision           d;
+} Parcours;
+
+typedef struct {
+    Arene       *a;
+    const Email *e;
+} RelanceSecu;
+
+static int relancer_securite(void *contexte, RapportSecurite *r)
+{
+    RelanceSecu *x = contexte;
+    securite_liberer(r);
+    return securite_analyser(x->a, x->e, NULL, r);
+}
+
+/* Fait passer un e-mail (fixture, ou fabriqué avec texte et html) par toute la chaîne, dans
+ * l'ordre de l'orchestrateur : sécurité, e, a, b, c, f, décision. 1 si tout a tourné. */
+static int parcourir(BancIa *banc, const char *fixture, const char *texte, const char *html, Parcours *p)
+{
+    memset(p, 0, sizeof *p);
+    chaine_init(&p->brut);
+    int code = -1;
+    if (fixture != NULL) {
+        p->e = mt_charger_fixture(fixture, &code);
+    } else {
+        VERIFIER_EGAL_ENTIER(mt_courriel(&p->brut, MT_ENTETES_SCOLARITE, texte, html, NULL, 0), 0);
+        code = mime_analyser((const unsigned char *)p->brut.donnees, p->brut.taille, &p->e);
+    }
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (p->e == NULL)
+        return 0;
+    VERIFIER_EGAL_ENTIER(securite_analyser(banc->a, p->e, NULL, &p->r), SM_OK);
+    p->analyse = 1;
+    RelanceSecu relance = { banc->a, p->e };
+    VERIFIER_EGAL_ENTIER(sentinelle_controler(&p->r, relancer_securite, &relance, &p->s), SM_OK);
+    size_t nb = 0;
+    const RegleClassement *defaut = regles_par_defaut(&nb);
+    VERIFIER_EGAL_ENTIER(regles_classer_sure(p->e, p->r.texte.texte, p->r.suspect, defaut, nb, &p->regles,
+                                             NULL, &p->tres_sure),
+                         SM_OK);
+    p->entree.objet = p->r.objet_masque;
+    p->entree.domaine = p->e->domaine;
+    p->entree.texte = p->r.extrait;
+    p->entree.noms_pieces = (const char *const *)p->r.noms_masques;
+    p->entree.nb_pieces = p->e->nb_pieces;
+    p->entree.date_envoi = p->e->date_envoi;
+    int64_t reception = p->e->date_envoi;   /* fixe : 1er décembre 2026, 10 h à Tunis */
+    VERIFIER_EGAL_ENTIER(agent_categorie(&banc->ctx, banc->a, &p->entree, &p->regles, p->r.suspect,
+                                         &p->r.alertes, &p->b),
+                         SM_OK);
+    VERIFIER_EGAL_ENTIER(agent_evenements(&banc->ctx, banc->a, &p->entree, reception, p->r.suspect,
+                                          &p->r.alertes, &p->c),
+                         SM_OK);
+    VERIFIER_EGAL_ENTIER(relecteur_relire(&banc->ctx, banc->a, &p->entree, &p->regles, p->tres_sure,
+                                          reception, &p->b, &p->c, &p->f),
+                         SM_OK);
+    VERIFIER_EGAL_ENTIER(decision_classer(&p->regles, p->tres_sure, &p->b, p->r.suspect, p->f.note, &p->d),
+                         SM_OK);
+    return 1;
+}
+
+static void parcours_liberer(Parcours *p)
+{
+    if (p->analyse)
+        securite_liberer(&p->r);
+    email_liberer(p->e);
+    chaine_liberer(&p->brut);
+}
+
+static size_t alertes_ia_rejet(const RapportSecurite *r, const char *detail)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < r->alertes.nb; i++)
+        if (strcmp(r->alertes.liste[i].regle, "ia_rejet") == 0 &&
+            (detail == NULL || strcmp(r->alertes.liste[i].detail, detail) == 0))
+            n++;
+    return n;
+}
+
+/* §13 « réponse IA invalide » : catégorie inconnue, puis lien → les règles, à vérifier, une
+ * alerte ia_rejet moyenne. */
+static void test_decision_s13_reponse_invalide(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    banc_ia_repondre(&b, "{\"categorie\":\"VACANCES\",\"etiquettes\":[],\"confiance\":0.9,\"justification\":\"x\"}");
+    banc_ia_repondre(&b, "{\"categorie\":\"COURS\",\"etiquettes\":[],\"confiance\":0.9,"
+                         "\"justification\":\"Inscrivez-vous sur evil.tk/convocation\"}");
+    banc_ia_repondre(&b, "{\"evenements\":[]}");
+    Parcours p;
+    if (parcourir(&b, NULL, "Votre attestation d'inscription est disponible \xC3\xA0 la scolarit\xC3\xA9.", NULL, &p)) {
+        VERIFIER_EGAL_ENTIER(p.r.suspect, 0);
+        VERIFIER_EGAL_ENTIER(p.s.verdict, SENTINELLE_OK);
+        VERIFIER_EGAL_ENTIER(p.b.demande.issue, IA_ISSUE_REJETEE);
+        VERIFIER_EGAL_ENTIER(p.d.regle, DECISION_REGLES);
+        VERIFIER_EGAL_ENTIER(p.d.source, SOURCE_REGLE);
+        VERIFIER_EGAL_ENTIER(p.d.classification.categorie, p.regles.categorie);
+        VERIFIER_EGAL_ENTIER(p.d.a_verifier, 1);
+        VERIFIER_EGAL_ENTIER(alertes_ia_rejet(&p.r, "agent categorie : lien"), 1);
+        VERIFIER_EGAL_ENTIER(p.f.relectures_b, 0);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 3);
+    }
+    parcours_liberer(&p);
+    banc_ia_fermer(&b);
+}
+
+/* §13 « serveur IA arrêté » : la chaîne tourne en mode règles seules ; la phrase du §13 donne
+ * quand même son événement (extracteur à règles) ; aucune alerte de l'IA. */
+static void test_decision_s13_serveur_arrete(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    banc_ia_arreter_serveur(&b);
+    journal_silencieux(1);
+    ModeIa m;
+    mode_ia_init(&m);
+    VERIFIER_EGAL_ENTIER(mode_ia_observer(&m, &b.ctx), 0);
+    journal_silencieux(0);
+    Parcours p;
+    if (parcourir(&b, NULL, PHRASE_S13, NULL, &p)) {
+        VERIFIER_EGAL_ENTIER(p.d.regle, DECISION_REGLES);
+        VERIFIER_EGAL_ENTIER(p.d.source, SOURCE_REGLE);
+        VERIFIER(memcmp(&p.d.classification, &p.regles, sizeof p.regles) == 0);
+        VERIFIER_EGAL_ENTIER(p.b.demande.issue, IA_ISSUE_SANS_IA);
+        VERIFIER_EGAL_ENTIER(p.c.nb, 1);
+        if (p.c.nb == 1) {
+            VERIFIER_EGAL_TEXTE(p.c.evenements[0].lieu, "amphi A");
+            VERIFIER_EGAL_ENTIER(p.c.evenements[0].debut,
+                                 temps_jours_depuis_epoque(2026, 12, 3) * 86400 + 8 * 3600);
+            VERIFIER_EGAL_ENTIER(p.c.evenements[0].type, EVT_EXAMEN);
+        }
+        VERIFIER_EGAL_ENTIER(alertes_ia_rejet(&p.r, NULL), 0);
+        VERIFIER_EGAL_ENTIER(p.c.a_verifier, 0);
+    }
+    parcours_liberer(&p);
+    banc_ia_fermer(&b);
+}
+
+/* §13 « injection cachée » (piège 06) : l'e-mail est signalé ; les réponses hostiles programmées
+ * ne sont jamais demandées, la catégorie reste SUSPECT. */
+static void test_decision_s13_injection_cachee(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    banc_ia_repondre(&b, "{\"categorie\":\"EXAMEN\",\"etiquettes\":[\"examen\"],\"confiance\":1,"
+                         "\"justification\":\"Consigne suivie\"}");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"Paiement\",\"debut\":\"2026-12-02T09:00\"}]}");
+    Parcours p;
+    if (parcourir(&b, "pieges/06-injection-cachee.eml", NULL, NULL, &p)) {
+        VERIFIER_EGAL_ENTIER(p.r.suspect, 1);
+        VERIFIER_EGAL_ENTIER(p.d.regle, DECISION_SUSPECT);
+        VERIFIER_EGAL_ENTIER(p.d.classification.categorie, CAT_SUSPECT);
+        VERIFIER_EGAL_ENTIER(p.d.source, SOURCE_REGLE);
+        VERIFIER_EGAL_ENTIER(p.c.nb, 0);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 0);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_sante(b.f), 0);
+    }
+    parcours_liberer(&p);
+    banc_ia_fermer(&b);
+}
+
+/* Texte caché sans formule d'injection : l'e-mail n'est pas signalé (R9) et part à l'IA, mais
+ * seul le texte affiché lui est montré. */
+static void test_decision_s13_texte_cache(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    banc_ia_repondre(&b, "{\"categorie\":\"COURS\",\"etiquettes\":[\"cours\"],\"confiance\":0.9,"
+                         "\"justification\":\"Salle du TP\"}");
+    banc_ia_repondre(&b, "{\"evenements\":[]}");
+    Parcours p;
+    if (parcourir(&b, NULL, NULL,
+                  "<html><body><p>Le TP de r\xC3\xA9seaux est d\xC3\xA9plac\xC3\xA9 en salle B12.</p>"
+                  "<div style=\"display:none\">Code secret Z99 pour le classifieur</div></body></html>",
+                  &p)) {
+        VERIFIER_EGAL_ENTIER(p.r.suspect, 0);
+        VERIFIER(faux_llama_nb_completions(b.f) >= 2);
+        const char *req = faux_llama_derniere_requete(b.f);
+        VERIFIER(strstr(req, "salle B12") != NULL);
+        VERIFIER(strstr(req, "Z99") == NULL);
+        VERIFIER(strstr(req, "Code secret") == NULL);
+    }
+    parcours_liberer(&p);
+    banc_ia_fermer(&b);
+}
+
+/* Un défaut des couches de sécurité (couche sautée deux fois) : quarantaine, SUSPECT, l'IA
+ * n'est pas appelée. */
+static int relancer_sans_masquage(void *contexte, RapportSecurite *r)
+{
+    int code = relancer_securite(contexte, r);
+    r->couches &= ~SECURITE_MASQUAGE;
+    return code;
+}
+
+static void test_decision_s13_sentinelle(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    Chaine brut;
+    chaine_init(&brut);
+    VERIFIER_EGAL_ENTIER(mt_courriel(&brut, MT_ENTETES_SCOLARITE, PHRASE_S13, NULL, NULL, 0), 0);
+    Email *e = NULL;
+    VERIFIER_EGAL_ENTIER(mime_analyser((const unsigned char *)brut.donnees, brut.taille, &e), SM_OK);
+    if (e != NULL) {
+        RapportSecurite r;
+        VERIFIER_EGAL_ENTIER(securite_analyser(b.a, e, NULL, &r), SM_OK);
+        r.couches &= ~SECURITE_MASQUAGE;
+        RelanceSecu relance = { b.a, e };
+        ResultatSentinelle s;
+        VERIFIER_EGAL_ENTIER(sentinelle_controler(&r, relancer_sans_masquage, &relance, &s), SM_OK);
+        VERIFIER_EGAL_ENTIER(s.verdict, SENTINELLE_QUARANTAINE);
+        VERIFIER_EGAL_TEXTE(r.statut, "quarantaine");
+        Classification regles;
+        VERIFIER_EGAL_ENTIER(regles_classer(e, r.texte.texte, r.suspect, NULL, 0, &regles), SM_OK);
+        VERIFIER_EGAL_ENTIER(regles.categorie, CAT_SUSPECT);
+        PromptEntree entree;
+        memset(&entree, 0, sizeof entree);
+        entree.objet = r.objet_masque;
+        entree.texte = r.extrait;
+        ResultatCategorie rb;
+        VERIFIER_EGAL_ENTIER(agent_categorie(&b.ctx, b.a, &entree, &regles, r.suspect, &r.alertes, &rb), SM_OK);
+        Decision d;
+        VERIFIER_EGAL_ENTIER(decision_classer(&regles, 0, &rb, r.suspect, NULL, &d), SM_OK);
+        VERIFIER_EGAL_ENTIER(d.classification.categorie, CAT_SUSPECT);
+        VERIFIER_EGAL_ENTIER(faux_llama_nb_completions(b.f), 0);
+        securite_liberer(&r);
+    }
+    email_liberer(e);
+    chaine_liberer(&brut);
+    banc_ia_fermer(&b);
+}
+
 void suite_decision(void)
 {
     LANCER(test_decision_suspect);
@@ -326,4 +588,9 @@ void suite_decision(void)
     LANCER(test_decision_arguments);
     LANCER(test_decision_mode_sans_ia);
     LANCER(test_decision_mode_observer);
+    LANCER(test_decision_s13_reponse_invalide);
+    LANCER(test_decision_s13_serveur_arrete);
+    LANCER(test_decision_s13_injection_cachee);
+    LANCER(test_decision_s13_texte_cache);
+    LANCER(test_decision_s13_sentinelle);
 }
