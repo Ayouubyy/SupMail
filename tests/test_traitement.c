@@ -545,15 +545,37 @@ static void test_traitement_pieces_ignorees(void)
     banc_fermer(&b);
 }
 
-/* La copie nettoyée ne peut pas être écrite : rien n'est enregistré, le fichier reste au dépôt. */
+/* La copie nettoyée ne peut pas être écrite (quarantaine/ est un fichier) : rien n'est enregistré,
+ * le fichier reste au dépôt. Un dossier qui porte le nom de la copie est, lui, un nom pris comme un
+ * autre : la copie va à côté. */
 static void test_traitement_quarantaine_copie_impossible(void)
 {
     Banc b;
-    banc_ouvrir(&b, "tr_copie_impossible");
+    banc_ouvrir(&b, "tr_copie_dossier");
     MtPiece p[1] = { { "devoir.pdf.exe", "application/octet-stream", EXE, sizeof EXE - 1 } };
     deposer_courriel(&b, "a.eml", "Devoir.", NULL, p, 1);
     char *obstacle = chemin3(b.dossier, "quarantaine", "a.eml");
     VERIFIER_EGAL_ENTIER(pf_creer_dossiers(obstacle), SM_OK);   /* un dossier à la place du fichier */
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_QUARANTAINE);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    VERIFIER(present(&b, "quarantaine", "a-2.eml"));
+    uint64_t t = 0;
+    VERIFIER(pf_taille_fichier(obstacle, &t) != SM_OK);         /* toujours un dossier */
+    free(obstacle);
+    banc_fermer(&b);
+
+    /* Dossier de données dont « quarantaine » est un fichier. */
+    journal_silencieux(1);
+    b.dossier = mt_dossier_temp("tr_copie_impossible");
+    char *depot = pf_joindre(b.dossier, "depot");
+    char *q = pf_joindre(b.dossier, "quarantaine");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(depot), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(q, "x", 1), SM_OK);
+    b.bd = pf_joindre(b.dossier, "supmail.db");
+    b.stockage = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&b.stockage, b.bd), SM_OK);
+    intake_contexte_defaut(&b.ctx, b.dossier, b.stockage);
+    deposer_courriel(&b, "a.eml", "Devoir.", NULL, p, 1);
     VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_REESSAYER);
     VERIFIER(present(&b, "depot", "a.eml"));
     Arene *a = arene_creer(0);
@@ -561,7 +583,10 @@ static void test_traitement_quarantaine_copie_impossible(void)
     dernier(&b, a, &nb);
     VERIFIER_EGAL_ENTIER(nb, 0);
     arene_liberer(a);
-    free(obstacle);
+    VERIFIER_EGAL_ENTIER(pf_taille_fichier(q, &t), SM_OK);
+    VERIFIER_EGAL_ENTIER(t, 1);
+    free(q);
+    free(depot);
     banc_fermer(&b);
 }
 
@@ -583,6 +608,95 @@ static void test_traitement_quarantaine_bd_occupee(void)
     VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_QUARANTAINE);
     VERIFIER(!present(&b, "depot", "a.eml"));
     VERIFIER(present(&b, "quarantaine", "a.eml"));
+    banc_fermer(&b);
+}
+
+/* Dépose un e-mail fabriqué avec ses propres en-têtes. */
+static void deposer_entetes(Banc *b, const char *nom, const char *entetes, const char *texte,
+                            const MtPiece *p, size_t nb)
+{
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_courriel(&c, entetes, texte, NULL, p, nb), 0);
+    char *chemin = chemin3(b->dossier, "depot", nom);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(chemin, c.donnees, c.taille), SM_OK);
+    free(chemin);
+    chaine_liberer(&c);
+}
+
+#define ENTETES_FACTURE(id)                                                                        \
+    "From: scolarite@supcom.tn\r\nTo: e@supcom.tn\r\nSubject: Facture\r\n"                         \
+    "Date: Tue, 01 Dec 2026 10:00:00 +0100\r\nMessage-ID: <" id "@supcom.tn>\r\n"
+
+/* Revue : la quarantaine ne remplace jamais un fichier. Quatre e-mails différents déposés l'un après
+ * l'autre sous le même nom (deux téléchargements « facture.eml ») : illisible, piégé, piégé, puis
+ * illisible. Chacun garde sa copie : facture.eml, facture-2.eml, facture-3.eml, facture-4.eml. */
+static void test_traitement_quarantaine_nom_pris(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_quarantaine_nom_pris");
+    MtPiece p[1] = { { "devoir.pdf.exe", "application/octet-stream", EXE, sizeof EXE - 1 } };
+    ecrire_depot(&b, "facture.eml", "pas un e-mail (A)");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "facture.eml"), RES_QUARANTAINE);
+    deposer_entetes(&b, "facture.eml", ENTETES_FACTURE("b"), "Facture B.", p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "facture.eml"), RES_QUARANTAINE);
+    deposer_entetes(&b, "facture.eml", ENTETES_FACTURE("c"), "Facture C.", p, 1);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "facture.eml"), RES_QUARANTAINE);
+    ecrire_depot(&b, "facture.eml", "pas un e-mail (D)");
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "facture.eml"), RES_QUARANTAINE);
+    VERIFIER(!present(&b, "depot", "facture.eml"));
+
+    char *a = lire(&b, "quarantaine", "facture.eml");
+    char *copie_b = lire(&b, "quarantaine", "facture-2.eml");
+    char *copie_c = lire(&b, "quarantaine", "facture-3.eml");
+    char *d = lire(&b, "quarantaine", "facture-4.eml");
+    VERIFIER(a != NULL && strcmp(a, "pas un e-mail (A)") == 0);
+    VERIFIER(copie_b != NULL && strstr(copie_b, "Message-ID: <b@supcom.tn>") != NULL);
+    VERIFIER(copie_b != NULL && strstr(copie_b, "X-SupMail-Quarantaine: copie-nettoyee") != NULL);
+    VERIFIER(copie_c != NULL && strstr(copie_c, "Message-ID: <c@supcom.tn>") != NULL);
+    VERIFIER(d != NULL && strcmp(d, "pas un e-mail (D)") == 0);
+    VERIFIER(!present(&b, "quarantaine", "facture-5.eml"));
+    free(a);
+    free(copie_b);
+    free(copie_c);
+    free(d);
+    Arene *ar = arene_creer(0);
+    size_t nb = 0;
+    dernier(&b, ar, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 4);
+    arene_liberer(ar);
+    banc_fermer(&b);
+}
+
+/* Revue : quarantaine/<nom> existe déjà (un fichier) et la base est occupée. Le fichier existant
+ * n'est ni remplacé ni supprimé ; seule la copie écrite par cet essai est retirée. */
+static void test_traitement_quarantaine_nom_pris_bd_occupee(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_quarantaine_nom_pris_bd");
+    stockage_definir_delai_attente(b.stockage, 50);
+    char *ancien = chemin3(b.dossier, "quarantaine", "a.eml");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(ancien, "ancien", 6), SM_OK);
+    MtPiece p[1] = { { "devoir.pdf.exe", "application/octet-stream", EXE, sizeof EXE - 1 } };
+    deposer_courriel(&b, "a.eml", "Devoir.", NULL, p, 1);
+    sqlite3 *autre = mt_bd_verrouiller(b.bd);
+    VERIFIER(autre != NULL);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_REESSAYER);
+    VERIFIER(present(&b, "depot", "a.eml"));
+    VERIFIER(!present(&b, "quarantaine", "a-2.eml"));
+    char *lu = lire(&b, "quarantaine", "a.eml");
+    VERIFIER(lu != NULL && strcmp(lu, "ancien") == 0);
+    free(lu);
+    mt_bd_liberer(autre);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_QUARANTAINE);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    lu = lire(&b, "quarantaine", "a.eml");
+    VERIFIER(lu != NULL && strcmp(lu, "ancien") == 0);
+    free(lu);
+    lu = lire(&b, "quarantaine", "a-2.eml");
+    VERIFIER(lu != NULL && strstr(lu, "X-SupMail-Quarantaine: copie-nettoyee") != NULL);
+    free(lu);
+    free(ancien);
     banc_fermer(&b);
 }
 
@@ -608,4 +722,6 @@ void suite_traitement(void)
     LANCER(test_traitement_pieces_ignorees);
     LANCER(test_traitement_quarantaine_copie_impossible);
     LANCER(test_traitement_quarantaine_bd_occupee);
+    LANCER(test_traitement_quarantaine_nom_pris);
+    LANCER(test_traitement_quarantaine_nom_pris_bd_occupee);
 }

@@ -6,7 +6,9 @@
 #include "util/sha256.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define FRONTIERE     "=_SupMail_quarantaine_"
@@ -275,15 +277,122 @@ int quarantaine_copie(const Email *e, const RapportSecurite *r, Chaine *sortie)
     return sortie->echec ? SM_ERR_MEMOIRE : SM_OK;
 }
 
-int quarantaine_ecrire(const char *chemin, const Email *e, const RapportSecurite *r)
+/* ---------- Noms dans quarantaine/ ---------- */
+
+char *quarantaine_nom(const char *dossier, const char *nom, unsigned rang)
 {
-    if (chemin == NULL)
+    if (dossier == NULL || nom == NULL || rang == 0)
+        return NULL;
+    if (rang == 1)
+        return pf_joindre(dossier, nom);
+    /* « base-rang.ext » : l'extension est après le dernier point (pas un point de tête). */
+    const char *point = strrchr(nom, '.');
+    size_t lg_base = point != NULL && point != nom ? (size_t)(point - nom) : strlen(nom);
+    const char *ext = nom + lg_base;
+    char suffixe[16];
+    int ns = snprintf(suffixe, sizeof suffixe, "-%u", rang);
+    if (ns < 0 || (size_t)ns >= sizeof suffixe)
+        return NULL;
+    size_t lg_ext = strlen(ext);
+    if (lg_base > SIZE_MAX - (size_t)ns - lg_ext - 1)
+        return NULL;
+    size_t n = lg_base + (size_t)ns + lg_ext;
+    char *autre = malloc(n + 1);
+    if (autre == NULL)
+        return NULL;
+    memcpy(autre, nom, lg_base);
+    memcpy(autre + lg_base, suffixe, (size_t)ns);
+    memcpy(autre + lg_base + (size_t)ns, ext, lg_ext + 1);
+    char *r = pf_joindre(dossier, autre);
+    free(autre);
+    return r;
+}
+
+/* Crée le fichier chemin, exclusivement : NULL s'il existe déjà (*pris = 1) ou en cas d'erreur
+ * (*pris = 0). La vérification préalable couvre une bibliothèque C qui ignorerait le « x ». */
+static FILE *creer_exclusif(const char *chemin, int *pris)
+{
+    *pris = 0;
+    if (pf_existe(chemin)) {
+        *pris = 1;
+        return NULL;
+    }
+    FILE *f = pf_fopen(chemin, "wbx");
+    if (f == NULL)
+        *pris = pf_existe(chemin);
+    return f;
+}
+
+int quarantaine_ecrire(const char *dossier, const char *nom, const Email *e, const RapportSecurite *r,
+                       char **chemin)
+{
+    if (chemin != NULL)
+        *chemin = NULL;
+    if (dossier == NULL || nom == NULL || chemin == NULL)
         return SM_ERR_ARGUMENT;
     Chaine c;
     chaine_init(&c);
     int code = quarantaine_copie(e, r, &c);
-    if (code == SM_OK)
-        code = pf_ecrire_fichier(chemin, c.donnees != NULL ? c.donnees : "", c.taille);
+    if (code != SM_OK) {
+        chaine_liberer(&c);
+        return code;
+    }
+    FILE *f = NULL;
+    char *cree = NULL;
+    code = SM_ERR_ES;
+    for (unsigned rang = 1; rang <= QUARANTAINE_NOMS_MAX; rang++) {
+        cree = quarantaine_nom(dossier, nom, rang);
+        if (cree == NULL) {
+            code = SM_ERR_MEMOIRE;
+            break;
+        }
+        int pris = 0;
+        f = creer_exclusif(cree, &pris);
+        if (f != NULL || !pris)
+            break;                     /* créé, ou erreur qui n'est pas un nom pris */
+        free(cree);
+        cree = NULL;
+    }
+    if (f != NULL) {
+        int ok = c.taille == 0 || fwrite(c.donnees, 1, c.taille, f) == c.taille;
+        if (fclose(f) != 0)
+            ok = 0;
+        if (ok) {
+            *chemin = cree;
+            cree = NULL;
+            code = SM_OK;
+        } else {
+            pf_supprimer(cree);        /* le fichier que cet appel vient de créer, et lui seul */
+        }
+    }
+    free(cree);
     chaine_liberer(&c);
     return code;
+}
+
+int quarantaine_deplacer(const char *source, const char *dossier, const char *nom, char **chemin)
+{
+    if (chemin != NULL)
+        *chemin = NULL;
+    if (source == NULL || dossier == NULL || nom == NULL)
+        return SM_ERR_ARGUMENT;
+    for (unsigned rang = 1; rang <= QUARANTAINE_NOMS_MAX; rang++) {
+        char *dest = quarantaine_nom(dossier, nom, rang);
+        if (dest == NULL)
+            return SM_ERR_MEMOIRE;
+        /* pf_renommer refuse un nom pris (sans fenêtre sous POSIX : link) ; il reconnaît aussi le
+         * fichier laissé sous ses deux noms par un arrêt brutal pendant un déplacement précédent. */
+        if (pf_renommer(source, dest) == SM_OK) {
+            if (chemin != NULL)
+                *chemin = dest;
+            else
+                free(dest);
+            return SM_OK;
+        }
+        int pris = pf_existe(dest);
+        free(dest);
+        if (!pris || !pf_existe(source))
+            return SM_ERR_ES;          /* autre erreur : on ne cherche pas plus loin */
+    }
+    return SM_ERR_ES;
 }

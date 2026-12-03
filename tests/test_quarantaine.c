@@ -252,7 +252,53 @@ static void test_quarantaine_import(void)
     chaine_liberer(&brut);
 }
 
-/* quarantaine_ecrire écrit la copie dans un fichier (créé ou remplacé). */
+/* Fin du chemin c (après le dernier séparateur). */
+static const char *nom_seul(const char *c)
+{
+    const char *s = c;
+    for (const char *p = c; *p != '\0'; p++)
+        if (*p == '/' || *p == '\\')
+            s = p + 1;
+    return s;
+}
+
+/* Le contenu du fichier chemin vaut-il ces n octets ? */
+static int fichier_vaut(const char *chemin, const void *octets, size_t n)
+{
+    unsigned char *lu = NULL;
+    size_t lg = 0;
+    int egal = pf_lire_fichier(chemin, 1u << 20, &lu, &lg) == SM_OK && lg == n
+               && (n == 0 || memcmp(lu, octets, n) == 0);
+    free(lu);
+    return egal;
+}
+
+/* Noms essayés : <nom>, puis <base>-2<.ext>… */
+static void test_quarantaine_nom(void)
+{
+    static const struct {
+        const char *nom;
+        unsigned    rang;
+        const char *attendu;
+    } CAS[] = {
+        { "facture.eml", 1, "facture.eml" },   { "facture.eml", 2, "facture-2.eml" },
+        { "a.b.eml", 3, "a.b-3.eml" },         { "sans-extension", 2, "sans-extension-2" },
+        { ".eml", 2, ".eml-2" },               { "x.eml", 1000, "x-1000.eml" },
+    };
+    for (size_t i = 0; i < sizeof CAS / sizeof CAS[0]; i++) {
+        char *c = quarantaine_nom("q", CAS[i].nom, CAS[i].rang);
+        VERIFIER(c != NULL);
+        if (c != NULL)
+            VERIFIER_EGAL_TEXTE(nom_seul(c), CAS[i].attendu);
+        free(c);
+    }
+    VERIFIER(quarantaine_nom("q", "x.eml", 0) == NULL);
+    VERIFIER(quarantaine_nom(NULL, "x.eml", 1) == NULL);
+    VERIFIER(quarantaine_nom("q", NULL, 1) == NULL);
+}
+
+/* quarantaine_ecrire crée un fichier neuf au premier nom libre ; un fichier (ou un dossier) déjà
+ * là sous ce nom n'est jamais remplacé. */
 static void test_quarantaine_ecrire(void)
 {
     MtPiece p[1] = { { "devoir.pdf.exe", "application/octet-stream", EXE, sizeof EXE - 1 } };
@@ -262,20 +308,69 @@ static void test_quarantaine_ecrire(void)
     Banc b;
     banc_ouvrir(&b, brut.donnees, brut.taille);
     char *d = mt_dossier_temp("quarantaine_ecrire");
-    char *chemin = pf_joindre(d, "copie.eml");
-    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(chemin, "ancien", 6), SM_OK);
-    VERIFIER_EGAL_ENTIER(quarantaine_ecrire(chemin, b.e, &b.r), SM_OK);
-    unsigned char *lu = NULL;
-    size_t n = 0;
-    VERIFIER_EGAL_ENTIER(pf_lire_fichier(chemin, 1u << 20, &lu, &n), SM_OK);
-    VERIFIER_EGAL_OCTETS(lu, n, b.copie.donnees, b.copie.taille);
-    free(lu);
+
+    char *cree = NULL;
+    VERIFIER_EGAL_ENTIER(quarantaine_ecrire(d, "neuf.eml", b.e, &b.r, &cree), SM_OK);
+    VERIFIER(cree != NULL && strcmp(nom_seul(cree), "neuf.eml") == 0);
+    VERIFIER(cree != NULL && fichier_vaut(cree, b.copie.donnees, b.copie.taille));
+    free(cree);
+
+    char *ancien = pf_joindre(d, "copie.eml");
+    char *dossier_pris = pf_joindre(d, "copie-2.eml");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(ancien, "ancien", 6), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(dossier_pris), SM_OK);
+    VERIFIER_EGAL_ENTIER(quarantaine_ecrire(d, "copie.eml", b.e, &b.r, &cree), SM_OK);
+    VERIFIER(cree != NULL && strcmp(nom_seul(cree), "copie-3.eml") == 0);
+    VERIFIER(cree != NULL && fichier_vaut(cree, b.copie.donnees, b.copie.taille));
+    VERIFIER(fichier_vaut(ancien, "ancien", 6));
+    free(cree);
+    VERIFIER_EGAL_ENTIER(quarantaine_ecrire(d, "copie.eml", b.e, &b.r, &cree), SM_OK);
+    VERIFIER(cree != NULL && strcmp(nom_seul(cree), "copie-4.eml") == 0);
+    free(cree);
+
+    /* Dossier absent : erreur, rien de créé. */
+    char *absent = pf_joindre(d, "absent");
+    cree = (char *)"x";
+    VERIFIER_EGAL_ENTIER(quarantaine_ecrire(absent, "a.eml", b.e, &b.r, &cree), SM_ERR_ES);
+    VERIFIER(cree == NULL);
+    VERIFIER(!pf_existe(absent));
+    VERIFIER_EGAL_ENTIER(quarantaine_ecrire(NULL, "a.eml", b.e, &b.r, &cree), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(quarantaine_ecrire(d, "a.eml", b.e, &b.r, NULL), SM_ERR_ARGUMENT);
     VERIFIER_EGAL_ENTIER(quarantaine_copie(NULL, &b.r, &b.copie), SM_ERR_ARGUMENT);
     VERIFIER_EGAL_ENTIER(quarantaine_copie(b.e, NULL, &b.copie), SM_ERR_ARGUMENT);
-    free(chemin);
+    free(absent);
+    free(dossier_pris);
+    free(ancien);
     free(d);
     banc_fermer(&b);
     chaine_liberer(&brut);
+}
+
+/* quarantaine_deplacer : même règle de noms, par un renommage qui ne remplace rien. */
+static void test_quarantaine_deplacer(void)
+{
+    char *d = mt_dossier_temp("quarantaine_deplacer");
+    char *q = pf_joindre(d, "q");
+    char *source = pf_joindre(d, "a.eml");
+    char *pris = pf_joindre(q, "a.eml");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(q), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(pris, "ancien", 6), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(source, "nouveau", 7), SM_OK);
+    char *dest = NULL;
+    VERIFIER_EGAL_ENTIER(quarantaine_deplacer(source, q, "a.eml", &dest), SM_OK);
+    VERIFIER(dest != NULL && strcmp(nom_seul(dest), "a-2.eml") == 0);
+    VERIFIER(dest != NULL && fichier_vaut(dest, "nouveau", 7));
+    VERIFIER(fichier_vaut(pris, "ancien", 6));
+    VERIFIER(!pf_existe(source));
+    free(dest);
+    /* Source absente : erreur, sans chercher d'autre nom. */
+    VERIFIER_EGAL_ENTIER(quarantaine_deplacer(source, q, "a.eml", &dest), SM_ERR_ES);
+    VERIFIER(dest == NULL);
+    VERIFIER_EGAL_ENTIER(quarantaine_deplacer(NULL, q, "a.eml", NULL), SM_ERR_ARGUMENT);
+    free(pris);
+    free(source);
+    free(q);
+    free(d);
 }
 
 void suite_quarantaine(void)
@@ -284,5 +379,7 @@ void suite_quarantaine(void)
     LANCER(test_quarantaine_message_transfere);
     LANCER(test_quarantaine_entetes_surs);
     LANCER(test_quarantaine_import);
+    LANCER(test_quarantaine_nom);
     LANCER(test_quarantaine_ecrire);
+    LANCER(test_quarantaine_deplacer);
 }

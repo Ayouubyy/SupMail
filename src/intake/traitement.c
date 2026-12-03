@@ -100,11 +100,12 @@ static ResultatTraitement mettre_en_quarantaine(ContexteIntake *ctx, const char 
         journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
         return RES_REESSAYER;
     }
+    /* Au premier nom libre de quarantaine/ : un fichier déjà là n'est jamais remplacé. */
     char *source = chemin(ctx, "depot", nom);
-    char *dest = chemin(ctx, "quarantaine", nom);
-    code = (source && dest) ? pf_renommer(source, dest) : SM_ERR_MEMOIRE;
+    char *dossier = pf_joindre(ctx->dossier_donnees, "quarantaine");
+    code = (source && dossier) ? quarantaine_deplacer(source, dossier, nom, NULL) : SM_ERR_MEMOIRE;
     free(source);
-    free(dest);
+    free(dossier);
     if (code != SM_OK) {
         journal_ecrire(J_ERREUR, "%s -> reessayer (deplacement en quarantaine : %s)", nom, sm_code_texte(code));
         return RES_REESSAYER;
@@ -193,15 +194,15 @@ static ResultatTraitement enregistrer_analyse(ContexteIntake *ctx, const char *n
                                               const char *empreinte, const RapportSecurite *rs)
 {
     int quarantaine = strcmp(rs->statut, "quarantaine") == 0;
-    char *copie = NULL;
+    char *copie = NULL;   /* fichier créé par cet essai : le seul qu'on puisse retirer */
     if (quarantaine) {
-        copie = chemin(ctx, "quarantaine", nom);
-        int code = copie != NULL ? quarantaine_ecrire(copie, e, rs) : SM_ERR_MEMOIRE;
+        /* Fichier neuf, au premier nom libre : une copie (ou un fichier illisible) déjà en
+         * quarantaine sous ce nom n'est jamais remplacée. */
+        char *dossier = pf_joindre(ctx->dossier_donnees, "quarantaine");
+        int code = dossier != NULL ? quarantaine_ecrire(dossier, nom, e, rs, &copie) : SM_ERR_MEMOIRE;
+        free(dossier);
         if (code != SM_OK) {
             journal_ecrire(J_ERREUR, "%s -> reessayer (copie en quarantaine : %s)", nom, sm_code_texte(code));
-            if (copie != NULL)
-                pf_supprimer(copie);
-            free(copie);
             return RES_REESSAYER;
         }
     }
@@ -243,11 +244,16 @@ static ResultatTraitement enregistrer_analyse(ContexteIntake *ctx, const char *n
             resultat = RES_ENREGISTRE;
         }
     } else if (code == SM_ERR_DOUBLON) {
+        /* Enregistré entre-temps par un autre processus : la copie de cet essai est en trop. */
+        if (copie != NULL)
+            pf_supprimer(copie);
         resultat = retirer_doublon(ctx, nom);
     } else {
         journal_ecrire(J_ERREUR, "%s -> reessayer (%s)", nom, sm_code_texte(code));
+        /* Rien n'est enregistré : la copie que cet essai a créée (et elle seule) est retirée ; elle
+         * sera refaite au prochain essai. */
         if (copie != NULL)
-            pf_supprimer(copie);       /* rien n'est enregistré : la copie repartira au prochain essai */
+            pf_supprimer(copie);
         resultat = RES_REESSAYER;
     }
     free(copie);

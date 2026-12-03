@@ -519,12 +519,14 @@ couches s'enchaînent dans cet ordre :
 - **SUSPECT (`emails.suspect`)** : alerte moyenne ou haute des couches `pj` ou `expediteur`, ou
   `TexteNettoye.suspect` (formule d'injection, caractères « tag », forçages du sens d'écriture).
   Les alertes de la porte et les alertes basses ne le posent pas.
-- **Copie en quarantaine** (`src/intake/quarantaine.c`) : écrite **avant** la transaction et
+- **Copie en quarantaine** (`src/intake/quarantaine.c`) : fichier neuf (création exclusive, au
+  premier nom libre : `facture.eml`, `facture-2.eml`…), écrit **avant** la transaction et
   supprimée si celle-ci échoue ; l'original quitte `depot/` **après** la validation, jamais vers
   `traites/`. La copie garde les en-têtes de premier niveau (repliés), le texte et le HTML en
   base64, les pièces dont le verdict n'est pas `bloque` ; une pièce bloquée devient
   `<nom>.supmail-retiree.txt` (nom, taille, SHA-256, raison). Un fichier illisible part toujours
-  tel quel dans `quarantaine/`.
+  tel quel dans `quarantaine/`, au premier nom libre lui aussi. Rien n'est jamais remplacé ni
+  supprimé dans `quarantaine/`, sauf la copie que l'essai en cours vient de créer.
 - **Schéma v2** (`stockage_sqlite.c`, migration par étapes avec `completer` qui ajoute les colonnes
   manquantes) : `emails.suspect`, `pieces_jointes.type_reel`, `verdict`, `raison_rejet`, table
   `reglages` (`domaines_confiance`, `noms_proteges`). `stockage_ajouter_alerte` enregistre une

@@ -6,10 +6,14 @@
  * confirmé. Sinon il reste dans depot/ (pour être retraité) ou part dans
  * quarantaine/. Il n'est jamais supprimé dans un autre cas.
  *
- * Quarantaine décidée par une couche de sécurité (§7, securite.h) : quarantaine/<nom> reçoit une
- * copie nettoyée (quarantaine.h) écrite AVANT l'enregistrement ; l'original n'est retiré du
- * dépôt qu'après la validation de la ligne (jamais rangé dans traites/, même avec conserver).
+ * Quarantaine décidée par une couche de sécurité (§7, securite.h) : quarantaine/ reçoit une
+ * copie nettoyée (quarantaine.h), fichier NEUF écrit AVANT l'enregistrement ; l'original n'est
+ * retiré du dépôt qu'après la validation de la ligne (jamais rangé dans traites/, même avec
+ * conserver). Si l'enregistrement échoue, seule cette copie neuve est retirée.
  * Un fichier illisible (taille, MIME) part toujours tel quel dans quarantaine/.
+ * Dans quarantaine/, rien n'est jamais remplacé ni supprimé : un nom déjà pris donne
+ * <base>-2<.ext>, -3… (quarantaine_nom). Un arrêt brutal entre la copie et la validation laisse
+ * au pire une copie en double, jamais une copie perdue.
  */
 #ifndef SUPMAIL_TRAITEMENT_H
 #define SUPMAIL_TRAITEMENT_H

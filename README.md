@@ -121,7 +121,9 @@ du sens d'écriture dans le texte affiché. Une alerte de la porte seule ne le p
 texte, HTML et pièces saines. Chaque pièce bloquée y est remplacée par une note
 `<nom>.supmail-retiree.txt` (nom, taille, SHA-256, raison). L'original quitte le dépôt une fois la
 ligne enregistrée, même avec `--conserver` ; l'e-mail reste dans Outlook. Un fichier illisible
-(MIME cassé, trop gros) est toujours déplacé tel quel.
+(MIME cassé, trop gros) est toujours déplacé tel quel. Un fichier de `quarantaine/` n'est jamais
+remplacé : si le nom est déjà pris (deux téléchargements `facture.eml`), le suivant devient
+`facture-2.eml`, puis `facture-3.eml`…
 
 **Limite de débit.** Au-delà de 50 e-mails en une minute, `surveiller` laisse les suivants dans
 `depot/` et les reprend dès que la fenêtre glissante de 60 secondes le permet. Une alerte sans
