@@ -70,6 +70,12 @@ int64_t  pf_maintenant(void);           /* secondes UTC */
 void     pf_dormir_ms(unsigned ms);
 uint32_t pf_aleatoire32(void);          /* générateur du système, sinon heure + compteur */
 
+/* Socket TCP pas encore connectée (avant connect()) : une connexion refusée doit échouer tout de
+ * suite. Windows réémet le SYN et ne signale le refus qu'après environ 2 s : l'option
+ * SIO_TCP_INITIAL_RTO (sans réémission du SYN) est posée. POSIX : rien, le refus y est immédiat.
+ * SM_OK, ou SM_ERR_ES si l'option n'a pas pu être posée (la connexion marche quand même). */
+int pf_socket_refus_rapide(uintptr_t descripteur);
+
 /* Verrou exclusif entre processus, posé sur un fichier. */
 typedef struct Verrou Verrou;
 int  pf_verrou_prendre(const char *chemin, Verrou **verrou);   /* SM_ERR_VERROU si déjà pris */

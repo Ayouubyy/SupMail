@@ -322,6 +322,12 @@ uint32_t pf_aleatoire32(void)
     return (uint32_t)pf_maintenant() ^ (uint32_t)getpid() ^ (++compteur * 2654435761u);
 }
 
+int pf_socket_refus_rapide(uintptr_t descripteur)
+{
+    (void)descripteur;         /* le refus d'une connexion est déjà immédiat */
+    return SM_OK;
+}
+
 struct Verrou {
     int fd;
 };
