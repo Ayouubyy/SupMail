@@ -1,0 +1,81 @@
+/*
+ * expediteur.h — vérification de l'expéditeur (cahier des charges §7.4), couche "expediteur".
+ *
+ * Trois contrôles :
+ *   1. Authentication-Results (RFC 8601) : résultats SPF, DKIM et DMARC. Seul le champ le plus haut
+ *      compte, celui qu'a ajouté le dernier serveur de réception (Exchange Online) ; ceux du dessous
+ *      ont pu être écrits par l'expéditeur. Exchange Online n'écrit pas d'authserv-id : la forme
+ *      « spf=pass …; dkim=… » sans identifiant est donc acceptée. Pas de champ (en-têtes
+ *      synthétiques de la macro, courrier interne) = pas d'information, jamais un échec.
+ *   2. Domaines sosies : un domaine qui n'est pas de confiance mais en imite un (distance de
+ *      Levenshtein 1 ou 2, nom de confiance contenu dans le domaine comme supcom-tn.com, ou égalité
+ *      après repli des sosies : 0→o, 1/i→l, rn→m, lettres cyrilliques et grecques, accents, labels
+ *      « xn-- » décodés). Les sous-domaines d'un domaine de confiance sont de confiance.
+ *   3. Faux noms affichés : un nom protégé (« Scolarité », un professeur…) affiché avec une adresse
+ *      d'un domaine qui n'est pas de confiance, ou un nom affiché qui contient une adresse d'un autre
+ *      domaine que la vraie. Comparaison sans casse, accents, ponctuation ni ordre des mots.
+ * Chaque adresse de chaque champ From est vérifiée ; plusieurs adresses ou champs From sont un
+ * signal à part (from_multiple).
+ *
+ * Règles et gravités (plan de la phase 2) :
+ *   dmarc_echec    haute si le domaine du From est de confiance, moyenne sinon ;
+ *   spf_echec, dkim_echec  moyenne, sauf si DMARC passe (l'alignement a réussi par l'autre voie) ;
+ *   domaine_sosie  haute, détail « domaine sosie supc0m.tn » (domaine nettoyé, jamais l'adresse) ;
+ *   faux_nom       haute, sans le nom ni l'adresse dans le détail ;
+ *   from_multiple  moyenne.
+ * Seuls « fail » (et l'ancien « hardfail » de SPF) sont des échecs : softfail, neutral, temperror,
+ * permerror… sont notés dans le résultat sans alerte.
+ */
+#ifndef SUPMAIL_EXPEDITEUR_H
+#define SUPMAIL_EXPEDITEUR_H
+
+#include <stddef.h>
+
+#include "mime/email.h"
+#include "security/rapport.h"
+
+typedef struct {
+    const char *const *domaines_confiance;  /* "supcom.tn"… ; les entrées NULL ou vides sont ignorées */
+    size_t             nb_domaines;
+    const char *const *noms_proteges;       /* UTF-8 : "SUP'COM", "Scolarité", "Mohamed Ben Ali"… */
+    size_t             nb_noms;
+} ConfigExpediteur;
+
+typedef struct {
+    char spf[16], dkim[16], dmarc[16];  /* résultat en minuscules ("pass", "fail"…), "" si inconnu */
+    int  sosie;                         /* 1 : un domaine d'expéditeur imite un domaine de confiance */
+    int  faux_nom;                      /* 1 : faux nom affiché */
+} ResultatExpediteur;
+
+/* Configuration par défaut (tableaux statiques) : domaine supcom.tn ; noms SUP'COM, Scolarité,
+ * Direction des études, Direction, Administration. */
+void expediteur_config_defaut(ConfigExpediteur *c);
+
+/*
+ * Vérifie l'expéditeur de e. c NULL = configuration par défaut ; alertes peut être NULL (résultat
+ * seul). *r est toujours rempli.
+ * SM_OK, SM_ERR_ARGUMENT (e ou r NULL) ou SM_ERR_MEMOIRE (le résultat peut alors être partiel).
+ */
+int expediteur_verifier(const Email *e, const ConfigExpediteur *c, ResultatExpediteur *r,
+                        ListeAlertes *alertes);
+
+/* ---- Briques, exposées pour les tests et pour le classificateur à règles (F6) ---- */
+
+/* Lit la valeur (dépliée) d'un champ Authentication-Results : remplit r->spf, r->dkim et r->dmarc
+ * ("" pour une méthode absente), sans toucher au reste de *r. Plusieurs résultats pour une même
+ * méthode : DKIM garde « pass » s'il y en a un (une signature valide suffit), SPF et DMARC gardent
+ * « fail » s'il y en a un ; sinon le premier compte. valeur NULL = champ absent. */
+void expediteur_lire_authentification(const char *valeur, ResultatExpediteur *r);
+
+/* 1 si le domaine est un domaine de confiance ou l'un de ses sous-domaines (casse et point final
+ * ignorés), 0 sinon. */
+int expediteur_domaine_confiance(const char *domaine, const ConfigExpediteur *c);
+
+/* 1 si le domaine, qui n'est pas de confiance, en imite un (*imite reçoit alors son rang dans
+ * c->domaines_confiance, si imite n'est pas NULL) ; 0 sinon ; -1 si la mémoire manque. */
+int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, size_t *imite);
+
+/* 1 si le nom affiché (UTF-8) contient un nom protégé, 0 sinon, -1 si la mémoire manque. */
+int expediteur_nom_protege(const char *nom, const ConfigExpediteur *c);
+
+#endif
