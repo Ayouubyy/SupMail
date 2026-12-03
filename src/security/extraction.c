@@ -443,6 +443,7 @@ typedef struct {
     Chaine *cache;          /* texte encodé en caractères invisibles (peut être NULL) */
     size_t  confusables;
     size_t  invisibles;
+    size_t  encodes;        /* caractères « tag » (hors drapeau) et forçages de sens */
     int     une_ligne;
     int     blanc_en_attente;   /* une_ligne : espace à écrire avant le prochain caractère */
 } Nettoyage;
@@ -506,6 +507,7 @@ static size_t retirer_invisibles(const unsigned char *s, size_t n, size_t i, uin
     if (dans_mot && est_latin_large(avant) && est_latin_large(apres))
         comptes = nb;                    /* au milieu d'un mot latin : tout est suspect */
     nt->invisibles += comptes;
+    nt->encodes += nb_forcages + (drapeau ? 0 : nb_tags);
 
     /* Texte caché dans les tags (U+E0020–E007E → ASCII) ou les sélecteurs de variante
      * (un octet chacun : U+FE00–FE0F → 0–15, U+E0100–E01EF → 16–255). */
@@ -628,16 +630,33 @@ static void ajouter_borne(int *compteur, size_t v)
     *compteur = total > INT_MAX ? INT_MAX : (int)total;
 }
 
-/* Nettoie texte dans un tampon neuf (*sortie, à libérer) ; SM_OK ou SM_ERR_MEMOIRE. */
+/* Caractères comptés en nettoyant (voir TexteNettoye). */
+typedef struct {
+    size_t confusables;
+    size_t invisibles;
+    size_t encodes;          /* caractères « tag » (hors drapeau) et forçages de sens */
+} Comptes;
+
+static void comptes_ajouter(Comptes *k, const Comptes *a)
+{
+    k->confusables += a->confusables;
+    k->invisibles += a->invisibles;
+    k->encodes += a->encodes;
+}
+
+/* Nettoie texte dans un tampon neuf (*sortie, à libérer) ; k (peut être NULL) reçoit les
+ * comptes. SM_OK ou SM_ERR_MEMOIRE. */
 static int nettoyer_vers(const char *texte, int une_ligne, Chaine *sortie, Chaine *cache,
-                         size_t *confusables, size_t *invisibles)
+                         Comptes *k)
 {
     chaine_init(sortie);
-    Nettoyage nt = { sortie, cache, 0, 0, une_ligne, 0 };
+    Nettoyage nt = { sortie, cache, 0, 0, 0, une_ligne, 0 };
     if (texte != NULL)
         nettoyer((const unsigned char *)texte, strlen(texte), &nt);
-    *confusables += nt.confusables;
-    *invisibles += nt.invisibles;
+    if (k != NULL) {
+        Comptes a = { nt.confusables, nt.invisibles, nt.encodes };
+        comptes_ajouter(k, &a);
+    }
     return sortie->echec || (cache != NULL && cache->echec) ? SM_ERR_MEMOIRE : SM_OK;
 }
 
@@ -645,14 +664,14 @@ char *extraction_nettoyer_texte(Arene *a, const char *texte, int une_ligne, int 
                                 int *invisibles)
 {
     Chaine c;
-    size_t nc = 0, ni = 0;
+    Comptes k = { 0, 0, 0 };
     char *r = NULL;
-    if (nettoyer_vers(texte, une_ligne, &c, NULL, &nc, &ni) == SM_OK)
+    if (nettoyer_vers(texte, une_ligne, &c, NULL, &k) == SM_OK)
         r = chaine_vers_arene(&c, a);
     chaine_liberer(&c);
     if (r != NULL) {
-        ajouter_borne(confusables, nc);
-        ajouter_borne(invisibles, ni);
+        ajouter_borne(confusables, k.confusables);
+        ajouter_borne(invisibles, k.invisibles);
     }
     return r;
 }
@@ -3287,33 +3306,31 @@ typedef struct {
  * par Outlook, texte caché compris. Le texte encodé en caractères invisibles de toutes les
  * parties va dans invisible. */
 static int lire_corps(Arene *tmp, const char *html, const char *texte, size_t *budget, Corps *c,
-                      Chaine *base, Chaine *invisible, size_t *confusables, size_t *invisibles)
+                      Chaine *base, Chaine *invisible, Comptes *k)
 {
     memset(c, 0, sizeof *c);
     c->texte = texte;
     chaine_init(base);
     Chaine jetable;
     chaine_init(&jetable);
-    size_t rien = 0;
     int code = SM_ERR_MEMOIRE;
     if (html != NULL) {
         if (analyser_corps_html(tmp, html, &c->th, budget) != SM_OK)
             goto fin;
         c->html_lu = 1;
-        size_t nc = 0, ni = 0;
-        if (nettoyer_vers(c->th.visible, 0, base, invisible, &nc, &ni) != SM_OK)
+        Comptes kh = { 0, 0, 0 };
+        if (nettoyer_vers(c->th.visible, 0, base, invisible, &kh) != SM_OK)
             goto fin;
         if (!est_vide(base) || c->th.passages > 0) {
             c->html_utilise = 1;
-            *confusables += nc;
-            *invisibles += ni;
+            comptes_ajouter(k, &kh);
         }
     }
     if (!c->html_utilise) {
         chaine_liberer(base);
-        if (nettoyer_vers(texte, 0, base, invisible, confusables, invisibles) != SM_OK)
+        if (nettoyer_vers(texte, 0, base, invisible, k) != SM_OK)
             goto fin;
-    } else if (nettoyer_vers(texte, 0, &jetable, invisible, &rien, &rien) != SM_OK) {
+    } else if (nettoyer_vers(texte, 0, &jetable, invisible, NULL) != SM_OK) {
         goto fin;   /* partie texte écartée : seul son texte invisible encodé est gardé */
     }
     code = SM_OK;
@@ -3357,7 +3374,7 @@ typedef struct {
  * (montre : son texte s'ajoute à tr->texte). Un message que mime_analyser ne lit pas en entier
  * (sans en-têtes, limites) n'est pas montré : il compte comme un passage caché. */
 static int lire_transfere(const PieceJointe *p, int montre, Transferes *tr, Chaine *invisible,
-                          size_t *confusables, size_t *invisibles)
+                          Comptes *k)
 {
     if (p->donnees == NULL || p->taille == 0)
         return SM_OK;
@@ -3380,15 +3397,14 @@ static int lire_transfere(const PieceJointe *p, int montre, Transferes *tr, Chai
     }
     Corps c;
     Chaine base;
-    size_t nc = 0, ni = 0;
-    code = lire_corps(tmp, m->html, m->texte, &tr->budget, &c, &base, invisible, &nc, &ni);
+    Comptes km = { 0, 0, 0 };
+    code = lire_corps(tmp, m->html, m->texte, &tr->budget, &c, &base, invisible, &km);
     if (code == SM_OK) {
         tr->passages += (size_t)(c.th.passages > 0 ? c.th.passages : 0);
         tr->raisons |= c.th.raisons;
         chercher_corps(&tr->d, &c, Z_TRANSFERE);
         if (montre && !est_vide(&base)) {
-            *confusables += nc;
-            *invisibles += ni;
+            comptes_ajouter(k, &km);
             if (tr->texte.taille > 0)
                 chaine_ajouter_texte(&tr->texte, "\n\n");
             chaine_ajouter_texte(&tr->texte, MIME_SEPARATEUR_TRANSFERE "\n");
@@ -3412,8 +3428,7 @@ static int lire_transfere(const PieceJointe *p, int montre, Transferes *tr, Chai
 /* Les pièces message/rfc822, dans l'ordre. L'analyse MIME place les pièces d'un message
  * transféré juste après lui, nommées « <son nom>/… » : celles-là (un message transféré dans un
  * message transféré) sont lues mais pas montrées, comme dans texte_inclus. */
-static int lire_transferes(const Email *e, Transferes *tr, Chaine *invisible, size_t *confusables,
-                           size_t *invisibles)
+static int lire_transferes(const Email *e, Transferes *tr, Chaine *invisible, Comptes *comptes)
 {
     const char *conteneur = NULL;      /* dernier message transféré montré */
     size_t lg_conteneur = 0;
@@ -3431,7 +3446,7 @@ static int lire_transferes(const Email *e, Transferes *tr, Chaine *invisible, si
             conteneur = nom;
             lg_conteneur = strlen(nom);
         }
-        int code = lire_transfere(p, !dedans, tr, invisible, confusables, invisibles);
+        int code = lire_transfere(p, !dedans, tr, invisible, comptes);
         if (code != SM_OK)
             return code;
     }
@@ -3499,12 +3514,11 @@ static int signaler(ListeAlertes *l, const TexteNettoye *t, unsigned raisons, un
 }
 
 /* Texte nettoyé sur une ligne, dans l'arène a. */
-static char *ligne_nettoyee(Arene *a, const char *texte, Chaine *invisible, size_t *confusables,
-                            size_t *invisibles)
+static char *ligne_nettoyee(Arene *a, const char *texte, Chaine *invisible, Comptes *k)
 {
     Chaine c;
     char *r = NULL;
-    if (nettoyer_vers(texte, 1, &c, invisible, confusables, invisibles) == SM_OK)
+    if (nettoyer_vers(texte, 1, &c, invisible, k) == SM_OK)
         r = chaine_vers_arene(&c, a);
     chaine_liberer(&c);
     return r;
@@ -3526,7 +3540,7 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
     memset(&tr, 0, sizeof tr);
     chaine_init(&tr.texte);
     tr.budget = BUDGET_REGLES;
-    size_t confusables = 0, invisibles = 0, rien = 0;
+    Comptes k = { 0, 0, 0 };
     Corps c;
     memset(&c, 0, sizeof c);
     int code = SM_ERR_MEMOIRE;
@@ -3535,12 +3549,11 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
      *    message/rfc822 est relue comme l'e-mail (HTML préféré, texte caché retiré). Le
      *    texte_inclus de l'analyse MIME (partie texte préférée, HTML converti avec son texte
      *    caché) n'est pas montré ; il reste cherché (zone « message transféré »). */
-    if (lire_corps(tmp, e->html, e->texte, &tr.budget, &c, &base, &invisible, &confusables,
-                   &invisibles) != SM_OK)
+    if (lire_corps(tmp, e->html, e->texte, &tr.budget, &c, &base, &invisible, &k) != SM_OK)
         goto fin;
-    if (lire_transferes(e, &tr, &invisible, &confusables, &invisibles) != SM_OK)
+    if (lire_transferes(e, &tr, &invisible, &k) != SM_OK)
         goto fin;
-    if (nettoyer_vers(e->texte_inclus, 0, &jetable, &invisible, &rien, &rien) != SM_OK)
+    if (nettoyer_vers(e->texte_inclus, 0, &jetable, &invisible, NULL) != SM_OK)
         goto fin;
     joindre(&corps, &base);
     joindre(&corps, &tr.texte);
@@ -3548,16 +3561,15 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
         goto fin;
 
     /* 2. Objet et noms de pièces jointes, sur une ligne. */
-    if ((out->objet = ligne_nettoyee(a, e->objet, &invisible, &confusables, &invisibles)) == NULL)
+    if ((out->objet = ligne_nettoyee(a, e->objet, &invisible, &k)) == NULL)
         goto fin;
     out->nb_pieces = e->pieces != NULL ? e->nb_pieces : 0;
     if (out->nb_pieces > 0) {
         out->noms_pieces = arene_alloc_tableau(a, out->nb_pieces, sizeof *out->noms_pieces);
         if (out->noms_pieces == NULL)
             goto fin;
-        for (size_t k = 0; k < out->nb_pieces; k++)
-            if ((out->noms_pieces[k] = ligne_nettoyee(a, e->pieces[k].nom, &invisible, &confusables,
-                                                      &invisibles)) == NULL)
+        for (size_t j = 0; j < out->nb_pieces; j++)
+            if ((out->noms_pieces[j] = ligne_nettoyee(a, e->pieces[j].nom, &invisible, &k)) == NULL)
                 goto fin;
     }
 
@@ -3570,8 +3582,8 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
     d.echec |= tr.d.echec;
     chercher_zone(&d, Z_TRANSFERE, e->texte_inclus);
     chercher_zone(&d, Z_OBJET, e->objet);
-    for (size_t k = 0; k < out->nb_pieces; k++)
-        chercher_zone(&d, Z_PIECE, e->pieces[k].nom);
+    for (size_t j = 0; j < out->nb_pieces; j++)
+        chercher_zone(&d, Z_PIECE, e->pieces[j].nom);
     if (invisible.echec)
         goto fin;
     chercher_zone(&d, Z_INVISIBLES, invisible.donnees);
@@ -3583,8 +3595,9 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
     for (int z = 0; z < NB_ZONES; z++)
         out->injection += (d.zones >> z) & 1;
     out->formule = d.formule;
-    out->confusables = borne_int(confusables);
-    out->invisibles = borne_int(invisibles);
+    out->confusables = borne_int(k.confusables);
+    out->invisibles = borne_int(k.invisibles);
+    out->suspect = out->injection > 0 || k.encodes > 0;
 
     /* 4. Alertes : toutes ou aucune. */
     code = SM_OK;

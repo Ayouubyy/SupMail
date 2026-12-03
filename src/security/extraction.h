@@ -60,6 +60,10 @@
  *                           de sens d'écriture (U+202D, U+202E)
  *   confusables    basse    caractères sosies ramenés au latin
  *   injection      moyenne  une seule alerte : la première formule trouvée et les zones
+ *
+ * Seul TexteNettoye.suspect doit rendre l'e-mail suspect (et forcer la catégorie SUSPECT) :
+ * une alerte basse seule (texte caché d'une lettre d'information, lettres grasses
+ * mathématiques, tiret conditionnel) est une information, pas un indice d'attaque.
  */
 #ifndef SUPMAIL_EXTRACTION_H
 #define SUPMAIL_EXTRACTION_H
@@ -81,6 +85,9 @@ typedef struct {
     const char *formule;             /* libellé (statique) de la première formule, NULL si aucune */
     int         confusables;         /* caractères sosies ramenés à l'alphabet latin */
     int         invisibles;          /* caractères invisibles suspects retirés (voir plus haut) */
+    int         suspect;             /* 1 : formule d'injection trouvée (injection > 0), ou texte
+                                        montré qui porte des caractères « tag » (hors drapeau)
+                                        ou des forçages de sens d'écriture ; voir plus haut */
 } TexteNettoye;
 
 /*
