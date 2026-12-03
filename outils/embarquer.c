@@ -20,6 +20,8 @@
  * chaînes terminées par NUL), comme un fichier de plus de FICHIER_MAX octets.
  *
  * En cas d'erreur : message sur stderr, code de sortie 1, fichier de sortie supprimé.
+ *
+ * Tests : tests/test_ressources_embarquer.c inclut ce fichier avec EMBARQUER_SANS_MAIN défini.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -147,7 +149,19 @@ static int nom_valide(const char *a)
     return 1;
 }
 
-int main(int argc, char **argv)
+/* Ferme la sortie ; 1 si toutes les écritures ont réussi. Une écriture ratée en cours de route
+ * (disque plein) laisse l'indicateur d'erreur du flux, même si la dernière vidange réussit : il
+ * est lu avant fclose. */
+static int fermer_sortie(FILE *s)
+{
+    int ok = !ferror(s);
+    if (fclose(s) != 0)
+        ok = 0;
+    return ok;
+}
+
+/* Corps du programme : code de sortie 0 ou 1. */
+static int embarquer(int argc, char **argv)
 {
     if (argc < 5 || (argc - 2) % 3 != 0 || (argc - 2) / 3 > NB_MAX) {
         fprintf(stderr, "usage : embarquer <sortie.c> <nom> <type> <fichier> [...]\n");
@@ -195,7 +209,7 @@ int main(int argc, char **argv)
             fprintf(s, "    { \"/%s\", \"%s\", MORCEAUX_%d },\n", argv[2 + 3 * i], argv[3 + 3 * i], i);
         fprintf(s, "};\n\nconst size_t RESSOURCES_INTEGREES_NB = %d;\n", nb);
     }
-    if (fclose(s) != 0 || ferror(stdout))
+    if (!fermer_sortie(s))
         ok = 0;
     if (!ok) {
         remove(sortie);
@@ -203,3 +217,10 @@ int main(int argc, char **argv)
     }
     return 0;
 }
+
+#ifndef EMBARQUER_SANS_MAIN
+int main(int argc, char **argv)
+{
+    return embarquer(argc, argv);
+}
+#endif
