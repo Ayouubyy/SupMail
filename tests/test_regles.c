@@ -718,7 +718,10 @@ static void test_regles_justification_120(void)
     VERIFIER_EGAL_ENTIER(c.categorie, CAT_ADMINISTRATION);
     VERIFIER(utf8_compter_points(c.justification) <= CLASSIFICATION_JUSTIFICATION_POINTS);
     VERIFIER(strstr(c.justification, "exp\xC3\xA9" "diteur connu") == c.justification);
-    VERIFIER(strstr(c.justification, "\xE2\x80\xA6") != NULL);
+    /* Coupée : elle finit par une espace et « … » (la citation de l'expéditeur contient aussi des
+     * « … », qui ne prouvent pas la coupe). */
+    size_t lg = strlen(c.justification);
+    VERIFIER(lg >= 4 && strcmp(c.justification + lg - 4, " \xE2\x80\xA6") == 0);
     VERIFIER(PROCHE(c.confiance, 0.95f));
 }
 
