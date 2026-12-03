@@ -148,6 +148,9 @@ static void test_dates_texte_heures(void)
     UNE_DATE("le 4 décembre à 9h5", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
     /* Une heure séparée par une ligne vide n'appartient pas à la date. */
     UNE_DATE("le 4 décembre\n\nà 9h", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
+    /* Les minutes « 14 h 30 » sont sur la même ligne que l'heure (revue p4-dates). */
+    UNE_DATE("Soutenance le 15 décembre à 14h\n30 minutes par binôme.", JEU3, tunis(2026, 12, 15, 14, 0),
+             0, 1, "", "Soutenance");
 }
 
 /* Revue p4-dates, constat 2 : « date : heure » et « date - heure » ; une heure écrite avant une

@@ -613,7 +613,7 @@ static int lire_heure(const Texte *x, const Jeton *j, int nu, int *minutes, int 
     if (est_mot(&c, "h") || est_mot(&c, "heure") || est_mot(&c, "heures")) {
         d = c;
         suivant(x, &d, &c);
-        if (c.type == J_NOMBRE) {
+        if (c.type == J_NOMBRE && c.lignes == 0) {   /* pas « à 14h\n30 minutes par binôme » */
             if (c.chiffres == 2 && c.valeur <= 59) {
                 m = (int)c.valeur;
                 d = c;
