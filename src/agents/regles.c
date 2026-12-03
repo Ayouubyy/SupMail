@@ -833,6 +833,7 @@ int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect
         n_adresse = 0;
 
     long long scores[CAT_NB] = { 0 };
+    int fort[CAT_NB] = { 0 };   /* plus fort indice venu d'une règle ou d'un mot-clé (égalités) */
     long exp_cat[CAT_NB], dom_cat[CAT_NB];   /* première règle d'expéditeur / de domaine par catégorie */
     for (int c = 0; c < CAT_NB; c++)
         exp_cat[c] = dom_cat[c] = -1;
@@ -949,6 +950,8 @@ int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect
         if (x->points == 0)
             continue;
         scores[x->categorie] += x->points;
+        if (x->points > fort[x->categorie])
+            fort[x->categorie] = x->points;
         if (x->regle >= 0)
             apport[x->regle] = (int)x->categorie;
         if (x->desabonnement && (x->vu[CHAMP_OBJET] || x->vu[CHAMP_TEXTE]))
@@ -988,10 +991,17 @@ int regles_classer_detail(const Email *e, const char *texte_nettoye, int suspect
         personnel = 1;
     }
 
-    /* Catégorie retenue et confiance. */
+    /* Catégorie retenue et confiance. À score égal, le plus fort indice de règle ou de mot-clé
+     * départage (un bonus de structure seul ne compte pas), puis l'ordre de l'énumération. */
+    for (int c = 0; c < CAT_NB; c++) {
+        if (exp_cat[c] >= 0 && fort[c] < POINTS_EXPEDITEUR)
+            fort[c] = POINTS_EXPEDITEUR;
+        if (dom_cat[c] >= 0 && fort[c] < POINTS_DOMAINE)
+            fort[c] = POINTS_DOMAINE;
+    }
     int meilleure = 0;
     for (int c = 1; c < CAT_NB; c++)
-        if (scores[c] > scores[meilleure])
+        if (scores[c] > scores[meilleure] || (scores[c] == scores[meilleure] && fort[c] > fort[meilleure]))
             meilleure = c;
     if (scores[meilleure] == 0) {
         remplir_simple(out, CAT_INCONNU, CONFIANCE_INCONNU,

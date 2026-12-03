@@ -1,8 +1,10 @@
 /*
  * regles.h — classificateur à règles, sans IA (agent a ; cahier des charges F5, F6, F8, §8).
  *
- * Chaque indice ajoute des points à une catégorie ; le meilleur score gagne (à égalité, la
- * première dans l'ordre de l'énumération Categorie).
+ * Chaque indice ajoute des points à une catégorie ; le meilleur score gagne. À égalité : la
+ * catégorie dont le plus fort indice de règle ou de mot-clé est le plus fort (expéditeur 6,
+ * domaine 3, un mot-clé : ses points dans l'objet, le texte et le nom ; un bonus de structure
+ * ne compte pas), puis la première dans l'ordre de l'énumération Categorie.
  *
  *   1. Règles de la base (table regles), passées par l'appelant :
  *        expediteur  adresse exacte de l'expéditeur (casse ignorée)                        +6

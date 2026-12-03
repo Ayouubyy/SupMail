@@ -367,7 +367,8 @@ static void test_regles_confiance(void)
     VERIFIER_EGAL_ENTIER(c.categorie, CAT_EXAMEN);
     VERIFIER(PROCHE(c.confiance, 0.8333f));
 
-    /* Égalité : la première catégorie de l'énumération, confiance 0,5. */
+    /* Égalité (même force : un mot-clé dans l'objet chacune) : la première catégorie de
+     * l'énumération, confiance 0,5. */
     c = classer(NULL, "a@exemple.tn", "Stage et soldes", NULL, NULL, 0);
     VERIFIER_EGAL_ENTIER(c.categorie, CAT_OPPORTUNITE);
     VERIFIER(PROCHE(c.confiance, 0.5f));
@@ -659,13 +660,14 @@ static void test_regles_etiquettes(void)
     VERIFIER_EGAL_ENTIER(c.nb_etiquettes, CLASSIFICATION_ETIQUETTES_MAX);
     VERIFIER(!a_etiquette(&c, "stage"));
 
-    /* Catégorie retenue d'abord, puis les autres. */
-    c = classer(NULL, "a@exemple.tn", "Stage", "examen convocation", NULL, 0);
-    VERIFIER_EGAL_ENTIER(c.categorie, CAT_EXAMEN);   /* 2 contre 2 : EXAMEN vient avant */
-    VERIFIER_EGAL_ENTIER(c.nb_etiquettes, 3);
+    /* Catégorie retenue d'abord (même plus faible un à un), puis les autres. */
+    c = classer(NULL, "a@exemple.tn", "Stage", "examen convocation rattrapage", NULL, 0);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_EXAMEN);   /* 3 contre 2 */
+    VERIFIER_EGAL_ENTIER(c.nb_etiquettes, 4);
     VERIFIER_EGAL_TEXTE(c.etiquettes[0], "examen");
     VERIFIER_EGAL_TEXTE(c.etiquettes[1], "convocation");
-    VERIFIER_EGAL_TEXTE(c.etiquettes[2], "stage");
+    VERIFIER_EGAL_TEXTE(c.etiquettes[2], "rattrapage");
+    VERIFIER_EGAL_TEXTE(c.etiquettes[3], "stage");
 
     /* Les plus forts en tête. */
     c = classer(NULL, "a@exemple.tn", "Rattrapage", "examen et rattrapage", NULL, 0);
@@ -921,6 +923,47 @@ static void test_regles_pourcent(void)
     VERIFIER_EGAL_ENTIER(categorie_objet("Version 2b%"), CAT_INCONNU);
 }
 
+/* Égalité de score : la catégorie qui a l'indice de règle ou de mot-clé le plus fort ; un bonus de
+ * structure seul (domaine de l'école) ne départage pas ; puis l'ordre de l'énumération. */
+static void test_regles_egalites(void)
+{
+    /* Le seul vrai indice (« conférence ») contre le seul bonus de l'école : ÉVÉNEMENT. */
+    Classification c = classer(NULL, "relations.exterieures@supcom.tn", "Rappel",
+                               "La conf\xC3\xA9rence de jeudi est report\xC3\xA9" "e.", NULL, 0);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_EVENEMENT);
+    VERIFIER(PROCHE(c.confiance, 0.5f));   /* toujours à vérifier */
+    VERIFIER(strstr(c.justification, "conf\xC3\xA9rence") != NULL);
+    VERIFIER(strstr(c.justification, "domaine de l'\xC3\xA9" "cole") == NULL);
+    VERIFIER(a_etiquette(&c, "conf\xC3\xA9rence"));
+    size_t nb = 0;
+    const RegleClassement *defaut = regles_par_defaut(&nb);
+    unsigned char d[16];
+    VERIFIER(nb <= sizeof d);
+    Email e;
+    preparer(&e, NULL, "relations.exterieures@supcom.tn", "Rappel");
+    VERIFIER_EGAL_ENTIER(regles_classer_detail(&e, "Une offre.", 0, defaut, nb, &c, d), SM_OK);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_OPPORTUNITE);
+    VERIFIER_EGAL_ENTIER(d[1], 0);   /* le domaine supcom.tn n'a pas servi la catégorie retenue */
+
+    /* Mot-clé dans l'objet (2) contre deux mots-clés dans le texte (1 + 1) : l'objet l'emporte. */
+    c = classer(NULL, "a@exemple.tn", "Stage", "examen convocation", NULL, 0);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_OPPORTUNITE);
+    VERIFIER(PROCHE(c.confiance, 0.5f));
+    VERIFIER_EGAL_TEXTE(c.etiquettes[0], "stage");
+
+    /* Règle de domaine (3) contre mots-clés (2 + 1) : la règle l'emporte, même plus loin dans
+     * l'énumération. */
+    const RegleClassement r[] = { { REGLE_CHAMP_DOMAINE, "exemple.tn", CAT_PUBLICITE } };
+    c = classer(NULL, "a@exemple.tn", "Examen", "partiel", r, 1);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_PUBLICITE);
+
+    /* Même force : l'ordre de l'énumération (OPPORTUNITÉ avant PUBLICITÉ). */
+    VERIFIER_EGAL_ENTIER(categorie_objet("Stage et soldes"), CAT_OPPORTUNITE);
+    /* Le bonus de l'école seul : COURS, le premier des quatre. */
+    VERIFIER_EGAL_ENTIER(classer(NULL, "info@supcom.tn", "Information", NULL, NULL, 0).categorie,
+                         CAT_COURS);
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Entrées hostiles
  * ------------------------------------------------------------------------------------------- */
@@ -1153,6 +1196,7 @@ void suite_regles(void)
     LANCER(test_regles_pluriels);
     LANCER(test_regles_mots_ecole);
     LANCER(test_regles_pourcent);
+    LANCER(test_regles_egalites);
     LANCER(test_regles_arguments);
     LANCER(test_regles_regles_invalides);
     LANCER(test_regles_textes_hostiles);
