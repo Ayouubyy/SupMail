@@ -4,6 +4,7 @@
 #include "intake/surveillance.h"
 #include "intake/traitement.h"
 #include "mime/avertissements.h"
+#include "security/securite.h"
 #include "storage/stockage.h"
 #include "util/arene.h"
 #include "util/erreurs.h"
@@ -11,8 +12,11 @@
 #include "util/plateforme.h"
 
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "sqlite3.h"
 
 typedef struct {
     char          *dossier;
@@ -375,6 +379,157 @@ static void test_passe_fichier_en_cours_de_copie(void)
     banc_fermer(&b);
 }
 
+/* ---- Limite de débit (§7.1) ---- */
+
+static int64_t horloge_test = 1800000000;
+
+static int64_t horloge_fixe(void)
+{
+    return horloge_test;
+}
+
+/* Alertes « débit » enregistrées sans e-mail. */
+static long long alertes_debit(const Banc *b)
+{
+    sqlite3 *bd = NULL;
+    long long n = -1;
+    if (sqlite3_open_v2(b->bd, &bd, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK) {
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(bd, "SELECT COUNT(*) FROM alertes_securite WHERE email_id IS NULL AND "
+                                   "couche = 'porte' AND regle = 'debit' AND gravite = 'moyenne'",
+                               -1, &st, NULL) == SQLITE_OK
+            && sqlite3_step(st) == SQLITE_ROW)
+            n = sqlite3_column_int64(st, 0);
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(bd);
+    return n;
+}
+
+/* Dépose nb copies d'une même fixture : <prefixe>_000.eml, <prefixe>_001.eml… La première est
+ * enregistrée, les autres sont des doublons : chacune compte dans le débit. */
+static void deposer_copies(const Banc *b, const char *prefixe, size_t nb)
+{
+    for (size_t i = 0; i < nb; i++) {
+        char nom[64];
+        snprintf(nom, sizeof nom, "%s_%03u.eml", prefixe, (unsigned)i);
+        deposer_frais(b->depot, "01-texte-simple.eml", nom);
+    }
+}
+
+static size_t traites(const StatsPasse *s)
+{
+    return s->enregistres + s->doublons + s->quarantaines + s->reessais;
+}
+
+/* Fenêtre glissante de 60 s : au-delà de debit_max fichiers, la passe s'arrête, le reste attend
+ * dans depot/, et une seule alerte est enregistrée par minute. */
+static void test_passe_limite_debit(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_debit");
+    ConfigSecurite cfg;
+    securite_config_defaut(&cfg);
+    cfg.debit_max = 3;
+    b.ctx.securite = &cfg;
+    horloge_test = 1800000000;
+    intake_etat_horloge(b.etat, horloge_fixe);
+    deposer_copies(&b, "a", 5);
+
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(traites(&s), 3);
+    VERIFIER_EGAL_ENTIER(s.differes, 2);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 2);
+    VERIFIER_EGAL_ENTIER(alertes_debit(&b), 1);
+
+    /* Même minute : rien de plus, et pas de deuxième alerte. */
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(traites(&s), 0);
+    VERIFIER_EGAL_ENTIER(s.differes, 2);
+    horloge_test += 59;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(traites(&s), 0);
+    VERIFIER_EGAL_ENTIER(alertes_debit(&b), 1);
+
+    /* 60 s après les trois premiers : la file se vide. */
+    horloge_test += 1;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(traites(&s), 2);
+    VERIFIER_EGAL_ENTIER(s.differes, 0);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 0);
+    VERIFIER_EGAL_ENTIER(alertes_debit(&b), 1);
+
+    /* Trois de plus dans la même seconde : une place libre, puis une nouvelle alerte (la
+     * précédente date d'une minute). */
+    deposer_copies(&b, "b", 3);
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(traites(&s), 1);
+    VERIFIER_EGAL_ENTIER(s.differes, 2);
+    VERIFIER_EGAL_ENTIER(alertes_debit(&b), 2);
+    VERIFIER_EGAL_ENTIER(lignes(&b), 1);
+    banc_fermer(&b);
+}
+
+/* Sans configuration : SECURITE_DEBIT_MAX (50) e-mails par minute. */
+static void test_passe_limite_debit_defaut(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_debit_defaut");
+    horloge_test = 1800000000;
+    intake_etat_horloge(b.etat, horloge_fixe);
+    deposer_copies(&b, "a", SECURITE_DEBIT_MAX + 1);
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(traites(&s), SECURITE_DEBIT_MAX);
+    VERIFIER_EGAL_ENTIER(s.differes, 1);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 1);
+    VERIFIER_EGAL_ENTIER(alertes_debit(&b), 1);
+    banc_fermer(&b);
+}
+
+/* debit_max = 0 : pas de limite (import manuel). */
+static void test_passe_sans_limite_debit(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_sans_debit");
+    ConfigSecurite cfg;
+    securite_config_defaut(&cfg);
+    cfg.debit_max = 0;
+    b.ctx.securite = &cfg;
+    horloge_test = 1800000000;
+    intake_etat_horloge(b.etat, horloge_fixe);
+    deposer_copies(&b, "a", 5);
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(traites(&s), 5);
+    VERIFIER_EGAL_ENTIER(s.differes, 0);
+    VERIFIER_EGAL_ENTIER(alertes_debit(&b), 0);
+    banc_fermer(&b);
+}
+
+/* L'horloge recule (changement d'heure manuel) : la fenêtre ne bloque pas la file pour autant. */
+static void test_passe_debit_horloge_recule(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_debit_recul");
+    ConfigSecurite cfg;
+    securite_config_defaut(&cfg);
+    cfg.debit_max = 2;
+    b.ctx.securite = &cfg;
+    horloge_test = 1800000000;
+    intake_etat_horloge(b.etat, horloge_fixe);
+    deposer_copies(&b, "a", 3);
+    StatsPasse s;
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(traites(&s), 2);
+    horloge_test -= 3600;
+    intake_passe(&b.ctx, b.etat, &s);
+    VERIFIER_EGAL_ENTIER(traites(&s), 1);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 0);
+    banc_fermer(&b);
+}
+
 void suite_surveillance(void)
 {
     LANCER(test_passe_fichier_en_cours_de_copie);
@@ -389,4 +544,8 @@ void suite_surveillance(void)
     LANCER(test_import_x_supmail_ignores);
     LANCER(test_import_continue_apres_echec);
     LANCER(test_surveiller_arret);
+    LANCER(test_passe_limite_debit);
+    LANCER(test_passe_limite_debit_defaut);
+    LANCER(test_passe_sans_limite_debit);
+    LANCER(test_passe_debit_horloge_recule);
 }
