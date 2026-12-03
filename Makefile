@@ -17,15 +17,17 @@ SQLITE_FLAGS ?= -std=c11 -O2 -g -w -MMD -MP -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_
 LDFLAGS ?=
 
 # Windows : variable OS=Windows_NT, ou uname qui renvoie MINGW64_NT… / MSYS_NT… (shell MSYS2).
+# zlib (décompression contrôlée des archives, §7.2) : paquet MSYS2 mingw-w64-ucrt-x86_64-zlib, lié
+# statiquement pour que supmail.exe reste sans DLL ; paquet Debian zlib1g-dev sous Linux.
 UNAME := $(shell uname -s 2>/dev/null)
 ifneq (,$(findstring Windows_NT,$(OS))$(findstring MINGW,$(UNAME))$(findstring MSYS,$(UNAME)))
   EXE = .exe
   PF_AUTRE = src/util/plateforme_posix.c
-  LDLIBS = -lbcrypt
+  LDLIBS = -Wl,-Bstatic -lz -Wl,-Bdynamic -lbcrypt
 else
   EXE =
   PF_AUTRE = src/util/plateforme_win.c
-  LDLIBS = -lm
+  LDLIBS = -lz -lm
 endif
 
 SRC        = $(filter-out $(PF_AUTRE),$(wildcard src/*/*.c))

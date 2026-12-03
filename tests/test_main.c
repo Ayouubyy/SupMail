@@ -27,6 +27,7 @@ void suite_rapport(void);
 void suite_capture_macro(void);
 void suite_programme(void);
 void suite_porte(void);
+void suite_pieces(void);
 
 int main(int argc, char **argv)
 {
@@ -56,6 +57,7 @@ int main(int argc, char **argv)
     suite_capture_macro();
     suite_programme();
     suite_porte();
+    suite_pieces();
 
     return mt_resume();
 }
