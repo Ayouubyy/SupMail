@@ -77,6 +77,13 @@ int pieces_ext_zip(const char *ext);
  * sans attente connue accepte tout. */
 int pieces_type_compatible(const char *ext, const char *type);
 
+/* Archive ou image disque qu'on ne sait pas ouvrir : rar, 7z, gz, tar, iso, img, vhd… */
+int pieces_ext_non_inspectable(const char *ext);
+
+/* Image disque que Windows monte d'un double clic : iso, img, vhd, vhdx. Un ZIP sous ce nom reste
+ * non inspectable (le système le lirait comme une image). */
+int pieces_ext_image_disque(const char *ext);
+
 typedef struct {
     int macro;        /* entrée _VBA_PROJECT, _VBA_PROJECT_CUR, VBA ou Macros */
     int chiffre;      /* entrée EncryptedPackage ou EncryptionInfo (Office protégé par mot de passe) */
@@ -90,7 +97,8 @@ typedef struct {
 void pieces_ole_examiner(const unsigned char *d, size_t n, InfoOle *io);
 
 /* Conteneurs que magic_type_reel() ne nomme pas et qu'on ne sait pas ouvrir : "tar" (ustar à
- * l'octet 257), "bz2", "xz", "zst", "vhdx" (disque virtuel), "tnef" (winmail.dat) ; NULL sinon. */
+ * l'octet 257), "bz2", "xz", "zst", "vhdx" et "vhd" (disques virtuels ; le pied « conectix » d'un
+ * VHD fixe est à la fin de d), "tnef" (winmail.dat) ; NULL sinon. */
 const char *pieces_archive_autre(const unsigned char *d, size_t n);
 
 #endif

@@ -765,6 +765,15 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
     pieces_examiner_nom((const char *)x->nom, x->lg_nom, &ex);
     int nom_zip = pieces_ext_zip(ex.ext);
     int ole = strcmp(type, "ole") == 0;
+
+    /* Archive ou image disque reconnue à son seul nom (VHD fixe, tar v7…) ; un ZIP sous un nom
+     * d'image disque aussi, Windows le monterait comme une image. */
+    if (pieces_ext_non_inspectable(ex.ext) && (!archive || pieces_ext_image_disque(ex.ext))) {
+        char e[PIECES_EXT_MAX];
+        pieces_ext_sure(ex.ext, e);
+        signaler(c, R_NON_INSPECTABLE, "archive ou image disque .%s non inspectable dans "
+                 "l'archive ZIP", e);
+    }
     if (!archive && !ole) {
         if (!nom_zip) {
             if (complet && zip_fin_presente(apercu, lg))

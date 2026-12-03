@@ -301,6 +301,19 @@ static void test_pieces_archives_autres(void)
     VERIFIER_EGAL_TEXTE(pieces_archive_autre((const unsigned char *)"vhdxfile\0\0", 10), "vhdx");
     VERIFIER(pieces_archive_autre((const unsigned char *)"Bonjour", 7) == NULL);
     VERIFIER(pieces_archive_autre(NULL, 0) == NULL);
+
+    /* VHD : pied de 512 octets « conectix » à la fin (disque fixe : secteur de démarrage au début),
+     * recopié au début d'un disque dynamique. */
+    unsigned char vhd[2048];
+    memset(vhd, 0, sizeof vhd);
+    vhd[510] = 0x55;
+    vhd[511] = 0xAA;
+    memcpy(vhd + sizeof vhd - 512, "conectix", 8);
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre(vhd, sizeof vhd), "vhd");
+    VERIFIER_EGAL_TEXTE(pieces_archive_autre((const unsigned char *)"conectix\0\0", 10), "vhd");
+    memmove(vhd + 1000, vhd + sizeof vhd - 512, 8);
+    memset(vhd + sizeof vhd - 512, 0, 8);
+    VERIFIER(pieces_archive_autre(vhd, sizeof vhd) == NULL);
 }
 
 /* ---------- archives ZIP ---------- */
@@ -1177,6 +1190,37 @@ static void test_pieces_zip_non_inspectable(void)
     e = mt_zip_entree("note.docx", ole.donnees, ole.taille);
     VERIFIER_ZIP(&e, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
     chaine_liberer(&ole);
+
+    /* Images disque et archives reconnues à leur seul nom : un VHD fixe n'a pas de signature au
+     * début, un tar v7 non plus ; Windows monte .vhd, .img et .iso d'un double clic. */
+    unsigned char disque[8192];
+    remplir_alea(disque, sizeof disque, 21);
+    disque[510] = 0x55;
+    disque[511] = 0xAA;
+    static const char *const images[] = { "cours/cours.vhd", "cours.img", "cours.iso", "td.vhdx" };
+    for (size_t i = 0; i < sizeof images / sizeof images[0]; i++) {
+        e = mt_zip_entree(images[i], disque, sizeof disque);
+        VERIFIER_ZIP(&e, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
+    }
+    unsigned char v7[1024];
+    memset(v7, 0, sizeof v7);
+    memcpy(v7, "devoir.txt", 10);
+    memcpy(v7 + 100, "0000644\0", 8);
+    e = mt_zip_entree("rendu.tar", v7, sizeof v7);
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
+
+    /* Un ZIP propre sous un nom d'image disque : inspecté, et non inspectable quand même (Windows
+     * le monterait comme une image). */
+    Chaine interne;
+    chaine_init(&interne);
+    MtEntreeZip a = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&a, 1, NULL, &interne), 0);
+    e = mt_zip_entree("facture.img", interne.donnees, interne.taille);
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, "non_inspectable", GRAV_MOYENNE);
+    /* Sous un nom d'archive qu'on ne sait pas ouvrir, un ZIP est simplement inspecté. */
+    e.nom = "cours.rar";
+    VERIFIER_ZIP(&e, 1, NULL, SM_OK, NULL, 0);
+    chaine_liberer(&interne);
 }
 
 static void test_pieces_zip_budget(void)
@@ -1786,6 +1830,47 @@ static void test_pieces_analyse_non_inspectables(void)
     /* Non inspectable, mais un nom exécutable reste bloqué. */
     v = ANALYSER("setup.exe", "Rar!\x1A\x07\x01\0", 8, &l);
     VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_BLOQUE);
+    alertes_liberer(&l);
+
+    /* ZIP propre sous un nom d'image disque : Windows le monterait, son contenu lu comme ZIP ne
+     * dit rien de ce que verrait le lecteur d'images. (.iso attend en plus un contenu ISO : un ZIP
+     * y est incohérent, donc bloqué.) */
+    MtEntreeZip a = mt_zip_entree("a.txt", TEXTE, LG_TEXTE);
+    VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&a, 1, NULL, &c), 0);
+    static const char *const images[] = { "facture.img", "facture.iso", "facture.vhd",
+                                          "facture.vhdx" };
+    for (size_t i = 0; i < sizeof images / sizeof images[0]; i++) {
+        v = ANALYSER(images[i], c.donnees, c.taille, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, i == 1 ? VERDICT_BLOQUE : VERDICT_NON_INSPECTABLE);
+        VERIFIER(alerte(&l, "non_inspectable") != NULL);
+        alertes_liberer(&l);
+    }
+
+    /* Polyglotte ZIP et ISO 9660 : descripteur de volume à l'octet 0x8000 d'un ZIP propre. */
+    size_t taille_iso = 0x8000 + 2048;
+    unsigned char *poly = calloc(1, taille_iso);
+    VERIFIER(poly != NULL);
+    if (poly != NULL) {
+        MtEntreeZip b = mt_zip_entree("donnees.bin", poly, taille_iso);
+        b.methode = 0;
+        size_t debut = 30 + strlen("donnees.bin");   /* les données suivent l'en-tête local */
+        poly[0x8000 - debut] = 1;
+        memcpy(poly + 0x8001 - debut, "CD001", 5);
+        VERIFIER_EGAL_ENTIER(mt_zip_fabriquer(&b, 1, NULL, &c), 0);
+        v = ANALYSER("cours.zip", c.donnees, c.taille, &l);
+        VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+        VERIFIER(alerte(&l, "non_inspectable") != NULL);
+        alertes_liberer(&l);
+        free(poly);
+    }
+
+    /* VHD fixe sous un autre nom : reconnu à son pied « conectix ». */
+    unsigned char vhd[4096];
+    remplir_alea(vhd, sizeof vhd, 23);
+    memcpy(vhd + sizeof vhd - 512, "conectix", 8);
+    v = ANALYSER("sauvegarde.bin", vhd, sizeof vhd, &l);
+    VERIFIER_EGAL_ENTIER(v.verdict, VERDICT_NON_INSPECTABLE);
+    VERIFIER(alerte(&l, "non_inspectable") != NULL);
     alertes_liberer(&l);
     chaine_liberer(&c);
 }

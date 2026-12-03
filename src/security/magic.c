@@ -42,10 +42,10 @@ static int est_bmp(const unsigned char *d, size_t n)
 }
 
 /* ISO 9660 ("CD001") ou UDF ("BEA01") : descripteur de volume au secteur 16 (octet 0x8000). */
-static int est_iso(const unsigned char *d, size_t n)
+int magic_est_iso(const unsigned char *d, size_t n)
 {
     const size_t pos = 0x8001;
-    if (n < pos + 5)
+    if (d == NULL || n < pos + 5)
         return 0;
     return memcmp(d + pos, "CD001", 5) == 0 || memcmp(d + pos, "BEA01", 5) == 0;
 }
@@ -84,7 +84,7 @@ const char *magic_type_reel(const unsigned char *d, size_t n)
     if (commence_par(d, n, "\x1F\x8B", 2))                             return "gz";
     if (commence_par(d, n, "MSCF\0\0\0\0", 8))                         return "cab";
     if (est_bmp(d, n))                                                 return "bmp";
-    if (est_iso(d, n))                                                 return "iso";
+    if (magic_est_iso(d, n))                                           return "iso";
 
     /* Texte UTF-16 (marque d'ordre des octets) : il contient des octets nuls. */
     if (commence_par(d, n, "\xFF\xFE", 2) || commence_par(d, n, "\xFE\xFF", 2))

@@ -219,6 +219,12 @@ const char *pieces_archive_autre(const unsigned char *d, size_t n)
         return "zst";
     if (commence_par(d, n, "vhdxfile", 8))
         return "vhdx";
+    /* VHD : pied « conectix » dans les 512 (anciennement 511) derniers octets, recopié au début
+     * d'un disque dynamique ; un disque fixe commence par son secteur de démarrage. */
+    if (commence_par(d, n, "conectix", 8)
+        || (n >= 512 && memcmp(d + n - 512, "conectix", 8) == 0)
+        || (n >= 511 && memcmp(d + n - 511, "conectix", 8) == 0))
+        return "vhd";
     if (commence_par(d, n, "\x78\x9F\x3E\x22", 4))
         return "tnef";
     return NULL;
@@ -297,6 +303,19 @@ int pieces_ext_zip(const char *ext)
     return ext != NULL && dans_liste(ext, EXT_ZIP, NB(EXT_ZIP));
 }
 
+/* Images disque que Windows monte d'un double clic. */
+static const char *const EXT_IMAGES_DISQUE[] = { "iso", "img", "vhd", "vhdx" };
+
+int pieces_ext_non_inspectable(const char *ext)
+{
+    return ext != NULL && dans_liste(ext, EXT_NON_INSPECTABLES, NB(EXT_NON_INSPECTABLES));
+}
+
+int pieces_ext_image_disque(const char *ext)
+{
+    return ext != NULL && dans_liste(ext, EXT_IMAGES_DISQUE, NB(EXT_IMAGES_DISQUE));
+}
+
 typedef struct {
     ListeAlertes *alertes;
     int           code;
@@ -370,7 +389,13 @@ int pieces_analyser_budget(const char *nom, const unsigned char *d, size_t n, Bu
         int r = zip_inspecter_budget(d, n, 1, budget, &info, alertes);
         if (r == SM_ERR_MEMOIRE)
             an.code = SM_ERR_MEMOIRE;
-        non_inspectable = 1;   /* l'extension d'archive ne compte plus : le contenu a été lu */
+        /* L'extension d'archive ne compte plus, le contenu a été lu ; sauf sous un nom d'image
+         * disque, que Windows monterait sans lire le ZIP. Un descripteur ISO caché dans le ZIP
+         * (polyglotte) se monte aussi. */
+        non_inspectable = !pieces_ext_image_disque(ex.ext);
+        if (magic_est_iso(d, n))
+            ajouter(&an, "non_inspectable", GRAV_MOYENNE, "image disque ISO cach\xC3\xA9" "e dans "
+                    "une archive ZIP");
     } else if (strcmp(type, "ole") == 0) {
         InfoOle io;
         pieces_ole_examiner(d, n, &io);

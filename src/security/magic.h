@@ -19,4 +19,8 @@
  */
 const char *magic_type_reel(const unsigned char *d, size_t n);
 
+/* Descripteur de volume ISO 9660 ou UDF à l'octet 0x8000 : vrai même quand d commence par une
+ * autre signature (un ZIP peut être aussi une image ISO montable). */
+int magic_est_iso(const unsigned char *d, size_t n);
+
 #endif
