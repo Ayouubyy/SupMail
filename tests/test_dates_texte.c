@@ -137,6 +137,10 @@ static void test_dates_texte_numeriques(void)
     UNE_DATE("Remise le 5/1", JEU3, minuit(2027, 1, 5), 0, 0, "", "Remise");
     UNE_DATE("Remise avant 5/1", JEU3, minuit(2027, 1, 5), 0, 0, "", "Remise");
     UNE_DATE("5/1 à 10h", JEU3, tunis(2027, 1, 5, 10, 0), 0, 1, "", "");
+    /* Le mot de contexte peut précéder un « : » (revue p4-dates) ; un autre mot, non. */
+    UNE_DATE("Date limite : 5/12", JEU3, minuit(2026, 12, 5), 0, 0, "", "");
+    UNE_DATE("Rendu pour : 7/1", JEU3, minuit(2027, 1, 7), 0, 0, "", "Rendu");
+    AUCUNE_DATE("Score : 3/4", JEU3);
 }
 
 static void test_dates_texte_heures(void)

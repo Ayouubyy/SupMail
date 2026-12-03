@@ -503,7 +503,9 @@ static int lire_date(const Texte *x, const Jeton *j, const Jeton prec[2], int64_
         d = c;
         suivant(x, &d, &c);
     }
-    contexte = article || est_mot_de(&prec[0], CONTEXTE);
+    /* « avant 5/12 », « Date limite : 5/12 » (pas « Score : 3/4 ») */
+    contexte = article || est_mot_de(&prec[0], CONTEXTE)
+            || (est_signe(&prec[0], ':') && est_mot_de(&prec[1], CONTEXTE));
 
     /* Jour de la semaine : devant une date, ou « mardi prochain », « ce vendredi ». */
     int64_t repli = -1;

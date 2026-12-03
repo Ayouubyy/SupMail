@@ -7,7 +7,7 @@
  *     jeu. ven. sam. dim. (seulement devant une date) ;
  *   - « 15/11 », « 15/11/2026 », « 15/11/26 », « 15-11-2026 », « 15.11.2026 », « 2026-11-15 » ;
  *     « 5/12 » seul (une fraction ?) n'est retenu qu'avec un article, un jour de la semaine,
- *     un mot comme « avant » ou une heure ;
+ *     un mot comme « avant » (même suivi de « : » : « Date limite : 5/12 ») ou une heure ;
  *   - « du 3 au 5 décembre », « du lundi 7 au vendredi 11 décembre » : journées entières, la fin
  *     est le lendemain du dernier jour (une heure éventuelle est ignorée) ;
  *   - « aujourd'hui », « demain », « après-demain », « ce vendredi » (aujourd'hui compris),
