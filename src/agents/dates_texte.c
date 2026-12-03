@@ -651,7 +651,7 @@ static int lire_horaire(const Texte *x, const Jeton *j, Horaire *r)
     memset(r, 0, sizeof *r);
     r->debut = c.debut;
     r->fin_min = -1;
-    int intro = 0, entre = 0;
+    int intro = 0, entre = 0, nu = 0;   /* nu : « de » ou « entre », un nombre seul peut suivre */
     if (est_mot(&c, "a")) {
         Jeton e, f;
         suivant(x, &c, &e);
@@ -668,6 +668,7 @@ static int lire_horaire(const Texte *x, const Jeton *j, Horaire *r)
                || est_mot(&c, "entre")) {
         intro = 1;
         entre = est_mot(&c, "entre");
+        nu = entre || est_mot(&c, "de");
         d = c;
         suivant(x, &d, &c);
     } else if (est_mot(&c, "jusqu")) {
@@ -689,9 +690,11 @@ static int lire_horaire(const Texte *x, const Jeton *j, Horaire *r)
         return 1;
     }
 
+    /* Sans « de » ni « entre » devant, un nombre seul n'est pas une heure : « salle 2 à 14h »,
+       « Groupe 2 à 10h » ne sont pas des plages de 2h à 14h. */
     int t1, t2, forme1, forme2;
     Jeton fin1, fin2, s;
-    if (!lire_heure(x, &c, 1, &t1, &forme1, &fin1))
+    if (!lire_heure(x, &c, nu, &t1, &forme1, &fin1))
         return 0;
     suivant(x, &fin1, &s);
     if (est_tiret(&s) || est_mot(&s, "a") || (entre && est_mot(&s, "et"))) {

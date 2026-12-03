@@ -168,6 +168,14 @@ static void test_dates_texte_plages_horaires(void)
     UNE_DATE("le 4 décembre de 16h à 14h", JEU3, tunis(2026, 12, 4, 16, 0), 0, 1, "", "");
     /* Sans « h » nulle part, ce ne sont pas des heures. */
     UNE_DATE("le 4 décembre de 8 à 10", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
+    UNE_DATE("le 4 décembre entre 8 et 10h", JEU3, tunis(2026, 12, 4, 8, 0), tunis(2026, 12, 4, 10, 0),
+             1, "", "");
+    /* Un nombre nu ne commence une plage qu'après « de » ou « entre » : ici, c'est une salle ou un
+       groupe (revue p4-dates, constat 1). */
+    UNE_DATE("TD en salle 2 à 14h, le 4 décembre", JEU3, tunis(2026, 12, 4, 14, 0), 0, 1, "salle 2",
+             "TD");
+    UNE_DATE("Groupe 2 à 10h le lundi 7 décembre", JEU3, tunis(2026, 12, 7, 10, 0), 0, 1, "",
+             "Groupe 2");
 }
 
 static void test_dates_texte_relatifs(void)
