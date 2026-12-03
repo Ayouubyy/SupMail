@@ -117,12 +117,43 @@ char *prompt_neutraliser(Arene *a, const char *texte, int une_ligne, size_t poin
     return r;
 }
 
-/* Neutralise, masque (contexte de la requête) puis coupe : un numéro n'est jamais coupé avant
- * d'avoir été reconnu, et un jeton tranché par la coupe est retiré en entier. */
-static char *preparer(Arene *a, Masquage *m, const char *texte, int une_ligne, size_t points_max)
+/* Le pire contenu hors texte laisse au texte au moins 1 Ko. */
+_Static_assert(PROMPT_EXEMPLES_MAX * PROMPT_OBJET_OCTETS_MAX + PROMPT_OBJET_OCTETS_MAX + PROMPT_DOMAINE_OCTETS_MAX +
+               PROMPT_PIECES_MAX * PROMPT_NOM_PIECE_OCTETS_MAX + 1024 <= PROMPT_CONTENU_OCTETS_MAX,
+               "budget du texte");
+
+/* Nombre de points de code du plus long début de s (UTF-8) qui tient dans octets_max octets. */
+static size_t points_dans(const char *s, size_t octets_max)
+{
+    const unsigned char *u = (const unsigned char *)s;
+    size_t n = strlen(s), i = 0, points = 0;
+    while (i < n) {
+        size_t l = utf8_sequence_valide(u + i, n - i);
+        if (l == 0)
+            l = 1;
+        if (l > octets_max - i)
+            break;
+        i += l;
+        points++;
+    }
+    return points;
+}
+
+/* Neutralise, masque (contexte de la requête) puis coupe à points_max points de code et
+ * octets_max octets : un numéro n'est jamais coupé avant d'avoir été reconnu, et un jeton
+ * tranché par la coupe est retiré en entier. */
+static char *preparer(Arene *a, Masquage *m, const char *texte, int une_ligne, size_t points_max,
+                      size_t octets_max)
 {
     char *neutre = prompt_neutraliser(a, texte, une_ligne, SIZE_MAX);
-    return neutre == NULL ? NULL : masquage_extrait(m, neutre, points_max);
+    if (neutre == NULL)
+        return NULL;
+    char *r = masquage_extrait(m, neutre, points_max);
+    if (r == NULL || strlen(r) <= octets_max)
+        return r;
+    /* Caractères de 3 ou 4 octets : nouvelle coupe, au nombre de points qui tient. Le contexte
+     * connaît déjà les valeurs : les jetons sont les mêmes, et le résultat est un début de r. */
+    return masquage_extrait(m, neutre, points_dans(r, octets_max));
 }
 
 /* Domaine en minuscules s'il ne contient que [A-Za-z0-9.-] (PROMPT_DOMAINE_OCTETS_MAX au plus),
@@ -172,15 +203,18 @@ static int preparer_contenu(Arene *a, AgentIA agent, const PromptEntree *e, Cont
     Masquage *m = masquage_creer(a);
     if (m == NULL)
         return SM_ERR_MEMOIRE;
+    size_t octets = 0;   /* octets venus de l'e-mail, hors texte */
     /* Dans l'ordre du message, pour que la numérotation des jetons suive la lecture. */
     if (agent == AGENT_IA_CATEGORIE) {
         for (size_t i = 0; i < e->nb_exemples && k->nb_exemples < PROMPT_EXEMPLES_MAX; i++) {
             Categorie c = e->exemples[i].categorie;
             if (!categorie_valide((int)c) || c == CAT_INCONNU)
                 continue;
-            k->exemples[k->nb_exemples] = preparer(a, m, e->exemples[i].objet, 1, PROMPT_OBJET_POINTS_MAX);
+            k->exemples[k->nb_exemples] = preparer(a, m, e->exemples[i].objet, 1, PROMPT_OBJET_POINTS_MAX,
+                                                   PROMPT_OBJET_OCTETS_MAX);
             if (k->exemples[k->nb_exemples] == NULL)
                 return SM_ERR_MEMOIRE;
+            octets += strlen(k->exemples[k->nb_exemples]);
             k->categories[k->nb_exemples++] = c;
         }
         k->avis = e->avis_categorie;
@@ -188,21 +222,27 @@ static int preparer_contenu(Arene *a, AgentIA agent, const PromptEntree *e, Cont
     } else {
         k->date_envoi = e->date_envoi;
     }
-    k->objet = preparer(a, m, e->objet, 1, PROMPT_OBJET_POINTS_MAX);
+    k->objet = preparer(a, m, e->objet, 1, PROMPT_OBJET_POINTS_MAX, PROMPT_OBJET_OCTETS_MAX);
     if (k->objet == NULL)
         return SM_ERR_MEMOIRE;
+    octets += strlen(k->objet);
     int memoire;
     k->domaine = domaine_propre(a, e->domaine, &memoire);
     if (memoire)
         return SM_ERR_MEMOIRE;
+    octets += k->domaine ? strlen(k->domaine) : 0;
     k->nb_pieces = e->nb_pieces;
     k->nb_noms = e->nb_pieces < PROMPT_PIECES_MAX ? e->nb_pieces : PROMPT_PIECES_MAX;
     for (size_t i = 0; i < k->nb_noms; i++) {
-        k->noms[i] = preparer(a, m, e->noms_pieces[i], 1, PROMPT_NOM_PIECE_POINTS_MAX);
+        k->noms[i] = preparer(a, m, e->noms_pieces[i], 1, PROMPT_NOM_PIECE_POINTS_MAX,
+                              PROMPT_NOM_PIECE_OCTETS_MAX);
         if (k->noms[i] == NULL)
             return SM_ERR_MEMOIRE;
+        octets += strlen(k->noms[i]);
     }
-    k->texte = preparer(a, m, e->texte, 0, PROMPT_TEXTE_POINTS_MAX);
+    /* Le texte a le reste du budget (au moins 1 Ko, voir l'assertion plus haut). */
+    size_t reste = octets < PROMPT_CONTENU_OCTETS_MAX ? PROMPT_CONTENU_OCTETS_MAX - octets : 0;
+    k->texte = preparer(a, m, e->texte, 0, PROMPT_TEXTE_POINTS_MAX, reste);
     return k->texte == NULL ? SM_ERR_MEMOIRE : SM_OK;
 }
 

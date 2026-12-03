@@ -424,6 +424,108 @@ static void test_prompt_contenu(void)
     arene_liberer(a);
 }
 
+/* ---- Budget en octets ---- */
+
+static char *repeter(Arene *a, const char *motif, size_t fois)
+{
+    size_t l = strlen(motif);
+    char *s = arene_alloc(a, l * fois + 1);
+    if (s == NULL)
+        return NULL;
+    for (size_t i = 0; i < fois; i++)
+        memcpy(s + i * l, motif, l);
+    s[l * fois] = '\0';
+    return s;
+}
+
+/* Octets venus de l'e-mail dans le message (objets, domaine, noms, texte), chaque morceau
+ * vérifié contre sa limite ; *texte reçoit la longueur du texte. */
+static size_t octets_contenu(Arene *a, const char *u, size_t *texte)
+{
+    size_t total = 0;
+    for (const char *l = u; l != NULL && *l != '\0';) {
+        const char *fin = strchr(l, '\n');
+        size_t n = fin ? (size_t)(fin - l) : strlen(l);
+        if (commence_par(l, "Objet : ")) {
+            VERIFIER(n - 8 <= PROMPT_OBJET_OCTETS_MAX);
+            total += n - 8;
+        } else if (commence_par(l, "- ") && !commence_par(l, "- (et ")) {
+            VERIFIER(n - 2 <= PROMPT_NOM_PIECE_OCTETS_MAX);
+            total += n - 2;
+        } else if (commence_par(l, "Domaine de l'exp\xC3\xA9" "diteur : ")) {
+            total += n - strlen("Domaine de l'exp\xC3\xA9" "diteur : ");
+        }
+        l = fin ? fin + 1 : NULL;
+    }
+    char *t = entre(a, u, "Texte :\n", "\n</email_");
+    *texte = t ? strlen(t) : 0;
+    return total + *texte;
+}
+
+/* Revue : des caractères de 4 octets (U+13000) partout ne font pas dépasser
+ * PROMPT_CONTENU_OCTETS_MAX au contenu venu de l'e-mail ; le texte a le reste, coupé sans
+ * trancher un caractère ni un jeton de masquage. */
+static void test_prompt_budget_octets(void)
+{
+    static const char HIERO[] = "\xF0\x93\x80\x80";
+    Arene *a = arene_creer(0);
+    PromptEntree e = entree_simple();
+    e.objet = repeter(a, HIERO, 300);
+    e.texte = repeter(a, HIERO, 3000);
+    const char *noms[12];
+    for (int i = 0; i < 12; i++)
+        noms[i] = repeter(a, HIERO, 150);
+    e.noms_pieces = noms;
+    e.nb_pieces = 12;
+    PromptExemple ex[PROMPT_EXEMPLES_MAX];
+    for (int i = 0; i < PROMPT_EXEMPLES_MAX; i++) {
+        ex[i].objet = repeter(a, HIERO, 300);
+        ex[i].categorie = CAT_COURS;
+    }
+    e.exemples = ex;
+    e.nb_exemples = PROMPT_EXEMPLES_MAX;
+    for (int agent = AGENT_IA_CATEGORIE; agent <= AGENT_IA_EVENEMENTS; agent++) {
+        Prompt p = construire(a, (AgentIA)agent, &e, "m");
+        VERIFIER(p.utilisateur != NULL);
+        if (p.utilisateur == NULL)
+            continue;
+        VERIFIER(utf8_valide(p.utilisateur));
+        size_t texte;
+        size_t contenu = octets_contenu(a, p.utilisateur, &texte);
+        VERIFIER(contenu <= PROMPT_CONTENU_OCTETS_MAX);
+        VERIFIER(contenu + 4 > PROMPT_CONTENU_OCTETS_MAX);   /* le texte prend tout le reste */
+        VERIFIER(texte >= 1024);
+        /* Ce que SupMail écrit autour tient dans 1 Ko. */
+        VERIFIER(strlen(p.utilisateur) <= PROMPT_CONTENU_OCTETS_MAX + 1024);
+    }
+
+    /* La coupe en octets tombe dans un jeton : il est retiré en entier. */
+    for (int decalage = 0; decalage < 8; decalage++) {
+        Chaine t;
+        chaine_init(&t);
+        for (int i = 0; i < decalage; i++)
+            chaine_ajouter_texte(&t, "a");
+        for (int i = 0; i < 420; i++)
+            chaine_ajouter_texte(&t, HIERO);
+        for (int i = 0; i < 50; i++)
+            chaine_ajouter_texte(&t, " t\xC3\xA9l : 22345678");
+        VERIFIER(!t.echec);
+        e.texte = t.donnees;
+        Prompt p = construire(a, AGENT_IA_CATEGORIE, &e, "m");
+        size_t lg;
+        VERIFIER(octets_contenu(a, p.utilisateur, &lg) <= PROMPT_CONTENU_OCTETS_MAX);
+        char *texte = entre(a, p.utilisateur, "Texte :\n", "\n</email_");
+        VERIFIER(texte != NULL && strstr(texte, "[TEL_1]") != NULL);
+        if (texte != NULL) {
+            const char *ouvre = strrchr(texte, '['), *ferme = strrchr(texte, ']');
+            VERIFIER(ouvre != NULL && ferme != NULL && ferme > ouvre);
+            VERIFIER_EGAL_ENTIER(compter(texte, "["), compter(texte, "]"));
+        }
+        chaine_liberer(&t);
+    }
+    arene_liberer(a);
+}
+
 /* §8 : noms des pièces jointes seulement, jamais leur contenu (.ics compris). L'entrée n'a pas de
  * champ pour un contenu : l'invitation n'est connue que par son nom, et son texte (lu à part par
  * ics.c) ne peut pas arriver dans le prompt. */
@@ -890,7 +992,7 @@ static void test_prompt_entrees_hostiles(void)
         VERIFIER_EGAL_ENTIER(compter(p.utilisateur, ">"), 2 * blocs);
         VERIFIER_EGAL_ENTIER(compter(p.utilisateur, p.delimiteur), 2 * blocs);
         /* Taille bornée : le bloc de l'e-mail (le dernier) ne dépasse pas la somme des limites. */
-        VERIFIER(strlen(p.utilisateur) < 40000);
+        VERIFIER(strlen(p.utilisateur) <= PROMPT_CONTENU_OCTETS_MAX + 1024);
         const char *dernier = p.utilisateur;
         for (const char *x = strstr(dernier, ouvrante); x != NULL; x = strstr(x + 1, ouvrante))
             dernier = x;
@@ -913,6 +1015,7 @@ void suite_prompt(void)
     LANCER(test_prompt_neutraliser);
     LANCER(test_prompt_contenu_neutralise);
     LANCER(test_prompt_contenu);
+    LANCER(test_prompt_budget_octets);
     LANCER(test_prompt_pieces_noms_seulement);
     LANCER(test_prompt_masquage);
     LANCER(test_prompt_avis);

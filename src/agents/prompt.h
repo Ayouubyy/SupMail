@@ -32,7 +32,18 @@
  *      numéro ;
  *   3. coupé : texte à PROMPT_TEXTE_POINTS_MAX caractères (§7.3, 1 500), objet et objets des
  *      exemples à PROMPT_OBJET_POINTS_MAX, nom de pièce à PROMPT_NOM_PIECE_POINTS_MAX ; au plus
- *      PROMPT_PIECES_MAX noms (puis « et N autres »).
+ *      PROMPT_PIECES_MAX noms (puis « et N autres »). Et en octets : objets à
+ *      PROMPT_OBJET_OCTETS_MAX, noms à PROMPT_NOM_PIECE_OCTETS_MAX, et tout ce qui vient de
+ *      l'e-mail (objets, domaine, noms, texte) à PROMPT_CONTENU_OCTETS_MAX, le texte prenant le
+ *      reste (au moins 1 Ko) : des caractères rares de 4 octets (2 à 4 jetons chacun) ne font plus
+ *      grossir le message au-delà d'environ 7 Ko.
+ *
+ * Contexte du modèle (pour le client de l'étape 2) : ce budget borne la taille, pas le nombre de
+ * jetons. Le client doit compter les jetons des deux messages (POST /tokenize) et REFUSER, sans
+ * jamais le tronquer, un prompt dont les jetons plus max_tokens dépassent n_ctx (repli sur les
+ * règles, comme une IA indisponible). llama-server tourne sans --context-shift (qui jetterait
+ * le début du contexte, consigne système comprise) et avec -np 1 (un seul créneau : n_ctx entier
+ * pour la requête). Avec -c 4096, un e-mail ordinaire (environ 1 000 à 2 000 jetons) tient.
  * Si le délimiteur tiré figure quand même dans le contenu (casse ignorée), un autre est tiré (au
  * plus PROMPT_TIRAGES_MAX fois).
  *
@@ -58,6 +69,10 @@
 #define PROMPT_PIECES_MAX           10     /* noms de pièces jointes montrés */
 #define PROMPT_EXEMPLES_MAX         5      /* corrections montrées (F17) */
 #define PROMPT_DOMAINE_OCTETS_MAX   253
+#define PROMPT_OBJET_OCTETS_MAX     400    /* objet, objet d'un exemple, en octets */
+#define PROMPT_NOM_PIECE_OCTETS_MAX 200
+#define PROMPT_CONTENU_OCTETS_MAX   6144   /* tout ce qui vient de l'e-mail dans le message
+                                              utilisateur : le texte a le reste */
 #define PROMPT_TIRAGES_MAX          16     /* délimiteurs tirés au plus par requête */
 #define PROMPT_LECTURE_MAX          65536  /* octets lus d'un texte d'entrée (borne le travail) */
 
