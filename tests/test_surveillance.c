@@ -334,6 +334,42 @@ static void test_surveiller_arret(void)
     banc_fermer(&b);
 }
 
+/* L'attente entre deux passes passe par le rappel (le serveur web y tourne) : tranches de 100 ms,
+ * dix par seconde ; un fichier déposé pendant l'attente est traité à la passe suivante ; l'arrêt
+ * posé pendant l'attente est vu tout de suite. */
+typedef struct {
+    Banc                  *b;
+    volatile sig_atomic_t *arret;
+    int                    appels, mauvais_ms;
+} Attente;
+
+static void attendre_test(void *contexte, int ms)
+{
+    Attente *at = contexte;
+    at->appels++;
+    if (ms != 100)
+        at->mauvais_ms++;
+    if (at->appels == 3)
+        deposer_frais(at->b->depot, "04-pieces-jointes.eml", "b.eml");
+    if (at->appels == 25)
+        *at->arret = 1;
+}
+
+static void test_surveiller_avec_attente(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "surveiller_attente");
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    volatile sig_atomic_t arret = 0;
+    Attente at = { &b, &arret, 0, 0 };
+    VERIFIER_EGAL_ENTIER(intake_surveiller_avec(&b.ctx, &arret, attendre_test, &at), SM_OK);
+    VERIFIER_EGAL_ENTIER(at.appels, 25);
+    VERIFIER_EGAL_ENTIER(at.mauvais_ms, 0);
+    VERIFIER_EGAL_ENTIER(lignes(&b), 2);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 0);
+    banc_fermer(&b);
+}
+
 /* Revue finale n°1 : un fichier en cours de copie dont la date de modification est ancienne
  * (copie qui conserve la date d'origine) ne doit être traité qu'une fois stable. */
 static void test_passe_fichier_en_cours_de_copie(void)
@@ -544,6 +580,7 @@ void suite_surveillance(void)
     LANCER(test_import_x_supmail_ignores);
     LANCER(test_import_continue_apres_echec);
     LANCER(test_surveiller_arret);
+    LANCER(test_surveiller_avec_attente);
     LANCER(test_passe_limite_debit);
     LANCER(test_passe_limite_debit_defaut);
     LANCER(test_passe_sans_limite_debit);
