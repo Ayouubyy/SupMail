@@ -27,8 +27,9 @@
  *      l'e-mail est marqué, pas seulement nettoyé.
  *
  * Quand l'e-mail a un corps HTML, le texte vient du HTML nettoyé (la partie texte d'une
- * capture par la macro est le rendu du HTML par Outlook, texte caché compris) ; si le HTML
- * ne contient aucun texte visible, la partie texte est prise. Le texte des messages
+ * capture par la macro est le rendu du HTML par Outlook, texte caché compris) ; la partie
+ * texte n'est prise que si le HTML ne contient aucun texte, ni visible ni caché (HTML fait
+ * d'une seule image, par exemple). Le texte des messages
  * transférés (texte_inclus) suit, comme dans extrait_construire. Le texte rendu est de
  * l'UTF-8 valide (octets invalides → U+FFFD).
  *

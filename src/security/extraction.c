@@ -2801,7 +2801,9 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
     memset(&th, 0, sizeof th);
     int code = SM_ERR_MEMOIRE;
 
-    /* 1. Texte de base : le HTML nettoyé s'il a du texte visible, sinon la partie texte. */
+    /* 1. Texte de base : le HTML nettoyé s'il a du texte (visible ou caché), sinon la partie
+     *    texte. Un HTML dont tout le texte est caché ne la fait pas prendre : dans une capture
+     *    par la macro, c'est le rendu du même HTML par Outlook, texte caché compris. */
     int html_utilise = 0;
     if (e->html != NULL) {
         if (analyser_corps_html(tmp, e->html, &th) != SM_OK)
@@ -2809,7 +2811,7 @@ int extraction_nettoyer(Arene *a, const Email *e, TexteNettoye *out, ListeAlerte
         size_t nc = 0, ni = 0;
         if (nettoyer_vers(th.visible, 0, &base, &invisible, &nc, &ni) != SM_OK)
             goto fin;
-        if (!est_vide(&base)) {
+        if (!est_vide(&base) || th.passages > 0) {
             html_utilise = 1;
             confusables += nc;
             invisibles += ni;
