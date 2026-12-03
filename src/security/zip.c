@@ -47,6 +47,10 @@ void zip_budget_init(BudgetZip *b)
 {
     b->octets = ZIP_BUDGET_OCTETS;
     b->entrees = ZIP_BUDGET_ENTREES;
+    b->seuils.ratio_max = ZIP_RATIO_MAX;
+    b->seuils.total_max = ZIP_TOTAL_MAX;
+    b->seuils.nb_max = ZIP_NB_MAX;
+    b->seuils.profondeur_max = ZIP_PROFONDEUR_MAX;
 }
 
 /* ---------- Règles et alertes ---------- */
@@ -545,7 +549,8 @@ static int lire_repertoire(Contexte *c, const unsigned char *d, uint32_t debut, 
         if (x->usize > 0) {
             if (x->csize == 0)
                 ratio_infini = 1;
-            else if (x->usize > (uint64_t)ZIP_RATIO_MAX * x->csize && x->usize / x->csize > ratio_max)
+            else if (x->usize > (uint64_t)c->budget->seuils.ratio_max * x->csize
+                     && x->usize / x->csize > ratio_max)
                 ratio_max = x->usize / x->csize;
         }
         info->total_annonce += x->usize;   /* au plus 1 000 × 4 Gio : pas de débordement */
@@ -560,9 +565,10 @@ static int lire_repertoire(Contexte *c, const unsigned char *d, uint32_t debut, 
         signaler(c, R_RATIO, "archive ZIP : taux de compression infini");
     else if (ratio_max > 0)
         signaler(c, R_RATIO, "archive ZIP %s pour 1", milliers(ratio_max, t1));
-    if (info->total_annonce > ZIP_TOTAL_MAX)
+    if (info->total_annonce > c->budget->seuils.total_max)
         signaler(c, R_TOTAL, "archive ZIP de %s Mio annonc\xC3\xA9s (limite %s)",
-                 milliers(info->total_annonce >> 20, t1), milliers(ZIP_TOTAL_MAX >> 20, t2));
+                 milliers(info->total_annonce >> 20, t1),
+                 milliers(c->budget->seuils.total_max >> 20, t2));
     if (nb_chiffres > 0)
         signaler(c, R_CHIFFRE, "%s entr\xC3\xA9" "e(s) chiffr\xC3\xA9" "e(s) dans l'archive ZIP, "
                  "non inspectable(s)", milliers(nb_chiffres, t1));
@@ -787,8 +793,9 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
 
 static void signaler_imbrication(Contexte *c)
 {
-    signaler(c, R_IMBRICATION, "archives imbriqu\xC3\xA9" "es sur plus de %d niveaux",
-             ZIP_PROFONDEUR_MAX);
+    int max = c->budget->seuils.profondeur_max;
+    signaler(c, R_IMBRICATION, "archives imbriqu\xC3\xA9" "es sur plus de %d niveau%s", max,
+             max > 1 ? "x" : "");
 }
 
 /* Contrôles sur le contenu d'une entrée, d'après son aperçu (lg octets ; complet si c'est toute
@@ -824,7 +831,7 @@ static void examiner_membre(Contexte *c, const unsigned char *d, const Entree *x
     const char *autre = texte_ou_inconnu ? pieces_archive_autre(apercu, lg) : NULL;
     int archive = autre != NULL || dans(type, ARCHIVES, sizeof ARCHIVES / sizeof ARCHIVES[0]);
     if (archive && strcmp(type, "zip") != 0) {
-        if (c->profondeur + 1 > ZIP_PROFONDEUR_MAX)
+        if (c->profondeur + 1 > c->budget->seuils.profondeur_max)
             signaler_imbrication(c);
         else
             signaler(c, R_NON_INSPECTABLE, "archive %s imbriqu\xC3\xA9" "e non inspectable",
@@ -990,9 +997,9 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
         signaler(&c, R_MULTIVOLUME, "archive ZIP en plusieurs volumes non prise en charge");
         return c.code;
     }
-    if (nb > ZIP_NB_MAX) {
+    if (nb > c.budget->seuils.nb_max) {
         signaler(&c, R_NB, "archive ZIP de %s fichiers (limite %s)", milliers(nb, t1),
-                 milliers(ZIP_NB_MAX, t2));
+                 milliers(c.budget->seuils.nb_max, t2));
         return c.code;
     }
     if ((uint64_t)debut_cd + taille_cd != fin) {
@@ -1021,7 +1028,7 @@ static int inspecter(const unsigned char *d, size_t n, int profondeur, int nivea
          * « [Content_Types].xml » vide dans un ZIP ordinaire ne fait pas gagner de niveau. */
         if (info->ooxml && c.document && c.partie_principale)
             c.profondeur--;
-        if (c.profondeur > ZIP_PROFONDEUR_MAX) {
+        if (c.profondeur > c.budget->seuils.profondeur_max) {
             signaler_imbrication(&c);
         } else {
             verifier_plages(&c, d, debut_cd, e, nb, info);
