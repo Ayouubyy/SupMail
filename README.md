@@ -161,7 +161,8 @@ Le tableau de bord est une page web locale, servie par SupMail lui-même sur `ht
 
 Un clic sur l'objet d'un e-mail ouvre son détail : extrait nettoyé et masqué, pièces jointes et leur
 verdict, alertes, événements détectés, avec les mêmes actions. **Tous les e-mails** liste l'ensemble,
-50 par page, filtrable par statut et par catégorie.
+50 par page, filtrable par statut et par catégorie ; chaque ligne montre l'expéditeur, l'objet, la
+catégorie, le statut, les étiquettes, la confiance et la justification.
 
 La page s'actualise toutes les 30 secondes, sauf pendant qu'une liste de catégories est ouverte. Si
 SupMail est arrêté, un bandeau le dit et propose de réessayer ; si SupMail a été relancé depuis

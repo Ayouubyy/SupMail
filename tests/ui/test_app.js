@@ -476,6 +476,32 @@ test("liste : filtres statut et catégorie, pagination", async () => {
   verifierAdresses(p);
 });
 
+test("liste : chaque ligne montre aussi étiquettes, confiance et justification", async () => {
+  const p = await ouvrirEtAttendre({
+    hash: "#emails",
+    preparer: (api) => {
+      Object.assign(api.courriels[0], {
+        etiquettes: ["examen", "convocation", "\u202Eexe.pdf", "a", "b", "sixième"],
+        justification: "mot-clé « examen » dans l'objet\nsuite",
+        confiance: 0.55,
+      });
+    },
+  });
+  const ligne = exigerCle(p, "l-101");
+  const t = ligne.textContent;
+  assert.match(t, /examen/);
+  assert.match(t, /convocation/);
+  assert.match(t, /\[U\+202E\]exe\.pdf/, "RLO rendu visible");
+  assert.ok(!t.includes("\u202E"), "RLO jamais affiché tel quel");
+  assert.doesNotMatch(t, /sixième/, "5 étiquettes au plus");
+  assert.match(t, /Confiance 55\u00a0%/);
+  assert.match(t, /mot-clé « examen » dans l'objet suite/, "justification sur une ligne");
+  const j = p.doc.trouver((n) => ligne.contains(n) && n.getAttribute("class") === "justification");
+  assert.ok(j && j.dir === "auto", "sens d'écriture de la justification");
+  const sans = exigerCle(p, "l-102");
+  assert.equal(p.doc.trouver((n) => sans.contains(n) && n.getAttribute("class") === "justification"), null);
+});
+
 test("liste : vide, erreur du serveur, retour au tableau par l'adresse", async () => {
   const p = await ouvrirEtAttendre({ hash: "#emails", preparer: (api) => { api.courriels = []; } });
   assert.match(parId(p, "emails-liste").textContent, /Aucun e-mail/);

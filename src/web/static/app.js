@@ -869,22 +869,40 @@
     return ul;
   }
 
+  /* Confiance, étiquettes (5 au plus), justification : null quand le champ est absent. */
+  function elementConfiance(email) {
+    if (typeof email.confiance !== "number" || !(email.confiance >= 0 && email.confiance <= 1)) return null;
+    return el("span", "confiance", "Confiance " + Math.round(email.confiance * 100) + NBSP + "%");
+  }
+
+  function listeEtiquettes(email) {
+    const etiquettes = tableau(email.etiquettes).map(ligne).filter(Boolean).slice(0, 5);
+    if (!etiquettes.length) return null;
+    const ul = el("ul", "etiquettes");
+    ul.setAttribute("aria-label", "Étiquettes");
+    for (const e of etiquettes) ul.appendChild(el("li", null, e));
+    return ul;
+  }
+
+  function elementJustification(email) {
+    if (typeof email.justification !== "string" || !email.justification) return null;
+    const j = el("p", "justification", ligne(email.justification));
+    j.dir = "auto";
+    return j;
+  }
+
+  function ajouter(parent, enfant) {
+    if (enfant) parent.appendChild(enfant);
+  }
+
   function metaCourriel(email) {
     const meta = el("div", "courriel-meta");
     meta.appendChild(puceCategorie(email.categorie));
-    if (typeof email.confiance === "number" && email.confiance >= 0 && email.confiance <= 1) {
-      meta.appendChild(el("span", "confiance", "Confiance " + Math.round(email.confiance * 100) + NBSP + "%"));
-    }
+    ajouter(meta, elementConfiance(email));
     if (Object.prototype.hasOwnProperty.call(SOURCES, email.source)) {
       meta.appendChild(el("span", "source", SOURCES[email.source]));
     }
-    const etiquettes = tableau(email.etiquettes).map(ligne).filter(Boolean).slice(0, 5);
-    if (etiquettes.length) {
-      const ul = el("ul", "etiquettes");
-      ul.setAttribute("aria-label", "Étiquettes");
-      for (const e of etiquettes) ul.appendChild(el("li", null, e));
-      meta.appendChild(ul);
-    }
+    ajouter(meta, listeEtiquettes(email));
     if (email.ignore === true) meta.appendChild(el("span", "marque-ignore", "Ignoré"));
     return meta;
   }
@@ -914,11 +932,7 @@
     li.appendChild(titre);
     li.appendChild(metaCourriel(email));
     if (prefixe === "q") li.appendChild(listeRaisons(email.alertes));
-    if (typeof email.justification === "string" && email.justification) {
-      const j = el("p", "justification", ligne(email.justification));
-      j.dir = "auto";
-      li.appendChild(j);
-    }
+    ajouter(li, elementJustification(email));
     if (prefixe === "v" && valide) li.appendChild(actionsCourriel(email, base, titre.id));
     return li;
   }
@@ -1320,6 +1334,12 @@
     fin.appendChild(el("span", "statut statut-" + (s || "inconnu"), s ? STATUTS[s] : "Inconnu"));
     if (email.ignore === true) fin.appendChild(el("span", "marque-ignore", "Ignoré"));
     li.appendChild(fin);
+    /* Sous l'objet : confiance, étiquettes et justification, comme dans les blocs. */
+    const complement = el("div", "courriel-complement");
+    ajouter(complement, elementConfiance(email));
+    ajouter(complement, listeEtiquettes(email));
+    ajouter(complement, elementJustification(email));
+    if (complement.firstChild) li.appendChild(complement);
     return li;
   }
 

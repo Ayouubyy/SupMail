@@ -910,6 +910,22 @@ button.lien-objet:hover {
   gap: 0.375rem;
 }
 
+/* Confiance, étiquettes et justification : sous l'objet. */
+.courriel-complement {
+  grid-column: 3 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.625rem;
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+.courriel-complement .justification {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
 @media (max-width: 48rem) {
   .courriel-compact {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -926,7 +942,8 @@ button.lien-objet:hover {
   }
 
   .courriel-compact .lien-objet,
-  .courriel-compact .courriel-etat {
+  .courriel-compact .courriel-etat,
+  .courriel-compact .courriel-complement {
     grid-column: 1 / -1;
   }
 
