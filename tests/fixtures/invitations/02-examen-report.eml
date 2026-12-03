@@ -1,0 +1,63 @@
+Received: from DB9PR02MB1234.eurprd02.prod.outlook.com (2603:10a6:10:1::1) by
+ AM0PR02MB5678.eurprd02.prod.outlook.com with HTTPS; Fri, 4 Dec 2026 10:02:11
+ +0000
+From: =?iso-8859-1?Q?D=E9partement_Signaux_et_Syst=E8mes?= <dep.signaux@supcom.tn>
+To: "etudiants@supcom.tn" <etudiants@supcom.tn>
+Subject: =?utf-8?Q?Mise_=C3=A0_jour_=3A_examen_de_traitement_du_signal_report?=
+ =?utf-8?Q?=C3=A9_au_16_d=C3=A9cembre?=
+Date: Fri, 4 Dec 2026 10:02:05 +0000
+Message-ID: <DB9PR02MB1234B2C3D4E5F6A7B8C9D0E1F2A3@DB9PR02MB1234.eurprd02.prod.outlook.com>
+Content-Language: fr-FR
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+	boundary="_000_DB9PR02MB1234B2C3D4E5F6A7B8C9D0E1F2A3DB9PR02MB1234eurp_"
+
+--_000_DB9PR02MB1234B2C3D4E5F6A7B8C9D0E1F2A3DB9PR02MB1234eurp_
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+L'examen de traitement du signal est reporté au mercredi 16 décembre 2026,
+de 9h à 11h, amphithéâtre A. La convocation reste valable.
+
+Département Signaux et Systèmes
+
+--_000_DB9PR02MB1234B2C3D4E5F6A7B8C9D0E1F2A3DB9PR02MB1234eurp_
+Content-Type: text/calendar; charset="utf-8"; method=REQUEST
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+METHOD:REQUEST
+PRODID:Microsoft Exchange Server 2010
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:W. Central Africa Standard Time
+BEGIN:STANDARD
+DTSTART:16010101T000000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0100
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T000000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0100
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+ORGANIZER;CN=Departement Signaux et Systemes:mailto:dep.signaux@supcom.tn
+DESCRIPTION;LANGUAGE=fr-FR:Examen reporté au 16 décembre.\n
+UID:040000008200E00074C5B7101A82E00800000000D0C1B2A3F4E5DC010000000000000000
+ 10000000AB12CD34EF56AB78CD90EF12AB34CD56
+SUMMARY;LANGUAGE=fr-FR:Examen de traitement du signal
+DTSTART;TZID=W. Central Africa Standard Time:20261216T090000
+DTEND;TZID=W. Central Africa Standard Time:20261216T110000
+DTSTAMP:20261204T100200Z
+STATUS:CONFIRMED
+SEQUENCE:1
+LOCATION;LANGUAGE=fr-FR:Amphithéâtre A
+X-MICROSOFT-CDO-APPT-SEQUENCE:1
+END:VEVENT
+END:VCALENDAR
+
+--_000_DB9PR02MB1234B2C3D4E5F6A7B8C9D0E1F2A3DB9PR02MB1234eurp_--

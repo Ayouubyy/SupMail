@@ -281,6 +281,17 @@ static int analyser_feuille(Analyse *an, const BlocEntetes *h, const ValeurStruc
     p.en_ligne = dispo.valeur_principale != NULL && strcmp(dispo.valeur_principale, "inline") == 0;
     p.donnees = octets;
     p.taille = taille;
+    /* Invitation : méthode annoncée (la macro la tire de la classe du message Outlook ; la ligne
+     * METHOD du fichier peut différer). Gardée en majuscules ASCII, pour ics_analyser. */
+    const char *methode = strcmp(mime, "text/calendar") == 0 ? parametres_trouver(type, "method") : NULL;
+    if (methode != NULL && methode[0] != '\0') {
+        p.methode = arene_strdup(an->a, methode);
+        if (p.methode == NULL)
+            return SM_ERR_MEMOIRE;
+        for (char *c = p.methode; *c != '\0'; c++)
+            if (*c >= 'a' && *c <= 'z')
+                *c = (char)(*c - 'a' + 'A');
+    }
     if (p.nom == NULL || p.type_declare == NULL || (cid != NULL && p.content_id == NULL))
         return SM_ERR_MEMOIRE;
     int code = ajouter_piece(an, &p);

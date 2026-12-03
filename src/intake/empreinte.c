@@ -1,5 +1,8 @@
 /* empreinte.c — empreinte canonique d'un e-mail (voir empreinte.h). */
 #include "intake/empreinte.h"
+#include "agents/ics.h"
+#include "mime/html_texte.h"
+#include "util/arene.h"
 #include "util/erreurs.h"
 #include "util/sha256.h"
 
@@ -121,6 +124,137 @@ int empreinte_calculer(const Email *e, char hex[65])
     sha256_fin(&s, condensat);
     octets_vers_hex(condensat, 32, hex);
     return SM_OK;
+}
+
+/* Comme ajouter_blancs_reduits, sur n octets, l'espace insécable U+00A0 (C2 A0) comptant aussi
+ * comme un blanc : Outlook en met dans le texte qu'il tire du HTML (&nbsp;). */
+static void ajouter_corps_reduit(Sha256 *s, const char *texte, size_t n)
+{
+    int blanc_en_attente = 0, debut = 1;
+    for (size_t i = 0; i < n; i++) {
+        int insecable = texte[i] == '\xC2' && i + 1 < n && texte[i + 1] == '\xA0';
+        if (est_blanc(texte[i]) || insecable) {
+            blanc_en_attente = !debut;
+            if (insecable)
+                i++;
+            continue;
+        }
+        if (blanc_en_attente)
+            sha256_maj(s, " ", 1);
+        sha256_maj(s, &texte[i], 1);
+        blanc_en_attente = 0;
+        debut = 0;
+    }
+}
+
+/* Champs utiles des réunions d'une invitation.ics régénérée par la macro, lus par ics_analyser
+ * (méthode annoncée par le Content-Type comprise) : ce qui changerait dans l'agenda de l'étudiant.
+ * Les octets du fichier ne comptent pas : ils changent d'une capture à l'autre (réponse PARTSTAT,
+ * DTSTAMP, propriétés X-…). *a est créée au besoin. SM_OK ou SM_ERR_MEMOIRE. */
+static int ajouter_invitation(Sha256 *s, Arene **a, const PieceJointe *p)
+{
+    if (*a == NULL && (*a = arene_creer(0)) == NULL)
+        return SM_ERR_MEMOIRE;
+    EvenementIcs *evts = NULL;
+    size_t nb = 0;
+    int code = (p->donnees != NULL && p->taille > 0)
+             ? ics_analyser(*a, p->donnees, p->taille, p->methode, &evts, &nb)
+             : SM_ERR_FORMAT;
+    if (code == SM_ERR_MEMOIRE || code == SM_ERR_ARGUMENT)
+        return SM_ERR_MEMOIRE;
+    char ligne[160];
+    snprintf(ligne, sizeof ligne, "invitation\t%s\t%zu\n",
+             code == SM_OK ? "lue" : code == SM_ERR_LIMITE ? "limite" : "illisible", nb);
+    ajouter(s, ligne);
+    for (size_t i = 0; evts != NULL && i < nb; i++) {
+        const EvenementIcs *x = &evts[i];
+        /* UID, titre et lieu tiennent sur une ligne (ics.h) : chaque champ finit par "\n". */
+        ajouter(s, "uid\t");
+        ajouter(s, x->uid);
+        snprintf(ligne, sizeof ligne, "\n%d\t%lld\t%d\t%d\t%lld\t%lld\t%d\ntitre\t",
+                 x->exception, (long long)x->occurrence, x->sequence, x->annule,
+                 (long long)x->debut, (long long)x->fin, x->journee);
+        ajouter(s, ligne);
+        ajouter(s, x->titre);
+        ajouter(s, "\nlieu\t");
+        ajouter(s, x->lieu);
+        ajouter(s, "\n");
+    }
+    return SM_OK;
+}
+
+int empreinte_contenu(const Email *e, char hex[65])
+{
+    hex[0] = '\0';
+    const PieceJointe **tri = NULL;
+    if (e->nb_pieces > 0) {
+        if (e->nb_pieces > SIZE_MAX / sizeof *tri)
+            return SM_ERR_MEMOIRE;
+        tri = malloc(e->nb_pieces * sizeof *tri);
+        if (tri == NULL)
+            return SM_ERR_MEMOIRE;
+        for (size_t i = 0; i < e->nb_pieces; i++)
+            tri[i] = &e->pieces[i];
+        qsort(tri, e->nb_pieces, sizeof *tri, comparer_pieces);
+    }
+    /* Le HTML devient du texte dans une arène à part : l'e-mail n'est pas modifié. */
+    char *html = NULL;
+    Arene *a = NULL;
+    if (e->html != NULL && e->html[0] != '\0') {
+        a = arene_creer(0);
+        html = a != NULL ? html_vers_texte(a, e->html, strlen(e->html)) : NULL;
+        if (html == NULL) {
+            arene_liberer(a);
+            free(tri);
+            return SM_ERR_MEMOIRE;
+        }
+    }
+
+    Sha256 s;
+    sha256_init(&s);
+    ajouter(&s, "supmail-contenu-v1\n");
+    if (e->texte != NULL)
+        ajouter_corps_reduit(&s, e->texte, strlen(e->texte));
+    ajouter(&s, "\n");
+    if (html != NULL)
+        ajouter_corps_reduit(&s, html, strlen(html));
+    ajouter(&s, "\n");
+    int code = SM_OK;
+    for (size_t i = 0; code == SM_OK && i < e->nb_pieces; i++) {
+        if (invitation_regeneree(tri[i])) {
+            code = ajouter_invitation(&s, &a, tri[i]);
+            continue;
+        }
+        char taille[32];
+        snprintf(taille, sizeof taille, "\t%llu\n", (unsigned long long)tri[i]->taille);
+        ajouter(&s, tri[i]->nom);
+        ajouter(&s, taille);
+        if (tri[i]->taille > 0 && tri[i]->donnees != NULL)
+            sha256_maj(&s, tri[i]->donnees, tri[i]->taille);
+        ajouter(&s, "\n");
+    }
+    arene_liberer(a);
+    free(tri);
+    if (code != SM_OK)
+        return code;
+
+    unsigned char condensat[32];
+    sha256_fin(&s, condensat);
+    octets_vers_hex(condensat, 32, hex);
+    return SM_OK;
+}
+
+void empreinte_variante(const char *empreinte, const char *contenu, char hex[65])
+{
+    Sha256 s;
+    sha256_init(&s);
+    ajouter(&s, "supmail-variante-v1\n");
+    ajouter(&s, empreinte ? empreinte : "");
+    ajouter(&s, "\n");
+    ajouter(&s, contenu ? contenu : "");
+    unsigned char condensat[32];
+    sha256_fin(&s, condensat);
+    octets_vers_hex(condensat, 32, hex);
 }
 
 void empreinte_brute(const unsigned char *donnees, size_t n, char hex[65])

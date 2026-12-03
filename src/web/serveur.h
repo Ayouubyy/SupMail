@@ -72,6 +72,12 @@ int serveur_demarrer(ServeurWeb **s, int port, GestionnaireApi g, void *contexte
  * Accepte NULL. */
 void serveur_poll(ServeurWeb *s, int ms);
 
+/* Fait tourner la boucle d'événements pendant ms millisecondes au moins : serveur_poll rend la
+ * main dès qu'un événement est traité, serveur_attendre recommence jusqu'à l'échéance (la
+ * surveillance garde ainsi une passe par seconde, même quand le navigateur interroge l'API).
+ * Accepte NULL ; ms <= 0 : rien. */
+void serveur_attendre(ServeurWeb *s, int ms);
+
 /* Ferme toutes les connexions et libère le serveur ; accepte NULL. */
 void serveur_arreter(ServeurWeb *s);
 

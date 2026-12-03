@@ -1,0 +1,36 @@
+Received: from mail.supcom.tn (10.0.0.5) by outlook.office365.com; Thu, 03 Dec 2026 10:01:15 +0000
+From: =?UTF-8?Q?Laboratoire_R=C3=A9seaux?= <labo.reseaux@supcom.tn>
+To: etudiants-ing2@supcom.tn
+Subject: =?UTF-8?Q?TP_r=C3=A9seaux_=3A_compte_rendu_n=C2=B03_=C3=A0_rendre_le_18_d?=
+ =?UTF-8?Q?=C3=A9cembre?=
+Date: Thu, 03 Dec 2026 11:01:02 +0100
+Message-ID: <tp-reseaux-cr3-20261203@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_tp_reseaux_cr3"
+
+--=_tp_reseaux_cr3
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Le compte rendu du TP 3 (routage OSPF) est à rendre au plus tard le vendredi
+18 décembre 2026, sur la plateforme, au format PDF. L'échéance est jointe :
+ajoutez-la à votre agenda.
+
+Laboratoire Réseaux
+
+--=_tp_reseaux_cr3
+Content-Type: text/calendar; method=PUBLISH; charset=utf-8; name="tp-reseaux.ics"
+Content-Disposition: attachment; filename="tp-reseaux.ics"
+Content-Transfer-Encoding: base64
+
+QkVHSU46VkNBTEVOREFSDQpWRVJTSU9OOjIuMA0KUFJPRElEOi0vL1N1cENvbS8vTGFib3JhdG9p
+cmUgUmVzZWF1eC8vRlINCk1FVEhPRDpQVUJMSVNIDQpCRUdJTjpWRVZFTlQNClVJRDp0cC1yZXNl
+YXV4LTIwMjYtY3IzQHN1cGNvbS50bg0KRFRTVEFNUDoyMDI2MTIwM1QxMDAwMDBaDQpEVFNUQVJU
+O1ZBTFVFPURBVEU6MjAyNjEyMTgNCkRURU5EO1ZBTFVFPURBVEU6MjAyNjEyMTkNClNVTU1BUlk6
+VFAgcsOpc2VhdXggOiByZW1pc2UgZHUgY29tcHRlIHJlbmR1IG7CsDMNCkRFU0NSSVBUSU9OOkNv
+bXB0ZSByZW5kdSBkdSBUUCAzIChyb3V0YWdlIE9TUEYpIMOgIGTDqXBvc2VyIHN1ciBsYSBwbGF0
+ZWZvcm0NCiBlXCwgYXUgZm9ybWF0IFBERi4NCkxPQ0FUSU9OOlBsYXRlZm9ybWUgTW9vZGxlDQpF
+TkQ6VkVWRU5UDQpFTkQ6VkNBTEVOREFSDQo=
+--=_tp_reseaux_cr3--

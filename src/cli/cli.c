@@ -1,5 +1,7 @@
 /* cli.c — interface en ligne de commande (voir cli.h). */
 #include "cli/cli.h"
+#include "agents/categories.h"
+#include "agents/echeances.h"
 #include "intake/surveillance.h"
 #include "intake/traitement.h"
 #include "mime/avertissements.h"
@@ -14,6 +16,8 @@
 #include "util/temps.h"
 #include "util/terminal.h"
 #include "util/utf8.h"
+#include "web/api.h"
+#include "web/serveur.h"
 
 #include <signal.h>
 #include <stdlib.h>
@@ -21,21 +25,36 @@
 
 #define LISTER_DEFAUT 20
 #define OBJET_POINTS_MAX 50
+#define JUSTIFICATION_POINTS_MAX 100
 
 static const char *const USAGE =
     "Usage : supmail [--donnees DOSSIER] <commande> [arguments]\n"
     "\n"
     "Commandes :\n"
-    "  surveiller [--conserver]   traite le dossier de d\xC3\xA9p\xC3\xB4t toutes les secondes (Ctrl+C pour arr\xC3\xAAter)\n"
+    "  surveiller [--conserver] [--port N] [--sans-web]\n"
+    "                             traite le dossier de d\xC3\xA9p\xC3\xB4t toutes les secondes et sert le tableau de bord\n"
+    "                             sur http://127.0.0.1:N (8080 par d\xC3\xA9" "faut) ; Ctrl+C pour arr\xC3\xAAter\n"
+    "  tableau [--port N]         sert seulement le tableau de bord (Ctrl+C pour arr\xC3\xAAter)\n"
     "  importer <dossier>         copie les fichiers .eml d'un dossier dans le d\xC3\xA9p\xC3\xB4t et les traite\n"
     "  lister [-n N]              affiche les N derniers e-mails enregistr\xC3\xA9s (20 par d\xC3\xA9" "faut)\n"
-    "  afficher <id>              affiche un e-mail enregistr\xC3\xA9, ses pi\xC3\xA8" "ces jointes et ses alertes\n"
+    "  afficher <id>              affiche un e-mail enregistr\xC3\xA9 : classement, pi\xC3\xA8" "ces jointes, alertes,\n"
+    "                             \xC3\xA9v\xC3\xA9nements\n"
     "  analyser <fichier.eml>     analyse un fichier sans rien enregistrer\n"
     "\n"
+    "Port : 1024 \xC3\xA0 65535, ou 0 pour un port libre choisi par le syst\xC3\xA8me.\n"
     "Dossier de donn\xC3\xA9" "es : --donnees, sinon la variable SUPMAIL_DONNEES,\n"
     "sinon %LOCALAPPDATA%\\SupMail (Windows) ou ~/.local/share/supmail (Linux).\n";
 
 static volatile sig_atomic_t arret_demande = 0;
+
+static CliCrochet crochet_boucle = NULL;
+static void      *contexte_crochet = NULL;
+
+void cli_definir_crochet(CliCrochet crochet, void *contexte)
+{
+    crochet_boucle = crochet;
+    contexte_crochet = contexte;
+}
 
 static void sur_ctrl_c(int signal_recu)
 {
@@ -159,9 +178,78 @@ static int prendre_verrou(const char *donnees, const char *titulaire, Verrou **v
 #define MESSAGE_COPIES_EN_ATTENTE \
     " ; les fichiers copi\xC3\xA9s restent dans le d\xC3\xA9p\xC3\xB4t, \xC2\xAB supmail surveiller \xC2\xBB les traitera.\n"
 
+/* ---- Tableau de bord (serveur web) ---- */
+
+/* Port de --port : 0, ou 1024 à 65535 (les ports privilégiés, dont 80, sont refusés). 1 si valide. */
+static int lire_port(const char *s, int *port)
+{
+    size_t n = s != NULL ? strlen(s) : 0;
+    if (n == 0 || n > 5)
+        return 0;
+    long v = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+        v = v * 10 + (s[i] - '0');
+    }
+    if (v != 0 && (v < 1024 || v > 65535))
+        return 0;
+    *port = (int)v;
+    return 1;
+}
+
+#define MESSAGE_PORT_INVALIDE \
+    "Erreur : port invalide : choisissez un port entre 1024 et 65535 (0 : port libre choisi par le " \
+    "syst\xC3\xA8me).\n"
+
+/* Démarre le serveur web avec l'API au-dessus de s. Chaque échec de serveur_demarrer a son
+ * message en français. 0 si démarré (*w), 1 sinon. */
+static int demarrer_web(Stockage *s, int port, ContexteApi *api, ServeurWeb **w, int surveillance,
+                        FILE *sortie, FILE *erreurs)
+{
+    api_contexte_defaut(api, s);
+    int code = serveur_demarrer(w, port, api_gerer, api);
+    if (code == SM_ERR_ES) {
+        fprintf(erreurs, "Erreur : le port %d est d\xC3\xA9j\xC3\xA0 utilis\xC3\xA9 (un autre supmail ?) ou ne "
+                         "peut pas \xC3\xAAtre ouvert : choisissez-en un autre avec --port%s.\n", port,
+                surveillance ? ", ou lancez \xC2\xAB supmail surveiller --sans-web \xC2\xBB" : "");
+        return 1;
+    }
+    if (code == SM_ERR_ARGUMENT) {
+        fprintf(erreurs, "Erreur : le serveur web refuse le port %d : choisissez un port entre 1024 et "
+                         "65535 (jamais 80).\n", port);
+        return 1;
+    }
+    if (code == SM_ERR_MEMOIRE) {
+        fputs("Erreur : m\xC3\xA9moire insuffisante pour d\xC3\xA9marrer le tableau de bord.\n", erreurs);
+        return 1;
+    }
+    if (code != SM_OK) {
+        fprintf(erreurs, "Erreur : impossible de d\xC3\xA9marrer le tableau de bord (%s).\n", sm_code_texte(code));
+        return 1;
+    }
+    fprintf(sortie, "Tableau de bord : http://127.0.0.1:%d/\n", serveur_port(*w));
+    fflush(sortie);
+    return 0;
+}
+
+/* Une tranche d'attente de la boucle : le serveur web tourne (ou on dort), puis le crochet des
+ * tests peut demander l'arrêt. */
+static void attendre_tranche(void *contexte, int ms)
+{
+    ServeurWeb *w = contexte;
+    if (w != NULL)
+        serveur_attendre(w, ms);
+    else
+        pf_dormir_ms((unsigned)ms);
+    if (crochet_boucle != NULL && crochet_boucle(contexte_crochet, w))
+        arret_demande = 1;
+}
+
 /* ---- surveiller ---- */
 
-static int cmd_surveiller(const char *donnees, int conserver, FILE *sortie, FILE *erreurs)
+static int cmd_surveiller(const char *donnees, int conserver, int web, int port, FILE *sortie,
+                          FILE *erreurs)
 {
     if (intake_preparer_dossiers(donnees) != SM_OK) {
         fprintf(erreurs, "Erreur : impossible de pr\xC3\xA9parer le dossier de donn\xC3\xA9" "es %s.\n", donnees);
@@ -191,7 +279,10 @@ static int cmd_surveiller(const char *donnees, int conserver, FILE *sortie, FILE
     }
     Arene *a = arene_creer(0);
     ConfigSecurite cfg;
-    if (charger_securite(s, a, &cfg, erreurs) != 0) {
+    ContexteApi api;
+    ServeurWeb *w = NULL;
+    if (charger_securite(s, a, &cfg, erreurs) != 0
+        || (web && demarrer_web(s, port, &api, &w, 1, sortie, erreurs) != 0)) {
         arene_liberer(a);
         stockage_fermer(s);
         pf_verrou_rendre(v);
@@ -209,13 +300,43 @@ static int cmd_surveiller(const char *donnees, int conserver, FILE *sortie, FILE
     free(depot);
     arret_demande = 0;
     signal(SIGINT, sur_ctrl_c);
-    intake_surveiller(&ctx, &arret_demande);
+    /* Une seule boucle : une passe par seconde, le serveur web entre deux (tranches de 100 ms). */
+    intake_surveiller_avec(&ctx, &arret_demande, attendre_tranche, w);
     signal(SIGINT, SIG_DFL);
+    serveur_arreter(w);
     fputs("Surveillance arr\xC3\xAAt\xC3\xA9" "e.\n", sortie);
     journal_fermer();
     arene_liberer(a);
     stockage_fermer(s);
     pf_verrou_rendre(v);
+    return 0;
+}
+
+/* ---- tableau ---- */
+
+/* Le serveur web seul. Pas de verrou : « surveiller --sans-web » peut traiter le dépôt à côté
+ * (SQLite gère les deux processus). */
+static int cmd_tableau(const char *donnees, int port, FILE *sortie, FILE *erreurs)
+{
+    Stockage *s = NULL;
+    if (ouvrir(donnees, &s, erreurs) != 0)
+        return 1;
+    ContexteApi api;
+    ServeurWeb *w = NULL;
+    if (demarrer_web(s, port, &api, &w, 0, sortie, erreurs) != 0) {
+        stockage_fermer(s);
+        return 1;
+    }
+    fputs("Ctrl+C pour arr\xC3\xAAter.\n", sortie);
+    fflush(sortie);
+    arret_demande = 0;
+    signal(SIGINT, sur_ctrl_c);
+    while (!arret_demande)
+        attendre_tranche(w, 100);
+    signal(SIGINT, SIG_DFL);
+    serveur_arreter(w);
+    fputs("Tableau de bord arr\xC3\xAAt\xC3\xA9.\n", sortie);
+    stockage_fermer(s);
     return 0;
 }
 
@@ -329,6 +450,16 @@ static const char *ecran(Arene *a, const char *s, unsigned options)
     return t != NULL ? t : "?";
 }
 
+/* Confiance en pour cent, arrondie (0,72 → 72). */
+static int pour_cent(double confiance)
+{
+    if (!(confiance > 0))
+        return 0;
+    if (confiance >= 1)
+        return 100;
+    return (int)(confiance * 100 + 0.5);
+}
+
 static int cmd_lister(const char *donnees, int n, FILE *sortie, FILE *erreurs)
 {
     Stockage *s = NULL;
@@ -348,9 +479,25 @@ static int cmd_lister(const char *donnees, int n, FILE *sortie, FILE *erreurs)
         temps_local_court(r[i].date_reception, date);
         const char *objet = ecran(a, r[i].objet, 0);
         size_t lg = utf8_couper(objet, OBJET_POINTS_MAX);
-        fprintf(sortie, "#%lld  %s  %s  %.*s  [%s]  PJ:%d%s\n", (long long)r[i].id, date,
+        const FicheClassification *c = &r[i].classification;
+        char classement[64];
+        if (c->presente)
+            snprintf(classement, sizeof classement, "%s (%d %%)", categorie_libelle(c->categorie),
+                     pour_cent(c->confiance));
+        else
+            snprintf(classement, sizeof classement, "non class\xC3\xA9");
+        char evenements[48] = "";
+        if (r[i].nb_evenements > 0)
+            snprintf(evenements, sizeof evenements, "  %zu \xC3\xA9v\xC3\xA9nement(s)", r[i].nb_evenements);
+        fprintf(sortie, "#%lld  %s  %s  %.*s  [%s]  PJ:%d%s  %s%s%s\n", (long long)r[i].id, date,
                 r[i].expediteur[0] ? ecran(a, r[i].expediteur, 0) : "(inconnu)", (int)lg, objet,
-                ecran(a, r[i].statut, 0), r[i].nb_pieces, r[i].suspect ? "  SUSPECT" : "");
+                ecran(a, r[i].statut, 0), r[i].nb_pieces, r[i].suspect ? "  SUSPECT" : "", classement,
+                evenements, r[i].ignore ? "  ignor\xC3\xA9" : "");
+        /* Justification de l'agent a (elle peut citer l'expéditeur ou un mot de l'objet). */
+        if (c->presente && c->justification != NULL && c->justification[0] != '\0') {
+            const char *j = ecran(a, c->justification, 0);
+            fprintf(sortie, "      %.*s\n", (int)utf8_couper(j, JUSTIFICATION_POINTS_MAX), j);
+        }
     }
     arene_liberer(a);
     stockage_fermer(s);
@@ -365,6 +512,60 @@ static void date_ou_inconnue(int64_t utc, char sortie[17])
         strcpy(sortie, "inconnue");
     else
         temps_local_court(utc, sortie);
+}
+
+/* Classement : catégorie, confiance et source, étiquettes, justification. */
+static void afficher_classement(Arene *a, const FicheEmail *f, FILE *sortie)
+{
+    const FicheClassification *c = &f->classification;
+    if (!c->presente) {
+        fputs("Cat\xC3\xA9gorie : non class\xC3\xA9\n", sortie);
+    } else {
+        fprintf(sortie, "Cat\xC3\xA9gorie : %s (confiance %d %%, source : %s)\n", categorie_libelle(c->categorie),
+                pour_cent(c->confiance), c->source[0] ? ecran(a, c->source, 0) : "regle");
+        if (c->nb_etiquettes > 0) {
+            fputs("\xC3\x89tiquettes : ", sortie);
+            for (int i = 0; i < c->nb_etiquettes && i < CLASSIFICATION_ETIQUETTES_MAX; i++)
+                fprintf(sortie, "%s%s", i > 0 ? ", " : "", ecran(a, c->etiquettes[i], 0));
+            fputc('\n', sortie);
+        }
+        if (c->justification[0] != '\0')
+            fprintf(sortie, "Justification : %s\n", ecran(a, c->justification, 0));
+    }
+    if (f->ignore)
+        fputs("Ignor\xC3\xA9 : oui\n", sortie);
+}
+
+/* Événements (annulés compris), dates à l'heure locale, priorité recalculée maintenant. */
+static void afficher_evenements(Arene *a, const FicheEmail *f, FILE *sortie)
+{
+    fputs("\xC3\x89v\xC3\xA9nements :\n", sortie);
+    if (f->nb_evenements == 0)
+        fputs("  (aucun)\n", sortie);
+    int64_t maintenant = pf_maintenant();
+    for (size_t i = 0; i < f->nb_evenements; i++) {
+        const FicheEvenement *e = &f->evenements[i];
+        char debut[17], fin[17], quand[48];
+        temps_local_court(e->debut, debut);
+        if (e->journee) {
+            snprintf(quand, sizeof quand, "%.10s (journ\xC3\xA9" "e)", debut);
+        } else if (e->fin > e->debut) {
+            temps_local_court(e->fin, fin);
+            /* Même jour : seulement l'heure de fin. */
+            snprintf(quand, sizeof quand, "%s \xE2\x86\x92 %s", debut,
+                     strncmp(debut, fin, 10) == 0 ? fin + 11 : fin);
+        } else {
+            snprintf(quand, sizeof quand, "%s", debut);
+        }
+        Priorite p = echeance_priorite(e->type, e->debut, e->fin, maintenant);
+        /* Retenu : événement d'un e-mail SUSPECT (ou d'une copie au contenu différent), inactif
+         * tant que l'étudiant ne l'a pas vérifié. */
+        const char *etat = e->retenu ? "  [retenu : \xC3\xA0 v\xC3\xA9rifier]"
+                         : e->annule ? "  [annul\xC3\xA9]" : "";
+        fprintf(sortie, "  - %s  %s  (%s, priorit\xC3\xA9 %s)%s%s%s\n", quand, ecran(a, e->titre, 0),
+                evenement_type_nom(e->type), priorite_nom(p), e->lieu[0] ? "  " : "",
+                e->lieu[0] ? ecran(a, e->lieu, 0) : "", etat);
+    }
 }
 
 static int cmd_afficher(const char *donnees, long long id, FILE *sortie, FILE *erreurs)
@@ -405,6 +606,7 @@ static int cmd_afficher(const char *donnees, long long id, FILE *sortie, FILE *e
     fprintf(sortie, "Re\xC3\xA7u le : %s\n", recu);
     fprintf(sortie, "Statut : %s\n", ecran(a, f->statut, 0));
     fprintf(sortie, "Suspect : %s\n", f->suspect ? "oui" : "non");
+    afficher_classement(a, f, sortie);
     fprintf(sortie, "Avertissements : %s\n", av.donnees);
     fputs("Pi\xC3\xA8" "ces jointes :\n", sortie);
     if (f->nb_pieces == 0)
@@ -426,6 +628,7 @@ static int cmd_afficher(const char *donnees, long long id, FILE *sortie, FILE *e
         fprintf(sortie, "  - %s/%s (%s) %s\n", ecran(a, f->alertes[i].couche, 0),
                 ecran(a, f->alertes[i].regle, 0), ecran(a, f->alertes[i].gravite, 0),
                 ecran(a, f->alertes[i].detail, 0));
+    afficher_evenements(a, f, sortie);
     fprintf(sortie, "Extrait :\n%s\n", ecran(a, f->extrait, TERMINAL_LIGNES));
     chaine_liberer(&av);
     arene_liberer(a);
@@ -501,6 +704,39 @@ static int cmd_analyser(const char *fichier, FILE *sortie, FILE *erreurs)
     return 0;
 }
 
+/* Options de « surveiller » (surveiller = 1) et de « tableau ». */
+typedef struct {
+    int conserver, sans_web, port, port_donne;
+} OptionsBoucle;
+
+/* Lit argv[i..] ; 0 si tout est valide, sinon le code de sortie (2), message déjà écrit. */
+static int lire_options_boucle(int argc, char **argv, int i, int surveiller, OptionsBoucle *o, FILE *erreurs)
+{
+    memset(o, 0, sizeof *o);
+    o->port = SERVEUR_PORT_DEFAUT;
+    for (; i < argc; i++) {
+        if (surveiller && strcmp(argv[i], "--conserver") == 0) {
+            o->conserver = 1;
+        } else if (surveiller && strcmp(argv[i], "--sans-web") == 0) {
+            o->sans_web = 1;
+        } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            if (!lire_port(argv[++i], &o->port)) {
+                fputs(MESSAGE_PORT_INVALIDE, erreurs);
+                return 2;
+            }
+            o->port_donne = 1;
+        } else {
+            return usage(erreurs);
+        }
+    }
+    if (o->sans_web && o->port_donne) {
+        fputs("Erreur : --port et --sans-web ne vont pas ensemble (sans tableau de bord, pas de port).\n",
+              erreurs);
+        return 2;
+    }
+    return 0;
+}
+
 int cli_executer(int argc, char **argv, FILE *sortie, FILE *erreurs)
 {
     const char *option_donnees = NULL;
@@ -524,16 +760,15 @@ int cli_executer(int argc, char **argv, FILE *sortie, FILE *erreurs)
         fputs("Erreur : dossier de donn\xC3\xA9" "es inconnu (utilisez --donnees).\n", erreurs);
         return 1;
     }
+    OptionsBoucle o;
     if (strcmp(commande, "surveiller") == 0) {
-        int conserver = 0;
-        resultat = 0;
-        for (; i < argc; i++) {
-            if (strcmp(argv[i], "--conserver") == 0)
-                conserver = 1;
-            else
-                resultat = 2;
-        }
-        resultat = resultat ? usage(erreurs) : cmd_surveiller(donnees, conserver, sortie, erreurs);
+        resultat = lire_options_boucle(argc, argv, i, 1, &o, erreurs);
+        if (resultat == 0)
+            resultat = cmd_surveiller(donnees, o.conserver, !o.sans_web, o.port, sortie, erreurs);
+    } else if (strcmp(commande, "tableau") == 0) {
+        resultat = lire_options_boucle(argc, argv, i, 0, &o, erreurs);
+        if (resultat == 0)
+            resultat = cmd_tableau(donnees, o.port, sortie, erreurs);
     } else if (strcmp(commande, "importer") == 0) {
         resultat = i + 1 == argc ? cmd_importer(donnees, argv[i], sortie, erreurs) : usage(erreurs);
     } else if (strcmp(commande, "lister") == 0) {

@@ -1,4 +1,4 @@
-# SupMail — trieur intelligent d'e-mails Outlook (phase 1 : fondations)
+# SupMail — trieur intelligent d'e-mails Outlook
 
 SupMail trie localement les e-mails Outlook d'un étudiant de SUP'COM, en C, sans connexion réseau
 ni mot de passe. Le cahier des charges complet est dans [docs/cahier-des-charges.pdf](docs/cahier-des-charges.pdf).
@@ -14,7 +14,12 @@ ni mot de passe. Le cahier des charges complet est dans [docs/cahier-des-charges
 **Phase 2** (semaines 3–4) : chaque e-mail passe par les couches de sécurité du §7 avant d'être
 enregistré (voir [Sécurité](#sécurité)).
 
-Le classement, l'IA locale, le calendrier et le tableau de bord arrivent dans les phases suivantes.
+**Phase 3** (version minimale) : chaque e-mail reçoit une catégorie (règles et mots-clés, sans IA
+pour l'instant), ses invitations `.ics` deviennent des événements avec une priorité, et un tableau
+de bord local, sur `http://127.0.0.1:8080`, montre et laisse corriger le tout (voir
+[Tableau de bord](#tableau-de-bord)).
+
+L'IA locale et le calendrier complet arrivent dans les phases suivantes.
 
 ## Installation (Windows)
 
@@ -62,11 +67,17 @@ supmail [--donnees DOSSIER] <commande> [arguments]
 
 | Commande | Rôle |
 |---|---|
-| `surveiller [--conserver]` | Traite le dossier de dépôt toutes les secondes, jusqu'à Ctrl+C. `--conserver` range les fichiers traités dans `traites/` au lieu de les supprimer (utile pendant le développement). |
+| `surveiller [--conserver] [--port N] [--sans-web]` | Traite le dossier de dépôt toutes les secondes et sert le tableau de bord sur `http://127.0.0.1:N` (8080 par défaut) dans la même boucle, jusqu'à Ctrl+C. `--sans-web` : sans tableau de bord. `--conserver` range les fichiers traités dans `traites/` au lieu de les supprimer (utile pendant le développement). |
+| `tableau [--port N]` | Sert le tableau de bord seul, sans traiter le dépôt, jusqu'à Ctrl+C. Il peut tourner à côté d'un `surveiller --sans-web`. |
 | `importer <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite. Les fichiers d'origine ne sont pas modifiés. Chaque copie commence par la ligne `X-SupMail-Origine: import` : les en-têtes `X-SupMail-*` d'un fichier importé ne sont pas crus (seule la macro les écrit), et leur présence est signalée (`AV_X_SUPMAIL_IGNORES`). |
-| `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut), avec leur statut ; `SUSPECT` en fin de ligne marque un e-mail signalé par le pare-feu. |
-| `afficher <id>` | Affiche un e-mail enregistré : statut, drapeau suspect, pièces jointes (verdict, type réel, raison) et alertes. |
+| `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut) : statut, pièces jointes, `SUSPECT` pour un e-mail signalé par le pare-feu, catégorie et confiance (ou « non classé »), nombre d'événements, `ignoré` ; la justification du classement suit sur une ligne en retrait. |
+| `afficher <id>` | Affiche un e-mail enregistré : statut, drapeau suspect, catégorie (confiance, source : `regle`, `ia` ou `utilisateur`), étiquettes, justification, événements (date, type, priorité, lieu, annulé ou retenu), pièces jointes (verdict, type réel, raison) et alertes. |
 | `analyser <fichier.eml>` | Analyse un fichier sans rien enregistrer (pratique pour comprendre la structure MIME). |
+
+**Port.** De 1024 à 65535 ; `--port 0` laisse le système choisir un port libre (l'adresse est
+affichée). Les ports privilégiés, dont 80, sont refusés (code 2). Un port déjà pris (un autre
+`supmail` ?) donne un message en français et le code 1 : choisir un autre port, ou
+`surveiller --sans-web`. Ctrl+C ferme le serveur, la base et le verrou avant de quitter.
 
 Exemple :
 
@@ -74,6 +85,7 @@ Exemple :
 build/supmail.exe importer tests/fixtures
 build/supmail.exe lister
 build/supmail.exe afficher 4
+build/supmail.exe surveiller            # puis ouvrir http://127.0.0.1:8080/
 ```
 
 ### Où sont les données ?
@@ -96,6 +108,81 @@ rarement, puis immédiatement au redémarrage.
 
 Une base créée par la phase 1 est mise à jour à la première ouverture. Ses extraits, qui n'étaient
 ni nettoyés ni masqués, sont alors vidés (le reste de chaque e-mail est gardé, statut compris).
+Les e-mails enregistrés avant la phase 3 restent « non classés » : ils n'ont ni catégorie ni
+événement.
+
+## Tableau de bord
+
+`surveiller` (ou `tableau`) sert une page locale, sans aucune ressource extérieure :
+
+- **À faire** : examens et devoirs non annulés des 7 prochains jours, triés par priorité puis par
+  date ;
+- **Nouveautés** : e-mails arrivés depuis la dernière visite notée par la page, par catégorie ;
+- **À vérifier** et **Quarantaine** : les 50 plus récents de chaque, avec les alertes pour la
+  quarantaine ;
+- la liste de tous les e-mails, filtrée par statut et par catégorie, 50 par page, et la fiche d'un
+  e-mail (extrait masqué, pièces jointes, alertes, événements).
+
+Sur une fiche, l'étudiant peut **changer la catégorie** (la correction est gardée, source
+`utilisateur`), **confirmer** un e-mail à vérifier, l'**ignorer**, ou **supprimer un événement**
+détecté à tort (il reste annulé tant qu'aucune mise à jour de l'invitation n'arrive). Changer la catégorie,
+confirmer et ignorer passent l'e-mail en `traite`, sauf un e-mail en quarantaine, qui y reste : le
+tableau de bord ne sort rien de quarantaine (confirmer ou ignorer un e-mail en quarantaine le
+laisse en quarantaine).
+
+**Classement.** Dix catégories : COURS, DEVOIR, EXAMEN, ADMINISTRATION, CLUB, ÉVÉNEMENT,
+OPPORTUNITÉ, PERSONNEL, PUBLICITÉ et SUSPECT, plus INCONNU quand rien ne reconnaît l'e-mail. Les
+mots-clés de chaque catégorie (sans accents ni casse, mots entiers) sont dans le programme ; les
+règles d'expéditeur, de domaine et de nom sont dans la table `regles` de la base, qui reçoit à sa
+création `scolarite@supcom.tn` → ADMINISTRATION, le domaine `supcom.tn` et les noms des clubs
+(GDG, ENACTUS, IEEE…) → CLUB. Le classement lit l'objet et le texte nettoyés par le pare-feu,
+jamais le corps brut. Un e-mail SUSPECT est classé SUSPECT et rien d'autre.
+Statut final, du plus grave au moins grave :
+
+- `quarantaine` : une couche de sécurité l'a décidé ;
+- `a_verifier` : alerte moyenne, e-mail SUSPECT, ou confiance du classement sous 0,6 ;
+- `traite` : tout le reste.
+
+Un club qui écrit depuis une adresse gmail.com avec « SUP'COM » dans son nom affiché déclenche
+l'alerte `faux_nom` : il arrive SUSPECT dans « À vérifier », et l'étudiant le reclasse en CLUB.
+
+**Agenda.** Chaque partie `text/calendar` et chaque pièce `.ics` devient un événement (titre,
+début, fin, journée entière, lieu, type examen / devoir / atelier / autre). Fuseaux d'Outlook
+(VTIMEZONE), heures UTC, dates seules et lignes pliées sont compris ; une heure sans fuseau est à
+l'heure de Tunis. Une mise à jour (même UID, SEQUENCE plus grande) remplace l'ancienne date ; une
+annulation (`METHOD:CANCEL`, `STATUS:CANCELLED`) annule l'événement. Les deux ne valent que si
+elles viennent du même expéditeur que l'invitation. Un e-mail en quarantaine n'ajoute et n'annule
+aucun événement. Les événements d'un e-mail SUSPECT (ou d'une copie au contenu différent, voir
+« Doublons ») sont **retenus** : gardés sur sa fiche, inactifs (`afficher` : « retenu : à
+vérifier »), hors de « À faire », sans rien remplacer, et ses annulations sont ignorées. Une
+fausse convocation n'arrive donc pas dans « À faire » et n'efface ni ne déplace un vrai examen.
+Quand l'étudiant sort l'e-mail de SUSPECT (ou confirme la copie), ses événements retenus
+deviennent actifs, comme s'ils arrivaient à ce moment ; quand il classe un e-mail SUSPECT, ses
+événements actifs sont retenus. La priorité est recalculée à chaque affichage :
+
+| Type | Haute | Normale | Basse |
+|---|---|---|---|
+| examen | dans 3 jours au plus | dans 14 jours au plus | plus tard, ou terminé |
+| devoir | dans 3 jours au plus | dans 7 jours au plus | plus tard, ou terminé |
+| atelier, autre | — | dans 2 jours au plus | plus tard, ou terminé |
+
+**Doublons.** Un e-mail qui a le même Message-ID et la même empreinte (date, expéditeur, objet,
+noms et tailles des pièces) qu'un e-mail enregistré est un doublon si son contenu est aussi le
+même : texte, HTML, octets des pièces jointes et, pour l'`invitation.ics` que la macro régénère à
+chaque capture, les champs de chaque réunion (UID, occurrence, SEQUENCE, annulation, début, fin,
+titre, lieu ; pas les octets du fichier, qui changent quand l'étudiant répond). Si le contenu
+diffère, il est gardé à part, analysé entièrement, et reçoit l'alerte `porte/doublon_different`
+(moyenne) : il arrive dans « À vérifier », et ses événements sont retenus jusqu'à ce que
+l'étudiant le confirme.
+
+**Sécurité du tableau de bord** (`src/web/serveur.h`) : écoute sur 127.0.0.1 seulement ; en-tête
+Host vérifié (contre le « DNS rebinding ») ; jeton aléatoire par démarrage, écrit dans la page et
+exigé sur toute requête `/api/`, GET compris ; Origin vérifié ; en-têtes Content-Security-Policy,
+`nosniff`, `no-referrer`, `no-store` ; tailles limitées. L'API refuse un corps de plus de 4 Kio et
+tout JSON mal formé. Les requêtes SQL sont préparées, jamais assemblées avec du texte reçu.
+
+L'API JSON (`src/web/api.h`) est décrite dans
+[docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md).
 
 ## Sécurité
 
@@ -114,7 +201,8 @@ La gravité la plus haute décide du statut :
 
 - **haute** : l'e-mail est enregistré avec le statut `quarantaine` ;
 - **moyenne** : statut `a_verifier` ;
-- **basse** : information seule, statut `recu`.
+- **basse** : information seule ; le classement décide (`traite`, ou `a_verifier` si la confiance
+  est faible, voir [Tableau de bord](#tableau-de-bord)).
 
 Le drapeau **SUSPECT** est posé par une alerte moyenne ou haute des pièces jointes ou de
 l'expéditeur, par une formule d'injection, ou par des caractères « tag » (U+E0000…) ou des forçages
@@ -160,12 +248,15 @@ src/mime/     en-têtes, RFC 2047/2231, base64, quoted-printable, jeux de caract
 src/intake/   empreinte, traitement d'un fichier, copie en quarantaine, surveillance du dépôt, import
 src/security/ couches de sécurité : porte, pièces jointes et ZIP, extraction, expéditeur, masquage
 src/storage/  interface de stockage et implémentation SQLite
+src/agents/   catégories, règles de classement, invitations .ics, priorités, orchestrateur
+src/web/      serveur web local (mongoose) et API JSON du tableau de bord
 src/cli/      commandes
 tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), conteneur Linux
 docs/         cahier des charges, conception, plan
 ```
 
-Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md).
+Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md) ;
+phase 3 : [docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md).
 
 ## Licence
 

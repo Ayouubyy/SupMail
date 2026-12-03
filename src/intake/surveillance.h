@@ -49,6 +49,12 @@ int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats);
  * pour que l'arrêt soit vu aussi entre deux fichiers d'une passe. */
 int intake_surveiller(ContexteIntake *ctx, volatile sig_atomic_t *arret);
 
+/* Comme intake_surveiller, mais chaque tranche d'attente de 100 ms entre deux passes (dix par
+ * seconde) est confiée à attendre(contexte, 100) : « surveiller » y fait tourner le serveur web
+ * (serveur_poll). attendre peut poser *arret. NULL : pf_dormir_ms. */
+int intake_surveiller_avec(ContexteIntake *ctx, volatile sig_atomic_t *arret,
+                           void (*attendre)(void *contexte, int ms), void *contexte);
+
 /* "AAAAMMJJ-HHMMSS-xxxxxxxx.eml" (heure UTC, 8 chiffres hexadécimaux minuscules). */
 void intake_nom_neuf(int64_t utc, uint32_t alea, char nom[32]);
 

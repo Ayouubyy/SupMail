@@ -11,6 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "agents/categories.h"
+#include "agents/echeances.h"
+#include "agents/regles.h"
 #include "mime/email.h"
 #include "security/pieces.h"
 #include "util/arene.h"
@@ -23,6 +26,30 @@ typedef struct {
     const char *gravite;   /* "basse" | "moyenne" | "haute" */
     const char *detail;    /* jamais de donnée personnelle */
 } Alerte;
+
+/* Événement à enregistrer avec un e-mail (§9 evenements, schéma v3). */
+typedef struct {
+    const char   *uid;        /* UID du .ics ; NULL ou "" : sans UID */
+    const char   *titre;      /* NULL : "" */
+    const char   *lieu;       /* NULL ou "" : sans lieu */
+    int64_t       debut;      /* secondes UTC */
+    int64_t       fin;        /* secondes UTC, exclue ; fin <= debut : sans fin (NULL en base) */
+    int           journee;    /* 1 : journée entière */
+    TypeEvenement type;
+    Priorite      priorite;   /* calculée à la réception (echeances.h) */
+    const char   *source;     /* "ics" | "texte" | "utilisateur" */
+    int           sequence;   /* SEQUENCE du .ics (0 sinon) */
+    int           exception;  /* 1 : une occurrence d'une série (RECURRENCE-ID du .ics) */
+    int64_t       occurrence; /* si exception : instant de l'occurrence visée, secondes UTC */
+} EnregistrementEvenement;
+
+/* Annulation portée par un e-mail (METHOD:CANCEL, STATUS:CANCELLED…). */
+typedef struct {
+    const char *uid;          /* NULL ou "" : ignorée */
+    int         exception;    /* 0 : tout l'événement (une série avec ses exceptions) ;
+                                 1 : la seule occurrence « occurrence » de la série */
+    int64_t     occurrence;
+} AnnulationEvenement;
 
 /* Ce qu'on enregistre pour un e-mail (préparé par l'intake). */
 typedef struct {
@@ -42,9 +69,51 @@ typedef struct {
     size_t             nb_pieces;
     const VerdictPiece *verdicts;        /* nb_pieces verdicts, dans l'ordre de pieces ; NULL :
                                             toutes les pièces restent « non_analyse » */
+    /* Schéma v3 (phase 3). Tous facultatifs : un champ à zéro ou NULL n'écrit rien. */
+    const char        *empreinte_contenu; /* empreinte_contenu (empreinte.h) ; NULL : inconnue */
+    const char        *objet_masque;     /* objet nettoyé et masqué (§7.5), pour les exemples de
+                                            l'IA (F17) ; NULL : "" */
+    const Classification *classification; /* NULL : e-mail non classé */
+    const char        *source_classification; /* "regle" | "ia" | "utilisateur" ; NULL : "regle" */
+    const EnregistrementEvenement *evenements;
+    size_t             nb_evenements;
+    const AnnulationEvenement *annulations; /* annulations portées par cet e-mail */
+    size_t             nb_annulations;
+    int                evenements_retenus; /* 1 : événements retenus (voir stockage_enregistrer) */
+    const int64_t     *regles_utilisees; /* regles.id dont utilisations augmente de 1 */
+    size_t             nb_regles_utilisees;
 } EnregistrementEmail;
 
-/* Une ligne de « supmail lister ». */
+/* Classification lue dans la base. */
+typedef struct {
+    int       presente;      /* 0 : e-mail jamais classé (enregistré avant la v3, ou illisible) */
+    Categorie categorie;
+    char     *etiquettes[CLASSIFICATION_ETIQUETTES_MAX];
+    int       nb_etiquettes;
+    double    confiance;
+    char     *justification; /* "" si absente */
+    char     *source;        /* "regle" | "ia" | "utilisateur" ("" si absente) */
+    int64_t   maj_le;
+} FicheClassification;
+
+/* Événement lu dans la base. Les textes absents valent "". */
+typedef struct {
+    int64_t       id, email_id;
+    char         *uid, *titre, *lieu;
+    int64_t       debut;
+    int64_t       fin;          /* 0 : sans fin */
+    int           journee;
+    TypeEvenement type;
+    Priorite      priorite;     /* calculée à l'enregistrement (echeance_priorite la recalcule) */
+    char         *source;
+    int           sequence;
+    int           annule;
+    int           retenu;       /* 1 : retenu, inactif, en attente de l'étudiant (annule vaut 1) */
+    int           exception;    /* 1 : une occurrence d'une série (RECURRENCE-ID) */
+    int64_t       occurrence;   /* instant de l'occurrence visée (0 sans exception) */
+} FicheEvenement;
+
+/* Une ligne de « supmail lister » ou des listes du tableau de bord. */
 typedef struct {
     int64_t id;
     int64_t date_reception;
@@ -53,6 +122,10 @@ typedef struct {
     char   *statut;
     int     nb_pieces;
     int     suspect;
+    char   *expediteur_nom;
+    int     ignore;                      /* « Ignorer » (F14) */
+    size_t  nb_evenements;               /* événements non annulés */
+    FicheClassification classification;
 } ResumeEmail;
 
 typedef struct {
@@ -82,6 +155,10 @@ typedef struct {
     size_t       nb_pieces;
     FicheAlerte *alertes;
     size_t       nb_alertes;
+    int          ignore;
+    FicheClassification classification;
+    FicheEvenement *evenements;          /* annulés compris, par date de début */
+    size_t       nb_evenements;
 } FicheEmail;
 
 /* Ouvre la base, la crée au besoin et applique les étapes de schéma qui manquent (migrations.h),
@@ -95,13 +172,69 @@ void stockage_definir_delai_attente(Stockage *s, int ms);
 
 int stockage_existe(Stockage *s, const char *message_id, const char *empreinte, int *existe);
 
-/* Enregistre l'e-mail, ses pièces jointes et ses alertes en une seule transaction.
- * SM_ERR_DOUBLON si (message_id, empreinte) existe déjà ; SM_ERR_BD sinon (rien n'est écrit). */
+/* Empreinte du contenu (empreinte_contenu) enregistrée pour (message_id, empreinte), copiée dans
+ * hex, et identifiant de la ligne dans *id (id peut être NULL ; 0 si la ligne n'existe pas).
+ * SM_OK ; SM_ERR_INTROUVABLE si l'e-mail n'existe pas ou n'a pas d'empreinte de contenu
+ * (enregistré avant la v3) : hex vaut alors "" ; SM_ERR_BD. */
+int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *empreinte,
+                               char hex[65], int64_t *id);
+
+/*
+ * Enregistre en une seule transaction l'e-mail, ses pièces jointes, ses alertes et (v3) sa
+ * classification, ses événements, les annulations qu'il porte et l'usage des règles.
+ *   - Clé d'un événement « ics » : (UID, exception, occurrence). La série et chacune de ses
+ *     exceptions (RECURRENCE-ID) sont des événements distincts. Une clé avec UID non vide
+ *     n'apparaît qu'une fois par e-mail (le premier est gardé).
+ *   - Annulation : les événements « ics » non annulés (ou retenus) de ce UID, venus d'un autre
+ *     e-mail du MÊME expéditeur (adresse, casse ignorée), passent à annule = 1 : tous (la série et ses
+ *     exceptions) pour une annulation sans exception, ceux de la même occurrence seulement pour
+ *     l'annulation d'une occurrence (la série reste). Un e-mail sans adresse n'annule rien. Un
+ *     tiers qui connaîtrait l'UID ne peut donc pas effacer un examen.
+ *   - Mise à jour : un événement « ics » avec UID remplace (annule = 1) les événements « ics » de
+ *     même clé venus d'autres e-mails du même expéditeur et dont la SEQUENCE n'est pas plus
+ *     grande ; s'il en existe un de SEQUENCE plus grande, c'est le nouveau qui est enregistré
+ *     annulé. Une exception ne remplace donc jamais la série, ni la série une exception.
+ *   - Événements retenus (revue p3-core) : si e->evenements_retenus, e->suspect ou une
+ *     classification SUSPECT, les événements sont enregistrés inactifs (annule = 1, retenu = 1),
+ *     ne remplacent rien, et les annulations de e ne sont ni appliquées ni gardées. Une version
+ *     retenue n'est jamais « plus récente » pour une mise à jour ; une vraie mise à jour ou
+ *     annulation du même expéditeur qui la vise la rend définitivement inactive (retenu = 0).
+ *     stockage_corriger_categorie et stockage_confirmer les rendent actifs.
+ *   - Statut et catégorie : ceux de e, tels quels (l'orchestrateur les décide).
+ * SM_ERR_DOUBLON si (message_id, empreinte) existe déjà ; SM_ERR_ARGUMENT (catégorie, type,
+ * priorité ou source invalide) ; SM_ERR_BD sinon. En cas d'échec, rien n'est écrit.
+ */
 int stockage_enregistrer(Stockage *s, const EnregistrementEmail *e, const Alerte *alertes,
                          size_t nb_alertes, int64_t *id);
 
 /* Les n derniers e-mails (le plus récent d'abord), alloués dans l'arène. */
 int stockage_lister(Stockage *s, int n, Arene *a, ResumeEmail **res, size_t *nb);
+
+/* Recherche pour le tableau de bord : e-mails filtrés, le plus récent (plus grand id) d'abord. */
+typedef struct {
+    const char *statut;      /* NULL : tous ; sinon "recu", "traite", "a_verifier", "quarantaine" */
+    int         categorie;   /* -1 : toutes ; CAT_INCONNU : INCONNU ou jamais classé */
+    int64_t     decalage;    /* lignes sautées (>= 0) */
+    int         limite;      /* lignes rendues au plus (1 à 1000) */
+} FiltreEmails;
+
+/* *total (s'il n'est pas NULL) reçoit le nombre de lignes qui passent le filtre.
+ * SM_ERR_ARGUMENT pour un filtre invalide (statut inconnu, limite hors bornes…). */
+int stockage_chercher(Stockage *s, const FiltreEmails *f, Arene *a, ResumeEmail **res, size_t *nb,
+                      int64_t *total);
+
+/* Nombre d'e-mails reçus (date_reception) strictement après depuis, par catégorie ; un e-mail
+ * jamais classé compte pour INCONNU. comptes est indexé par Categorie. */
+int stockage_compter_categories(Stockage *s, int64_t depuis, int64_t comptes[CAT_NB]);
+
+/* Événements d'examen et de devoir non annulés, pas encore terminés à maintenant (comme
+ * echeance_priorite : fin exclue ; sans fin, terminé après son début), et qui commencent au plus
+ * tard à horizon (en cours compris). Triés par début ; au plus 500. */
+int stockage_evenements_a_venir(Stockage *s, int64_t maintenant, int64_t horizon, Arene *a,
+                                FicheEvenement **evts, size_t *nb);
+
+/* Alertes d'un e-mail, dans l'ordre d'enregistrement. */
+int stockage_alertes_email(Stockage *s, int64_t id, Arene *a, FicheAlerte **alertes, size_t *nb);
 
 /* Fiche complète, allouée dans l'arène. SM_ERR_INTROUVABLE si l'identifiant n'existe pas. */
 int stockage_obtenir(Stockage *s, int64_t id, Arene *a, FicheEmail **fiche);
@@ -116,10 +249,89 @@ int stockage_ajouter_alerte(Stockage *s, const Alerte *al);
  *   domaines_confiance : supcom.tn
  *   noms_proteges      : SUP'COM, Scolarité, Scolarité SUP'COM, Direction SUP'COM,
  *                        Administration SUP'COM
+ * Écrit par le tableau de bord (phase 3) :
+ *   derniere_visite    : secondes UTC de la dernière visite (POST /api/visite)
  * stockage_lire_reglage : *valeur allouée dans l'arène ; SM_ERR_INTROUVABLE (et *valeur = NULL)
  * si la clé n'existe pas. stockage_ecrire_reglage crée ou remplace la valeur.
  */
 int stockage_lire_reglage(Stockage *s, const char *cle, Arene *a, char **valeur);
 int stockage_ecrire_reglage(Stockage *s, const char *cle, const char *valeur);
+
+/* ---- Actions de l'étudiant (F14), journal des corrections (F15) ---- */
+
+/*
+ * Changer la catégorie (F14) : en une transaction, la classification devient (nouvelle, confiance
+ * 1, source « utilisateur », étiquettes gardées), une ligne corrections (ancienne catégorie, NULL
+ * si l'e-mail n'était pas classé ; nouvelle ; date) est ajoutée, et le statut devient « traite »,
+ * sauf « quarantaine » qui reste (le tableau de bord ne sort pas un e-mail de quarantaine).
+ * Événements (revue p3-core) : vers SUSPECT, les événements actifs de l'e-mail sont retenus
+ * (annule = 1, retenu = 1 ; ceux déjà annulés restent annulés) ; vers une autre catégorie, les
+ * événements retenus deviennent actifs, sauf en quarantaine, dans l'ordre d'enregistrement et
+ * avec les règles de mise à jour de stockage_enregistrer (une version plus récente du même
+ * expéditeur l'emporte, sinon ils remplacent les versions de même clé). Les annulations que
+ * l'e-mail portait n'ont pas été gardées : elles ne sont pas rejouées.
+ * SM_ERR_ARGUMENT : catégorie invalide ou INCONNU ; SM_ERR_INTROUVABLE : id inconnu ; SM_ERR_BD.
+ */
+int stockage_corriger_categorie(Stockage *s, int64_t id, Categorie nouvelle);
+
+/* Confirmer (F14) : statut « traite » (sauf quarantaine : un e-mail en quarantaine y reste),
+ * classification gardée, aucune correction. En une transaction, les événements retenus deviennent
+ * actifs (comme stockage_corriger_categorie) si l'e-mail n'est ni en quarantaine ni classé
+ * SUSPECT (ni, jamais classé, marqué suspect) : c'est le cas d'une copie au contenu différent.
+ * SM_ERR_INTROUVABLE, SM_ERR_BD. */
+int stockage_confirmer(Stockage *s, int64_t id);
+
+/* Ignorer (F14) : drapeau ignore = 1, statut « traite » (sauf quarantaine, qui reste). Les
+ * événements retenus le restent. Mêmes codes. */
+int stockage_ignorer(Stockage *s, int64_t id);
+
+/* Supprimer un événement détecté (F14) : annule = 1 (et retenu = 0 : un événement retenu supprimé
+ * ne redevient jamais actif). La ligne reste : un même UID annulé ne revient pas tant qu'aucune
+ * mise à jour n'arrive. SM_ERR_INTROUVABLE si l'événement n'existe pas. */
+int stockage_supprimer_evenement(Stockage *s, int64_t id_evenement);
+
+/* Une correction de l'étudiant, pour les exemples du prompt (F17). */
+typedef struct {
+    int64_t   id, email_id, date;
+    int       ancienne_connue;   /* 0 : l'e-mail n'était pas classé */
+    Categorie ancienne, nouvelle;
+    char     *objet_masque;      /* objet nettoyé et masqué, jamais vide */
+} CorrectionRecente;
+
+/* Les n dernières corrections (la plus récente d'abord) dont l'e-mail a un objet masqué non vide
+ * (e-mail enregistré en v3) et n'est pas marqué suspect par le pare-feu (emails.suspect = 0) :
+ * l'objet d'un e-mail suspect peut venir d'un attaquant et ne doit pas entrer dans le prompt,
+ * même après une correction de l'étudiant. n entre 0 et 1000, sinon SM_ERR_ARGUMENT. */
+int stockage_corrections_recentes(Stockage *s, int n, Arene *a, CorrectionRecente **c, size_t *nb);
+
+/* ---- Règles du classificateur (§9 regles) ---- */
+
+typedef struct {
+    int64_t   id;
+    char     *champ;          /* REGLE_CHAMP_* */
+    char     *valeur;
+    Categorie categorie;      /* INCONNU : domaine de l'école, sans catégorie */
+    char     *origine;        /* "defaut" | "manuelle" | "apprise" */
+    int64_t   utilisations;
+    int       active;
+} RegleStockee;
+
+/* Règles (seulement les actives si actives_seulement), par id croissant. Une base neuve reçoit les
+ * règles de regles_par_defaut() (origine « defaut »), écrites par la migration v3. */
+int stockage_lister_regles(Stockage *s, int actives_seulement, Arene *a, RegleStockee **r,
+                           size_t *nb);
+
+/* ---- Cache de l'IA (§9 cache_ia, phase 4) ---- */
+
+#define STOCKAGE_CACHE_CLE_MAX     128      /* chiffres hexadécimaux minuscules */
+#define STOCKAGE_CACHE_REPONSE_MAX 65536    /* octets de la réponse JSON */
+
+/* Réponse enregistrée pour la clé (hexadécimal minuscule, 1 à STOCKAGE_CACHE_CLE_MAX chiffres),
+ * allouée dans l'arène. SM_ERR_INTROUVABLE (*json = NULL) ; SM_ERR_ARGUMENT (clé invalide). */
+int stockage_cache_ia_lire(Stockage *s, const char *cle, Arene *a, char **json);
+
+/* Crée ou remplace l'entrée (date = maintenant). json doit être un texte JSON valide (objet ou
+ * tableau) d'au plus STOCKAGE_CACHE_REPONSE_MAX octets, sinon SM_ERR_ARGUMENT. */
+int stockage_cache_ia_ecrire(Stockage *s, const char *cle, const char *json);
 
 #endif

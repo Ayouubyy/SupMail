@@ -10,10 +10,24 @@
  * copie nettoyée (quarantaine.h), fichier NEUF écrit AVANT l'enregistrement ; l'original n'est
  * retiré du dépôt qu'après la validation de la ligne (jamais rangé dans traites/, même avec
  * conserver). Si l'enregistrement échoue, seule cette copie neuve est retirée.
- * Un fichier illisible (taille, MIME) part toujours tel quel dans quarantaine/.
+ * Un fichier illisible (taille, MIME) part toujours tel quel dans quarantaine/ ; sa ligne
+ * (alerte intake/taille_email, eml_mal_forme, mime_trop_profond ou mime_limite) est marquée
+ * suspecte et classée SUSPECT, confiance 1, source « regle », comme une quarantaine de
+ * l'orchestrateur.
  * Dans quarantaine/, rien n'est jamais remplacé ni supprimé : un nom déjà pris donne
  * <base>-2<.ext>, -3… (quarantaine_nom). Un arrêt brutal entre la copie et la validation laisse
  * au pire une copie en double, jamais une copie perdue.
+ *
+ * Phase 3 : après la vérification du doublon, l'e-mail passe par l'orchestrateur
+ * (agents/orchestrateur.h : sécurité, classement par les règles actives de la base, agenda,
+ * priorités) puis est enregistré en une transaction. Statuts : « traite », « a_verifier »,
+ * « quarantaine » (« recu » n'est plus écrit par l'intake).
+ *
+ * Doublon (PH1-dedup-before-security) : une empreinte déjà connue avec la même empreinte du
+ * contenu (empreinte.h) est un doublon. Avec un contenu différent, l'e-mail n'est pas écarté : il
+ * est gardé sous la clé empreinte_variante, analysé entièrement et signalé (alerte
+ * porte/doublon_different, moyenne). Une ligne d'avant la v3 (sans empreinte du contenu) ne peut
+ * pas être comparée : doublon.
  */
 #ifndef SUPMAIL_TRAITEMENT_H
 #define SUPMAIL_TRAITEMENT_H
@@ -21,6 +35,7 @@
 #include <signal.h>
 #include <stdint.h>
 
+#include "agents/orchestrateur.h"
 #include "security/securite.h"
 #include "storage/stockage.h"
 
@@ -34,10 +49,11 @@ typedef struct {
     int64_t     age_min_s;         /* un fichier plus récent est laissé pour la passe suivante */
     volatile sig_atomic_t *arret;  /* non NULL et non nul (Ctrl+C) : la passe s'arrête avant le fichier suivant */
     const ConfigSecurite *securite; /* seuils des couches de sécurité ; NULL : securite_config_defaut */
+    const CrochetsAgents *agents;  /* agents d'IA (phase 4) ; NULL : règles seules (orchestrateur v1) */
 } ContexteIntake;
 
 /* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0, arret = NULL,
- * securite = NULL. */
+ * securite = NULL, agents = NULL. */
 void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stockage *s);
 
 /* Crée depot/, quarantaine/, traites/ et journal/ dans le dossier de données. */

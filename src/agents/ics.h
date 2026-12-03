@@ -10,14 +10,16 @@
  *     est ignorée ;
  *   - texte : « \\ », « \, », « \; », « \n » (ou « \N ») ; un autre « \x » reste tel quel ;
  *   - METHOD du VCALENDAR ; pour chaque VEVENT placé directement dans un VCALENDAR : UID,
- *     SUMMARY, LOCATION, DESCRIPTION, DTSTART, DTEND ou DURATION, STATUS, SEQUENCE. Les
- *     composants imbriqués (VALARM, VEVENT dans un VEVENT…) et tout ce qui est hors d'un
- *     VCALENDAR sont ignorés. La première occurrence d'une propriété l'emporte (pour DTSTART,
- *     DTEND, DURATION et SEQUENCE : la première valide) ;
+ *     SUMMARY, LOCATION, DESCRIPTION, DTSTART, DTEND ou DURATION, STATUS, SEQUENCE,
+ *     RECURRENCE-ID. Les composants imbriqués (VALARM, VEVENT dans un VEVENT…) et tout ce qui
+ *     est hors d'un VCALENDAR sont ignorés. La première occurrence d'une propriété l'emporte
+ *     (pour DTSTART, DTEND, DURATION, SEQUENCE et RECURRENCE-ID : la première valide) ;
  *   - plusieurs VCALENDAR peuvent se suivre. METHOD et les VTIMEZONE ne valent que dans le
  *     leur, où qu'ils y soient placés (avant ou après les VEVENT).
  *   Un VEVENT répétitif (RRULE) ne donne que sa première occurrence ; une exception
- *   (RECURRENCE-ID) est un VEVENT à part, avec le même UID.
+ *   (RECURRENCE-ID) est un VEVENT à part, avec le même UID : exception = 1, et occurrence =
+ *   l'instant de l'occurrence qu'elle remplace ou annule, converti comme DTSTART (0 si la valeur
+ *   est illisible : le VEVENT reste une exception). Le paramètre RANGE est ignoré.
  *
  * Heures :
  *   - « …Z » : UTC (un TZID éventuel est ignoré) ;
@@ -42,7 +44,7 @@
  * Annulation : annule = 1 si STATUS:CANCELLED, si le VCALENDAR porte METHOD:CANCEL, ou si la
  * méthode annoncée par le Content-Type vaut CANCEL (la macro la tire de la classe du message
  * Outlook, et la ligne METHOD du fichier peut différer). C'est à l'appelant d'annuler
- * l'événement déjà connu qui a le même UID.
+ * l'événement déjà connu qui a le même UID (pour une exception : la même occurrence seulement).
  *
  * Un VEVENT sans DTSTART valide est écarté, sauf s'il est annulé et a un UID (pour retrouver
  * l'événement connu) : debut = fin = 0. Un VEVENT jamais fermé (fichier tronqué) est écarté.
@@ -77,6 +79,8 @@ typedef struct {
     int           annule;        /* voir plus haut */
     int           sequence;      /* SEQUENCE (0 si absent ou invalide, plafonné à INT_MAX) */
     TypeEvenement type;          /* evenement_type(titre, description) */
+    int           exception;     /* 1 : VEVENT avec RECURRENCE-ID (une occurrence d'une série) */
+    int64_t       occurrence;    /* RECURRENCE-ID en secondes UTC ; 0 sans exception ou illisible */
 } EvenementIcs;
 
 /*

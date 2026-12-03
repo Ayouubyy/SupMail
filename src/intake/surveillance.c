@@ -322,6 +322,12 @@ int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats)
 
 int intake_surveiller(ContexteIntake *ctx, volatile sig_atomic_t *arret)
 {
+    return intake_surveiller_avec(ctx, arret, NULL, NULL);
+}
+
+int intake_surveiller_avec(ContexteIntake *ctx, volatile sig_atomic_t *arret,
+                           void (*attendre)(void *contexte, int ms), void *contexte)
+{
     EtatPasses *etat = intake_etat_creer();
     if (etat == NULL)
         return SM_ERR_MEMOIRE;
@@ -330,9 +336,14 @@ int intake_surveiller(ContexteIntake *ctx, volatile sig_atomic_t *arret)
         int code = intake_passe(ctx, etat, NULL);
         if (code != SM_OK)
             journal_ecrire(J_ERREUR, "passe impossible (%s)", sm_code_texte(code));
-        /* Attente d'une seconde, par tranches pour réagir vite à Ctrl+C. */
-        for (int i = 0; i < 10 && !*arret; i++)
-            pf_dormir_ms(100);
+        /* Attente d'une seconde, par tranches pour réagir vite à Ctrl+C (et faire tourner le
+         * serveur web pendant ce temps). */
+        for (int i = 0; i < 10 && !*arret; i++) {
+            if (attendre != NULL)
+                attendre(contexte, 100);
+            else
+                pf_dormir_ms(100);
+        }
     }
     intake_etat_liberer(etat);
     return SM_OK;

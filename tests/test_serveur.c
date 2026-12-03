@@ -995,6 +995,41 @@ static void test_serveur_limite_de_connexions(void)
     serveur_arreter(s);
 }
 
+/* serveur_attendre fait tourner la boucle pendant au moins ms millisecondes, même quand des
+ * requêtes arrivent (serveur_poll, lui, rend la main dès qu'un événement est traité) : la
+ * surveillance garde une passe par seconde. La requête faite pendant l'attente est servie. */
+static void test_serveur_attendre(void)
+{
+    FauxGestionnaire f;
+    memset(&f, 0, sizeof f);
+    ServeurWeb *s = demarrer(&f);
+    if (s == NULL)
+        return;
+    Echange e;
+    memset(&e, 0, sizeof e);
+    chaine_init(&e.corps);
+    char *r = requete("GET /api/x HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-SupMail-Jeton: %s\r\n\r\n", s);
+    e.requete = r;
+    e.n = strlen(r);
+    char url[64];
+    snprintf(url, sizeof url, "http://127.0.0.1:%d", serveur_port(s));
+    VERIFIER(mg_http_connect(serveur_boucle(s), url, client_evenement, &e) != NULL);
+    uint64_t debut = mg_millis();
+    serveur_attendre(s, 150);
+    uint64_t duree = mg_millis() - debut;
+    VERIFIER(duree >= 150);
+    VERIFIER_EGAL_ENTIER(e.statut, 200);
+    VERIFIER_EGAL_ENTIER(f.appels, 1);
+    for (int i = 0; i < 100 && !e.ferme; i++)
+        serveur_poll(s, 5);
+    VERIFIER(e.ferme);
+    serveur_attendre(NULL, 10);   /* accepte NULL */
+    serveur_attendre(s, 0);
+    serveur_attendre(s, -5);
+    liberer(&e);
+    serveur_arreter(s);
+}
+
 static void test_serveur_parametre(void)
 {
     char v[16];
@@ -1067,6 +1102,7 @@ static void test_serveur_licence_du_depot(void)
 void suite_serveur(void)
 {
     LANCER(test_serveur_arguments);
+    LANCER(test_serveur_attendre);
     LANCER(test_serveur_ecoute_locale_seulement);
     LANCER(test_serveur_index_avec_jeton);
     LANCER(test_serveur_fichiers_statiques);

@@ -491,6 +491,31 @@ static void test_mime_trop_d_entites(void)
     chaine_liberer(&c);
 }
 
+/* Phase 3 (F10) : la méthode annoncée par le Content-Type d'une partie text/calendar (la macro y
+ * écrit REQUEST ou CANCEL d'après la classe du message Outlook) est gardée, en majuscules ; une
+ * autre partie n'en a pas. */
+static void test_mime_methode_calendrier(void)
+{
+    const char *s = ENTETES_BASE "Content-Type: multipart/mixed; boundary=p\r\n\r\n"
+                    "--p\r\nContent-Type: text/plain\r\n\r\nBonjour\r\n"
+                    "--p\r\nContent-Type: text/calendar; method=cancel; charset=utf-8\r\n"
+                    "Content-Disposition: attachment; filename=invitation.ics\r\n\r\n"
+                    "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+                    "--p\r\nContent-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+                    "--p\r\nContent-Type: application/pdf; method=CANCEL\r\n\r\n%PDF\r\n"
+                    "--p--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    VERIFIER(e != NULL && e->nb_pieces == 3);
+    if (e != NULL && e->nb_pieces == 3) {
+        VERIFIER_EGAL_TEXTE(e->pieces[0].methode, "CANCEL");
+        VERIFIER(e->pieces[1].methode == NULL);
+        VERIFIER(e->pieces[2].methode == NULL);
+    }
+    email_liberer(e);
+}
+
 void suite_mime(void)
 {
     LANCER(test_mime_trop_d_entites);
@@ -512,4 +537,5 @@ void suite_mime(void)
     LANCER(test_mime_corps_indisponible);
     LANCER(test_mime_import_ignore_x_supmail);
     LANCER(test_mime_cas_limites);
+    LANCER(test_mime_methode_calendrier);
 }
