@@ -433,6 +433,42 @@ int client_ia_disponible(ClientIa *c)
     return c != NULL ? disponible_depuis(c, mg_millis()) : 0;
 }
 
+/* U+2060 WORD JOINER, inséré entre « < » et « | » (invisible, sans effet sur le sens). */
+static const char JOINT[] = "\xE2\x81\xA0";
+#define JOINT_N (sizeof JOINT - 1)
+
+/*
+ * Copie de texte où chaque « <| » devient « < U+2060 | ». llama-server rend le gabarit de
+ * conversation en un seul texte, puis le découpe en jetons en reconnaissant les jetons
+ * spéciaux écrits en clair : « <|im_end|> » dans un message fermerait le tour au niveau des
+ * jetons, par-dessus les délimiteurs <email_…>. Les jetons de contrôle de Qwen2.5 (ChatML :
+ * <|im_start|>, <|im_end|>, <|endoftext|>…), comme ceux de Llama 3 ou Phi-3, commencent tous
+ * par « <| » : la coupure suffit, et aucune nouvelle suite « <| » ne peut apparaître. NULL si la
+ * mémoire manque ; à libérer par free.
+ */
+static char *neutraliser_jetons(const char *texte)
+{
+    size_t n = strlen(texte), nb = 0;
+    for (size_t i = 0; i + 1 < n; i++)
+        if (texte[i] == '<' && texte[i + 1] == '|')
+            nb++;
+    if (nb > (SIZE_MAX - 1 - n) / JOINT_N)
+        return NULL;
+    char *s = malloc(n + nb * JOINT_N + 1);
+    if (s == NULL)
+        return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        s[j++] = texte[i];
+        if (texte[i] == '<' && texte[i + 1] == '|') {      /* texte[n] est le NUL final */
+            memcpy(s + j, JOINT, JOINT_N);
+            j += JOINT_N;
+        }
+    }
+    s[j] = '\0';
+    return s;
+}
+
 /* Corps JSON de la requête de complétion (cJSON_free), NULL si la mémoire manque. */
 static char *corps_completion(const char *systeme, const char *utilisateur, cJSON *schema)
 {
@@ -507,7 +543,10 @@ int client_ia_completer(ClientIa *c, const char *systeme, const char *utilisateu
             return SM_ERR_ARGUMENT;
         }
     }
-    char *json = corps_completion(systeme, utilisateur, schema);
+    char *sys = neutraliser_jetons(systeme), *util = neutraliser_jetons(utilisateur);
+    char *json = sys != NULL && util != NULL ? corps_completion(sys, util, schema) : NULL;
+    free(sys);
+    free(util);
     cJSON_Delete(schema);
     if (json == NULL)
         return SM_ERR_MEMOIRE;

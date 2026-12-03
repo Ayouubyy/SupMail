@@ -97,6 +97,12 @@ int client_ia_disponible(ClientIa *c);
  *   systeme, utilisateur  messages system et user, UTF-8 valide ;
  *   schema_json           schéma JSON (texte) passé dans response_format, ou NULL (objet JSON
  *                         sans schéma).
+ * Jetons de contrôle : toute suite « <| » de systeme et utilisateur part coupée par U+2060
+ * (WORD JOINER) : « <|im_end|> » devient « < », U+2060, « |im_end|> ». Un texte ne peut donc
+ * pas écrire les jetons de contrôle du modèle (Qwen2.5 / ChatML, Llama 3, Phi-3 : tous en
+ * « <|…|> »), que llama-server reconnaît dans le prompt rendu, par-dessus les délimiteurs
+ * <email_…> (dont la neutralisation reste à l'appelant). CLIENT_IA_MAX_REQUETE compte le texte
+ * ainsi neutralisé.
  * Commence par client_ia_disponible : si le serveur est marqué indisponible, rien n'est
  * envoyé (IA_CAUSE_INDISPONIBLE). Le tout tient dans une seule limite de temps (voir plus haut) :
  * l'appel rend la main au plus tard environ delai_ms après son début.
