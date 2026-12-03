@@ -308,11 +308,14 @@
     return c ? c.libelle : ligne(nom);
   }
 
-  function puceCategorie(nom) {
+  /* Classe de couleur d'une catégorie (style.css) : seulement pour un nom de la liste connue. */
+  function classeCategorie(nom) {
     const connue = nom === INCONNU.nom || etat.categories.some((x) => x.nom === nom);
-    const classe = "categorie " + (connue ? "categorie-" + String(nom).toLowerCase()
-      : nom ? "categorie-autre" : "categorie-inconnu");
-    return el("span", classe, libelleCategorie(nom));
+    return connue ? "categorie-" + String(nom).toLowerCase() : nom ? "categorie-autre" : "categorie-inconnu";
+  }
+
+  function puceCategorie(nom) {
+    return el("span", "categorie " + classeCategorie(nom), libelleCategorie(nom));
   }
 
   /* ---- API ---- */
@@ -574,7 +577,7 @@
     redessiner($("nouveautes-liste"), "nouveautes", { compteurs, noms }, (liste) => {
       for (const nom of noms) {
         const n = compteurs[nom] || 0;
-        const li = cle(el("li", n > 0 ? "compteur" : "compteur zero"), "n-" + nom);
+        const li = cle(el("li", (n > 0 ? "compteur " : "compteur zero ") + classeCategorie(nom)), "n-" + nom);
         li.appendChild(el("span", "compteur-libelle", libelleCategorie(nom)));
         li.appendChild(el("span", "compteur-nombre", String(n)));
         liste.appendChild(li);

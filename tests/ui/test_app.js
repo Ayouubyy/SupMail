@@ -137,6 +137,8 @@ test("nouveautés : compteurs par catégorie depuis la dernière visite, puis PO
   assert.match(exigerCle(p, "n-EXAMEN").textContent, /Examen.*2/);
   assert.match(exigerCle(p, "n-INCONNU").textContent, /Non class/);
   assert.ok(exigerCle(p, "n-CLUB").classList.contains("zero"));
+  assert.ok(cours.classList.contains("categorie-cours"), "couleur de la catégorie");
+  assert.ok(exigerCle(p, "n-INCONNU").classList.contains("categorie-inconnu"));
   assert.match(parId(p, "nouveautes-depuis").textContent, /hier à 18:20/);
   assert.match(parId(p, "nouveautes-depuis").textContent, /11\u00a0e-mails/);
   const visite = requetes(p, "POST", "/api/visite");
