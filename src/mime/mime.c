@@ -5,6 +5,12 @@
  * multipart/…, le corps est découpé par une « frontière » (boundary) en
  * sous-entités, analysées récursivement. Les entités « feuilles » deviennent
  * le corps texte, le corps HTML, ou des pièces jointes.
+ *
+ * Un message transféré (message/rfc822) est gardé comme pièce jointe, puis
+ * analysé lui aussi, sur un seul niveau : son texte va dans texte_inclus, ses
+ * pièces jointes sont ajoutées avec le préfixe « <nom du message>/ ». Un message
+ * transféré dans un message transféré reste une pièce opaque. Les limites de
+ * profondeur et de nombre de parties comptent tout, message transféré compris.
  */
 #include "mime/email.h"
 #include "mime/adresses.h"
@@ -12,6 +18,7 @@
 #include "mime/charset.h"
 #include "mime/dates.h"
 #include "mime/decodage.h"
+#include "mime/html_texte.h"
 #include "mime/mots_encodes.h"
 #include "mime/parametres.h"
 #include "util/erreurs.h"
@@ -30,6 +37,11 @@ typedef struct {
     size_t       capacite;
     size_t       nb_feuilles;
     size_t       nb_entites;    /* feuilles + multiparts, borné par MIME_ENTITES_MAX */
+    /* Message transféré en cours d'analyse (NULL hors d'un message transféré). */
+    const char  *message_inclus;   /* nom de sa pièce, préfixe des pièces qu'il contient */
+    char        *inclus_texte;     /* son premier text/plain */
+    char        *inclus_html;      /* son premier text/html */
+    Chaine       texte_inclus;     /* texte de tous les messages transférés (Email.texte_inclus) */
 } Analyse;
 
 static int commence_par_insensible(const char *s, const char *prefixe)
@@ -192,8 +204,24 @@ static int ajouter_piece(Analyse *an, const PieceJointe *p)
     return SM_OK;
 }
 
+static int analyser_message_inclus(Analyse *an, const char *nom, const unsigned char *octets,
+                                   size_t taille, int profondeur);
+
+/* "prefixe/nom" dans l'arène. */
+static char *nom_prefixe(Arene *a, const char *prefixe, const char *nom)
+{
+    size_t lp = strlen(prefixe), ln = strlen(nom);
+    char *r = arene_alloc(a, lp + ln + 2);
+    if (r == NULL)
+        return NULL;
+    memcpy(r, prefixe, lp);
+    r[lp] = '/';
+    memcpy(r + lp + 1, nom, ln + 1);
+    return r;
+}
+
 static int analyser_feuille(Analyse *an, const BlocEntetes *h, const ValeurStructuree *type,
-                            const char *corps, size_t n)
+                            const char *corps, size_t n, int profondeur)
 {
     if (++an->nb_feuilles > MIME_PARTIES_MAX)
         return SM_ERR_LIMITE;
@@ -213,34 +241,38 @@ static int analyser_feuille(Analyse *an, const BlocEntetes *h, const ValeurStruc
     const char *mime = type->valeur_principale;
     int est_texte = strcmp(mime, "text/plain") == 0;
     int est_html = strcmp(mime, "text/html") == 0;
-    if (!piece_jointe && ((est_texte && e->texte == NULL) || (est_html && e->html == NULL))) {
+    /* Corps texte et HTML : ceux de l'e-mail, ou ceux du message transféré en cours d'analyse. */
+    char **cible_texte = an->message_inclus ? &an->inclus_texte : &e->texte;
+    char **cible_html = an->message_inclus ? &an->inclus_html : &e->html;
+    if (!piece_jointe && ((est_texte && *cible_texte == NULL) || (est_html && *cible_html == NULL))) {
         JeuCaracteres cs = charset_identifier(parametres_trouver(type, "charset"));
         char *texte = charset_vers_utf8(an->a, octets, taille, cs, &e->avertissements);
         if (texte == NULL)
             return SM_ERR_MEMOIRE;
         if (est_texte)
-            e->texte = texte;
+            *cible_texte = texte;
         else
-            e->html = texte;
+            *cible_html = texte;
         return SM_OK;
     }
 
+    int est_message = strcmp(mime, "message/rfc822") == 0;
     PieceJointe p;
     memset(&p, 0, sizeof p);
     const char *nom = dispo.valeur_principale ? parametres_trouver(&dispo, "filename") : NULL;
     if (nom == NULL || nom[0] == '\0')
         nom = parametres_trouver(type, "name");
+    char defaut[32];
     if (nom == NULL || nom[0] == '\0') {
-        if (strcmp(mime, "message/rfc822") == 0) {
+        if (est_message) {
             nom = "message.eml";
         } else {
-            char defaut[32];
             snprintf(defaut, sizeof defaut, "sans_nom_%zu", an->nb_pieces + 1);
-            p.nom = arene_strdup(an->a, defaut);
+            nom = defaut;
         }
     }
-    if (p.nom == NULL)
-        p.nom = arene_strdup(an->a, nom);
+    /* Pièce d'un message transféré : « message.eml/rapport.pdf ». */
+    p.nom = an->message_inclus ? nom_prefixe(an->a, an->message_inclus, nom) : arene_strdup(an->a, nom);
     p.type_declare = arene_strdup(an->a, mime[0] != '\0' ? mime : "application/octet-stream");
     const char *cid = entetes_trouver(h, "Content-ID");
     p.content_id = cid ? sans_chevrons(an->a, cid) : NULL;
@@ -249,12 +281,67 @@ static int analyser_feuille(Analyse *an, const BlocEntetes *h, const ValeurStruc
     p.taille = taille;
     if (p.nom == NULL || p.type_declare == NULL || (cid != NULL && p.content_id == NULL))
         return SM_ERR_MEMOIRE;
-    return ajouter_piece(an, &p);
+    int code = ajouter_piece(an, &p);
+    /* Message transféré : gardé comme pièce, puis analysé lui aussi (un seul niveau). */
+    if (code == SM_OK && est_message && an->message_inclus == NULL)
+        code = analyser_message_inclus(an, p.nom, octets, taille, profondeur);
+    return code;
 }
 
 /* ---- Entités et multiparts ---- */
 
 static int analyser_entite(Analyse *an, const BlocEntetes *h, const char *corps, size_t n, int profondeur);
+
+static int est_blanc_texte(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/* Analyse le message transféré contenu dans une pièce message/rfc822 nommée nom : ses pièces
+ * s'ajoutent (préfixe « nom/ »), son texte (ou son HTML converti) s'ajoute à texte_inclus. */
+static int analyser_message_inclus(Analyse *an, const char *nom, const unsigned char *octets,
+                                   size_t taille, int profondeur)
+{
+    const char *src = (const char *)octets;
+    BlocEntetes h;
+    size_t debut = 0;
+    int code = entetes_analyser(an->a, src, taille, 0, &h, &debut);
+    if (code != SM_OK)
+        return code;
+    an->message_inclus = nom;
+    an->inclus_texte = NULL;
+    an->inclus_html = NULL;
+    code = analyser_entite(an, &h, src + debut, taille - debut, profondeur);
+    an->message_inclus = NULL;
+    if (code != SM_OK)
+        return code;
+
+    const char *texte = an->inclus_texte;
+    size_t lg = texte ? strlen(texte) : 0;
+    while (lg > 0 && est_blanc_texte(*texte)) {
+        texte++;
+        lg--;
+    }
+    if (lg == 0 && an->inclus_html != NULL) {
+        texte = html_vers_texte(an->a, an->inclus_html, strlen(an->inclus_html));
+        if (texte == NULL)
+            return SM_ERR_MEMOIRE;
+        lg = strlen(texte);
+        while (lg > 0 && est_blanc_texte(*texte)) {
+            texte++;
+            lg--;
+        }
+    }
+    while (lg > 0 && est_blanc_texte(texte[lg - 1]))
+        lg--;
+    if (lg == 0)
+        return SM_OK;
+    if (an->texte_inclus.taille > 0)
+        chaine_ajouter_texte(&an->texte_inclus, "\n\n");
+    chaine_ajouter_texte(&an->texte_inclus, MIME_SEPARATEUR_TRANSFERE "\n");
+    chaine_ajouter(&an->texte_inclus, texte, lg);
+    return an->texte_inclus.echec ? SM_ERR_MEMOIRE : SM_OK;
+}
 
 /* Une ligne commençant en s[pos] est-elle un délimiteur « --frontiere » ? 1 = ouvrant, 2 = fermant. */
 static int est_delimiteur(const char *s, size_t n, size_t pos, const char *frontiere, size_t lg)
@@ -362,13 +449,13 @@ static int analyser_entite(Analyse *an, const BlocEntetes *h, const char *corps,
             an->e->avertissements |= AV_FRONTIERE_NON_FERMEE;
             type.valeur_principale = "text/plain";
             type.nb = 0;
-            return analyser_feuille(an, h, &type, corps, n);
+            return analyser_feuille(an, h, &type, corps, n, profondeur);
         }
         return analyser_multipart(an, corps, n, frontiere, profondeur + 1);
     }
     if (commence_par_insensible(type.valeur_principale, "multipart/"))
         type.valeur_principale = "text/plain";   /* multipart sans frontière */
-    return analyser_feuille(an, h, &type, corps, n);
+    return analyser_feuille(an, h, &type, corps, n, profondeur);
 }
 
 /* ---- Point d'entrée ---- */
@@ -401,7 +488,11 @@ int mime_analyser(const unsigned char *src, size_t n, Email **email)
         return code;
     }
 
-    Analyse an = { a, e, NULL, 0, 0, 0, 0 };
+    Analyse an;
+    memset(&an, 0, sizeof an);
+    an.a = a;
+    an.e = e;
+    chaine_init(&an.texte_inclus);
     int code_identite = remplir_identite(&an);
     if (code_identite != SM_OK) {
         arene_liberer(a);
@@ -420,6 +511,12 @@ int mime_analyser(const unsigned char *src, size_t n, Email **email)
         }
     }
     free(an.pieces);
+    if (code == SM_OK && an.texte_inclus.taille > 0) {
+        e->texte_inclus = an.texte_inclus.echec ? NULL : chaine_vers_arene(&an.texte_inclus, a);
+        if (e->texte_inclus == NULL)
+            code = SM_ERR_MEMOIRE;
+    }
+    chaine_liberer(&an.texte_inclus);
 
     if (code == SM_ERR_MEMOIRE) {
         arene_liberer(a);
@@ -429,6 +526,7 @@ int mime_analyser(const unsigned char *src, size_t n, Email **email)
         /* E-mail partiel : on garde l'identité, rien du contenu. */
         e->texte = NULL;
         e->html = NULL;
+        e->texte_inclus = NULL;
         e->pieces = NULL;
         e->nb_pieces = 0;
     }

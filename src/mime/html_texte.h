@@ -26,7 +26,8 @@
 char *html_vers_texte(Arene *a, const char *html, size_t n);
 
 /* Texte du corps s'il contient autre chose que des blancs, sinon html_vers_texte(html),
- * sinon "" ; sans blancs autour, coupé à nb_points_max caractères. */
+ * sinon "" ; suivi (ligne vide entre les deux) du texte des messages transférés
+ * (texte_inclus) ; sans blancs autour, coupé à nb_points_max caractères. */
 char *extrait_construire(Arene *a, const Email *e, size_t nb_points_max);
 
 #endif

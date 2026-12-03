@@ -42,6 +42,13 @@ void email_resumer(const Email *e, int code, Chaine *sortie)
     chaine_ajouter_texte(sortie, "texte_debut: ");
     ajouter_debut_texte(sortie, e->texte);
     chaine_ajouter_texte(sortie, "\n");
+    if (e->texte_inclus != NULL) {
+        /* Seulement s'il y a un message transféré : première ligne après le séparateur. */
+        const char *apres = strchr(e->texte_inclus, '\n');
+        chaine_ajouter_texte(sortie, "texte_inclus_debut: ");
+        ajouter_debut_texte(sortie, apres ? apres + 1 : e->texte_inclus);
+        chaine_ajouter_texte(sortie, "\n");
+    }
     chaine_printf(sortie, "html_present: %d\n", e->html != NULL);
     chaine_printf(sortie, "profondeur_max: %d\n", e->profondeur_max);
     chaine_printf(sortie, "nb_pieces: %zu\n", e->nb_pieces);

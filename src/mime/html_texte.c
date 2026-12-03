@@ -225,7 +225,21 @@ char *extrait_construire(Arene *a, const Email *e, size_t nb_points_max)
     size_t lg = strlen(base);
     while (lg > 0 && est_blanc(base[lg - 1]))
         lg--;
-    char *propre = arene_strndup(a, base, lg);
+    /* Messages transférés : leur texte suit celui de l'e-mail. */
+    const char *inclus = e->texte_inclus != NULL ? e->texte_inclus : "";
+    while (est_blanc(*inclus))
+        inclus++;
+    size_t lg_inclus = strlen(inclus);
+    while (lg_inclus > 0 && est_blanc(inclus[lg_inclus - 1]))
+        lg_inclus--;
+    Chaine c;
+    chaine_init(&c);
+    chaine_ajouter(&c, base, lg);
+    if (lg > 0 && lg_inclus > 0)
+        chaine_ajouter_texte(&c, "\n\n");
+    chaine_ajouter(&c, inclus, lg_inclus);
+    char *propre = c.echec ? NULL : chaine_vers_arene(&c, a);
+    chaine_liberer(&c);
     if (propre == NULL)
         return NULL;
     propre[utf8_couper(propre, nb_points_max)] = '\0';

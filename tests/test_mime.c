@@ -219,8 +219,69 @@ static void test_mime_message_rfc822(void)
         VERIFIER_EGAL_TEXTE(e->pieces[0].nom, "message.eml");
         VERIFIER_EGAL_TEXTE(e->pieces[0].type_declare, "message/rfc822");
     }
-    VERIFIER_EGAL_ENTIER(e->profondeur_max, 1);
+    /* Le message transféré est maintenant analysé : son multipart compte un niveau de plus. */
+    VERIFIER_EGAL_ENTIER(e->profondeur_max, 2);
+    VERIFIER_EGAL_TEXTE(e->texte, "Voir le message transfere.");
+    VERIFIER_EGAL_TEXTE(e->texte_inclus, NULL);   /* il n'a pas de texte */
     email_liberer(e);
+}
+
+/* Revue : un message transféré (message/rfc822) est décodé sur un niveau : son texte s'ajoute
+ * dans texte_inclus, ses pièces jointes s'ajoutent avec le préfixe « message.eml/ ». Un message
+ * transféré dans le message transféré reste une pièce opaque. */
+static void test_mime_message_rfc822_contenu(void)
+{
+    const char *s = ENTETES_BASE
+        "Content-Type: multipart/mixed; boundary=f\r\n\r\n"
+        "--f\r\nContent-Type: text/plain\r\n\r\nVoir ci-dessous.\r\n"
+        "--f\r\nContent-Type: message/rfc822\r\n\r\n"
+        "From: scolarite@supcom.tn\r\nSubject: Interne\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n"
+        "--g\r\nContent-Type: text/html; charset=iso-8859-1\r\n\r\n<p>R\xE9union lundi</p>\r\n"
+        "--g\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=note.pdf\r\n\r\nPDF\r\n"
+        "--g\r\nContent-Type: message/rfc822\r\n\r\nSubject: Niveau 2\r\n\r\nTexte de niveau 2\r\n"
+        "--g--\r\n"
+        "--f\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"Convocation.eml\"\r\n\r\n"
+        "Subject: Autre\r\n\r\nDeuxieme message\r\n"
+        "--f--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e == NULL)
+        return;
+    VERIFIER_EGAL_TEXTE(e->texte, "Voir ci-dessous.");
+    VERIFIER_EGAL_TEXTE(e->html, NULL);   /* le HTML du message transféré n'est pas celui de l'e-mail */
+    VERIFIER_EGAL_TEXTE(e->texte_inclus,
+                        "---------- Message transf\xC3\xA9r\xC3\xA9 ----------\nR\xC3\xA9union lundi\n\n"
+                        "---------- Message transf\xC3\xA9r\xC3\xA9 ----------\nDeuxieme message");
+    VERIFIER_EGAL_ENTIER(e->nb_pieces, 4);
+    if (e->nb_pieces == 4) {
+        VERIFIER_EGAL_TEXTE(e->pieces[0].nom, "message.eml");
+        VERIFIER_EGAL_TEXTE(e->pieces[0].type_declare, "message/rfc822");
+        VERIFIER_EGAL_TEXTE(e->pieces[1].nom, "message.eml/note.pdf");
+        VERIFIER_EGAL_OCTETS(e->pieces[1].donnees, e->pieces[1].taille, "PDF", 3);
+        VERIFIER_EGAL_TEXTE(e->pieces[2].nom, "message.eml/message.eml");
+        VERIFIER_EGAL_TEXTE(e->pieces[2].type_declare, "message/rfc822");
+        VERIFIER_EGAL_TEXTE(e->pieces[3].nom, "Convocation.eml");
+    }
+    VERIFIER_EGAL_ENTIER(e->profondeur_max, 2);
+    email_liberer(e);
+}
+
+/* La limite de profondeur compte aussi les multiparts du message transféré. */
+static void test_mime_message_rfc822_profondeur(void)
+{
+    Chaine c;
+    chaine_init(&c);
+    chaine_ajouter_texte(&c, ENTETES_BASE "Content-Type: multipart/mixed; boundary=f\r\n\r\n"
+                                          "--f\r\nContent-Type: message/rfc822\r\n\r\n");
+    mt_message_imbrique(MIME_PROFONDEUR_MAX, &c);   /* 1 + 10 niveaux : un de trop */
+    chaine_ajouter_texte(&c, "--f--\r\n");
+    int code;
+    Email *e = analyser(c.donnees, c.taille, &code);
+    VERIFIER_EGAL_ENTIER(code, SM_ERR_PROFONDEUR);
+    VERIFIER(e != NULL && e->nb_pieces == 0 && e->texte_inclus == NULL);
+    email_liberer(e);
+    chaine_liberer(&c);
 }
 
 static void test_mime_identite(void)
@@ -389,6 +450,8 @@ void suite_mime(void)
     LANCER(test_mime_pas_d_entetes);
     LANCER(test_mime_frontiere_non_fermee);
     LANCER(test_mime_message_rfc822);
+    LANCER(test_mime_message_rfc822_contenu);
+    LANCER(test_mime_message_rfc822_profondeur);
     LANCER(test_mime_identite);
     LANCER(test_mime_identite_absente);
     LANCER(test_mime_corps_indisponible);

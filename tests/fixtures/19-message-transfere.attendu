@@ -1,0 +1,16 @@
+resultat: SM_OK
+message_id: f19@supcom.tn
+de_nom: Club Robotique
+de_adresse: robotique@supcom.tn
+domaine: supcom.tn
+objet: TR: Convocation
+date_envoi: 1795093500
+date_reception: 0
+texte_debut: Voir le message ci-joint.
+texte_inclus_debut: Réunion lundi à 10h, salle B12.
+html_present: 0
+profondeur_max: 2
+nb_pieces: 2
+piece: message.eml | message/rfc822 | 554 | 0
+piece: message.eml/convocation.pdf | application/pdf | 15 | 0
+avertissements: aucun

@@ -27,6 +27,9 @@
  */
 #define MIME_MARQUE_IMPORT "X-SupMail-Origine: import\r\n"
 
+/* Ligne qui précède, dans Email.texte_inclus, le texte de chaque message transféré. */
+#define MIME_SEPARATEUR_TRANSFERE "---------- Message transf\xC3\xA9r\xC3\xA9 ----------"
+
 #define MIME_PROFONDEUR_MAX 10    /* multiparts imbriqués (cahier des charges §7.1) */
 #define MIME_PARTIES_MAX    500   /* parties « feuilles » */
 #define MIME_ENTITES_MAX    1000  /* entités en tout (feuilles + multiparts) */
@@ -53,6 +56,9 @@ typedef struct {
                                       alors Received:, puis Date, puis l'heure courante */
     char        *texte;            /* corps texte en UTF-8, NULL si absent */
     char        *html;             /* corps HTML en UTF-8 (brut), NULL si absent */
+    char        *texte_inclus;     /* texte des messages transférés (message/rfc822, décodés sur un
+                                      niveau) : pour chacun, la ligne MIME_SEPARATEUR_TRANSFERE puis
+                                      son texte (ou son HTML converti) ; NULL s'il n'y en a pas */
     PieceJointe *pieces;
     size_t       nb_pieces;
     int          profondeur_max;   /* nombre de multiparts imbriqués */

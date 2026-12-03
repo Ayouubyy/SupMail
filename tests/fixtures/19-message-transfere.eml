@@ -1,0 +1,38 @@
+From: Club Robotique <robotique@supcom.tn>
+To: etudiants@supcom.tn
+Subject: TR: Convocation
+Date: Thu, 19 Nov 2026 13:05:00 +0000
+Message-ID: <f19@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mix-19"
+
+--mix-19
+Content-Type: text/plain; charset=utf-8
+
+Voir le message ci-joint.
+--mix-19
+Content-Type: message/rfc822
+Content-Disposition: attachment
+
+From: Scolarite SUP'COM <scolarite@supcom.tn>
+To: robotique@supcom.tn
+Subject: Convocation
+Date: Wed, 18 Nov 2026 09:00:00 +0000
+Message-ID: <f19-interne@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="int-19"
+
+--int-19
+Content-Type: text/plain; charset=iso-8859-1
+Content-Transfer-Encoding: quoted-printable
+
+R=E9union lundi =E0 10h, salle B12.
+--int-19
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="convocation.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSVFT0YK
+--int-19--
+
+--mix-19--

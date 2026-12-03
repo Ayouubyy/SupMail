@@ -28,3 +28,8 @@ capture réelle anonymisée (tâche 21).
 
 La fixture 16 est le **même message** que la 07, tel qu'Outlook sur le web l'exporte : elle vérifie que
 les deux chemins donnent la même empreinte (un seul enregistrement).
+
+La fixture 19 transfère un e-mail « comme pièce jointe » (`message/rfc822`, comme Outlook sur le web) :
+le message transféré est décodé sur un niveau. Son texte apparaît dans `texte_inclus_debut` (ligne
+présente seulement quand il y en a un) et ses pièces jointes sont nommées `message.eml/<nom>`, à
+côté de la pièce `message.eml` elle-même.

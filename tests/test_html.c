@@ -80,6 +80,18 @@ static void test_extrait(void)
     e.texte = NULL;
     e.html = NULL;
     VERIFIER_EGAL_TEXTE(extrait_construire(a, &e, EXTRAIT_POINTS_MAX), "");
+
+    /* Revue : le texte des messages transférés suit celui de l'e-mail dans l'extrait. */
+    e.texte_inclus = "---------- Message transf\xC3\xA9r\xC3\xA9 ----------\nR\xC3\xA9union lundi";
+    VERIFIER_EGAL_TEXTE(extrait_construire(a, &e, EXTRAIT_POINTS_MAX),
+                        "---------- Message transf\xC3\xA9r\xC3\xA9 ----------\nR\xC3\xA9union lundi");
+    e.texte = "Voir ci-dessous. ";
+    VERIFIER_EGAL_TEXTE(extrait_construire(a, &e, EXTRAIT_POINTS_MAX),
+                        "Voir ci-dessous.\n\n---------- Message transf\xC3\xA9r\xC3\xA9 ----------\nR\xC3\xA9union lundi");
+    e.texte = NULL;
+    e.html = "<p>Voir</p>";
+    VERIFIER_EGAL_TEXTE(extrait_construire(a, &e, EXTRAIT_POINTS_MAX),
+                        "Voir\n\n---------- Message transf\xC3\xA9r\xC3\xA9 ----------\nR\xC3\xA9union lundi");
     arene_liberer(a);
 }
 
