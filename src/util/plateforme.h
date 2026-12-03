@@ -69,6 +69,11 @@ char *pf_variable_env(const char *nom);
 int64_t  pf_maintenant(void);           /* secondes UTC */
 void     pf_dormir_ms(unsigned ms);
 uint32_t pf_aleatoire32(void);          /* générateur du système, sinon heure + compteur */
+/* n octets du générateur cryptographique du système (BCryptGenRandom, /dev/urandom), sans
+ * aucun repli : SM_OK, SM_ERR_ES si le générateur ne répond pas (le contenu de tampon est alors
+ * quelconque : à ne pas utiliser), SM_ERR_ARGUMENT si tampon est NULL avec n > 0. Sert aux
+ * délimiteurs des prompts de l'IA, qui ne doivent pas être devinables. */
+int      pf_aleatoire_octets(void *tampon, size_t n);
 
 /* Socket TCP pas encore connectée (avant connect()) : une connexion refusée doit échouer tout de
  * suite. Windows réémet le SYN et ne signale le refus qu'après environ 2 s : l'option

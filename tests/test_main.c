@@ -43,6 +43,8 @@ void suite_quarantaine(void);
 void suite_terminal(void);
 void suite_pieges(void);
 void suite_client_ia(void);
+void suite_garde_fou(void);
+void suite_prompt(void);
 
 int main(int argc, char **argv)
 {
@@ -88,6 +90,8 @@ int main(int argc, char **argv)
     suite_terminal();
     suite_pieges();
     suite_client_ia();
+    suite_garde_fou();
+    suite_prompt();
 
     return mt_resume();
 }

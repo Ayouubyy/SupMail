@@ -349,6 +349,34 @@ static void test_pf_divers(void)
     free(j);
 }
 
+/* Octets du générateur du système (délimiteurs des prompts, phase 4) : remplis, différents d'un
+ * tirage à l'autre, et toutes les valeurs d'octet finissent par sortir. */
+static void test_pf_aleatoire_octets(void)
+{
+    unsigned char a[32], b[32];
+    memset(a, 0, sizeof a);
+    memset(b, 0, sizeof b);
+    VERIFIER_EGAL_ENTIER(pf_aleatoire_octets(a, sizeof a), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_aleatoire_octets(b, sizeof b), SM_OK);
+    VERIFIER(memcmp(a, b, sizeof a) != 0);
+    static const unsigned char zero[32];
+    VERIFIER(memcmp(a, zero, sizeof a) != 0);
+
+    VERIFIER_EGAL_ENTIER(pf_aleatoire_octets(NULL, 0), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_aleatoire_octets(NULL, 4), SM_ERR_ARGUMENT);
+
+    /* Un gros tirage (plusieurs lectures sous POSIX) : chaque valeur d'octet apparaît. */
+    static unsigned char gros[65536];
+    VERIFIER_EGAL_ENTIER(pf_aleatoire_octets(gros, sizeof gros), SM_OK);
+    int vus[256] = { 0 };
+    for (size_t i = 0; i < sizeof gros; i++)
+        vus[gros[i]] = 1;
+    int nb = 0;
+    for (int i = 0; i < 256; i++)
+        nb += vus[i];
+    VERIFIER_EGAL_ENTIER(nb, 256);
+}
+
 /* Revue : une variable d'environnement accentuée est lue en UTF-8 (sous Windows, getenv donnerait
  * la page de code ANSI). */
 static void test_pf_variable_env(void)
@@ -404,6 +432,7 @@ void suite_plateforme(void)
     LANCER(test_pf_verrou_exclusif);
     LANCER(test_pf_verrou_titulaire);
     LANCER(test_pf_divers);
+    LANCER(test_pf_aleatoire_octets);
     LANCER(test_pf_variable_env);
     LANCER(test_journal_format);
 }

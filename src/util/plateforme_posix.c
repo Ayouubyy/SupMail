@@ -328,6 +328,32 @@ int pf_socket_refus_rapide(uintptr_t descripteur)
     return SM_OK;
 }
 
+int pf_aleatoire_octets(void *tampon, size_t n)
+{
+    if (n == 0)
+        return SM_OK;
+    if (tampon == NULL)
+        return SM_ERR_ARGUMENT;
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return SM_ERR_ES;
+    unsigned char *p = tampon;
+    while (n > 0) {   /* une lecture peut rendre moins que demandé, ou être interrompue */
+        size_t morceau = n > 65536 ? 65536 : n;
+        ssize_t lu = read(fd, p, morceau);
+        if (lu < 0 && errno == EINTR)
+            continue;
+        if (lu <= 0) {
+            close(fd);
+            return SM_ERR_ES;
+        }
+        p += (size_t)lu;
+        n -= (size_t)lu;
+    }
+    close(fd);
+    return SM_OK;
+}
+
 struct Verrou {
     int fd;
 };
