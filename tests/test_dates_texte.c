@@ -245,6 +245,14 @@ static void test_dates_texte_relatifs(void)
     AUCUNE_DATE("les métiers de demain", JEU3);
     UNE_DATE("la réunion de demain à 10h", JEU3, tunis(2026, 12, 4, 10, 0), 0, 1, "", "la réunion");
     UNE_DATE("à partir de demain", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
+    /* Une séance « de demain » est une date (revue p4-dates). */
+    UNE_DATE("Rappel : le TP de demain aura lieu en salle B12", JEU3, minuit(2026, 12, 4), 0, 0,
+             "salle B12", "Rappel : le TP aura lieu");
+    UNE_DATE("À compter de demain, les cours ont lieu en amphi A", JEU3, minuit(2026, 12, 4), 0, 0,
+             "amphi A", "les cours ont lieu");
+    UNE_DATE("L'examen de demain est reporté", JEU3, minuit(2026, 12, 4), 0, 0, "",
+             "L'examen est reporté");
+    AUCUNE_DATE("l'école de demain", JEU3);
 }
 
 static void test_dates_texte_annee(void)

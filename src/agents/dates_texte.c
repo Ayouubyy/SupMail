@@ -441,6 +441,14 @@ static int plage(const Jma *a, const Jma *b, int64_t aujourdhui, DateLue *r)
     return 1;
 }
 
+/* Mots devant « de demain » qui en font une date : « à partir de demain », « à compter de
+ * demain », « le TP de demain », « l'examen de demain ». */
+static const char *const AVANT_DE_DEMAIN[] = {
+    "partir", "compter", "cours", "td", "tp", "ds", "seance", "seances", "examen", "examens",
+    "controle", "test", "reunion", "soutenance", "soutenances", "rattrapage", "conference",
+    "atelier", "formation", "presentation", "oral", "epreuve", NULL,
+};
+
 /* « demain », « après-demain », « aujourd'hui » au jeton j. */
 static int lire_relatif(const Texte *x, const Jeton *j, const Jeton prec[2], int64_t aujourdhui,
                         DateLue *r)
@@ -450,7 +458,7 @@ static int lire_relatif(const Texte *x, const Jeton *j, const Jeton prec[2], int
     if (est_mot(j, "demain")) {
         delta = 1;
         /* « les métiers de demain » : il faudra une heure (« la réunion de demain à 10h »). */
-        r->faible = est_mot(&prec[0], "de") && !est_mot(&prec[1], "partir");
+        r->faible = est_mot(&prec[0], "de") && !est_mot_de(&prec[1], AVANT_DE_DEMAIN);
     } else if (est_mot(j, "aujourdhui")) {
         delta = 0;
     } else if (est_mot(j, "aujourd")) {
@@ -919,7 +927,7 @@ static size_t fin_phrase(const Texte *x, size_t pos)
 /* Mots de liaison : retirés devant une expression ôtée et en fin de titre. */
 static const char *const LIAISONS[] = {
     "a", "au", "aux", "le", "la", "les", "l", "du", "de", "des", "d", "en", "dans", "avant",
-    "apres", "pour", "depuis", "jusqu", "partir", "ce", "cet", "cette", "et", "ou", "entre",
+    "apres", "pour", "depuis", "jusqu", "partir", "compter", "ce", "cet", "cette", "et", "ou", "entre",
     "vers", "par", "sur", "ici", NULL,
 };
 

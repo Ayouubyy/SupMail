@@ -11,8 +11,9 @@
  *   - « du 3 au 5 décembre », « du lundi 7 au vendredi 11 décembre » : journées entières, la fin
  *     est le lendemain du dernier jour (une heure éventuelle est ignorée) ;
  *   - « aujourd'hui », « demain », « après-demain », « ce vendredi » (aujourd'hui compris),
- *     « mardi prochain » (le prochain mardi après aujourd'hui) ; « de demain » seul (« les
- *     métiers de demain ») n'est retenu que si une heure suit ;
+ *     « mardi prochain » (le prochain mardi après aujourd'hui) ; « de demain » (« les métiers
+ *     de demain ») n'est retenu que si une heure suit, ou après « à partir », « à compter » ou
+ *     une séance (« le TP de demain », « l'examen de demain ») ;
  *   - l'heure juste après la date (un lieu peut s'intercaler : « le 3 décembre en amphi A à
  *     9h » ; « : » ou un tiret aussi : « lundi 7 décembre : 9h-11h »), ou juste avant, sur la
  *     même ligne : « à 9h », « 9h30 », « 9 h 30 », « 14:30 », « à midi », « jusqu'à 23h59 »,
