@@ -882,6 +882,45 @@ static void test_regles_mots_ecole(void)
     VERIFIER_EGAL_ENTIER(categorie_objet("Remise du projet"), CAT_DEVOIR);
 }
 
+/* « % » n'est un mot de PUBLICITÉ qu'après un nombre, et jamais dans un encodage d'URL (%2C, %3a). */
+static void test_regles_pourcent(void)
+{
+    /* Lien Google Maps envoyé par une amie : reste PERSONNEL. */
+    Classification c = classer("Yasmine", "yasmine.b@gmail.com", "Regarde \xC3\xA7" "a",
+                               "Le resto dont je te parlais : "
+                               "https://www.google.com/maps/place/Sousse%2C+Tunisie", NULL, 0);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_PERSONNEL);
+    VERIFIER(!a_etiquette(&c, "%"));
+
+    /* Lien Teams d'un enseignant et lien réécrit par Safe Links : aucun « % » compté, même
+     * après un nombre (« 19%3a », « 2024%2F », « 05%7C »). */
+    c = classer(NULL, "prof@supcom.tn", "Chapitre 3",
+                "Rejoindre : https://teams.microsoft.com/l/meetup-join/19%3ameeting_ZmE5%40thread.v2/0"
+                "?context=%7b%22Tid%22%3a%2212%22%7d et https://eur01.safelinks.protection.outlook.com/"
+                "?url=https%3A%2F%2Fexemple.tn%2F2024%2Fcours&data=05%7C02%7C", NULL, 0);
+    VERIFIER_EGAL_ENTIER(c.categorie, CAT_COURS);
+    VERIFIER(!a_etiquette(&c, "%"));
+    VERIFIER(PROCHE(c.confiance, 0.75f));   /* COURS 2 + 1 contre 1 */
+
+    /* Sans nombre devant : rien. */
+    VERIFIER_EGAL_ENTIER(categorie_objet("% de r\xC3\xA9ussite"), CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Taux en %"), CAT_INCONNU);
+
+    /* Après un nombre, collé ou séparé par des blancs (espace, insécable, fine insécable). */
+    static const char *const REMISES[] = {
+        "-40% sur tout", "-40 % sur tout", "Jusqu'\xC3\xA0 50\xC2\xA0%", "Jusqu'\xC3\xA0 50\xE2\x80\xAF%",
+        "Seulement 30 %.", "70% !", "20\xEF\xBC\x85 sur les livres",
+    };
+    for (size_t i = 0; i < sizeof REMISES / sizeof REMISES[0]; i++) {
+        c = classer(NULL, "a@exemple.tn", REMISES[i], NULL, NULL, 0);
+        VERIFIER_EGAL_ENTIER(c.categorie, CAT_PUBLICITE);
+        VERIFIER(a_etiquette(&c, "%"));
+    }
+    /* Un mot ou une ponctuation entre le nombre et « % » : rien. */
+    VERIFIER_EGAL_ENTIER(categorie_objet("40 ans, % inconnu"), CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(categorie_objet("Version 2b%"), CAT_INCONNU);
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Entrées hostiles
  * ------------------------------------------------------------------------------------------- */
@@ -988,8 +1027,12 @@ static void test_regles_textes_hostiles(void)
     char *bizarre = malloc(REGLES_TEXTE_MAX + 1);
     VERIFIER(bizarre != NULL);
     if (bizarre != NULL) {
-        memset(bizarre, '%', REGLES_TEXTE_MAX);
+        memset(bizarre, '%', REGLES_TEXTE_MAX);   /* « % » sans nombre devant : pas un mot */
         bizarre[REGLES_TEXTE_MAX] = '\0';
+        VERIFIER_EGAL_ENTIER(classer(NULL, "a@exemple.tn", "", bizarre, NULL, 0).categorie,
+                             CAT_INCONNU);
+        for (size_t i = 0; i < REGLES_TEXTE_MAX; i++)   /* « 9%9%9%… » : un mot par octet */
+            bizarre[i] = (char)("9%"[i % 2]);
         VERIFIER_EGAL_ENTIER(classer(NULL, "a@exemple.tn", "", bizarre, NULL, 0).categorie,
                              CAT_PUBLICITE);
         for (size_t i = 0; i < REGLES_TEXTE_MAX; i++)
@@ -1109,6 +1152,7 @@ void suite_regles(void)
     LANCER(test_regles_declenchees);
     LANCER(test_regles_pluriels);
     LANCER(test_regles_mots_ecole);
+    LANCER(test_regles_pourcent);
     LANCER(test_regles_arguments);
     LANCER(test_regles_regles_invalides);
     LANCER(test_regles_textes_hostiles);

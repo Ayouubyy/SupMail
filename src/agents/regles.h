@@ -32,7 +32,9 @@
  *   - accents et casse ignorés (« CONTRÔLE » = « controle »), œ = oe ; apostrophes, tirets, blancs
  *     et ponctuation séparent les mots ; caractères invisibles et accents combinants ignorés ;
  *   - mots entiers : « cours » n'est pas trouvé dans « parcours » ni « concours » ; lettres et
- *     chiffres sont des mots distincts (« TP3 » contient « tp ») ; « % » est un mot à lui seul ;
+ *     chiffres sont des mots distincts (« TP3 » contient « tp ») ; « % » est un mot à lui seul,
+ *     mais dans un texte seulement juste après un nombre (« -40 % », « 40% ») et hors encodage
+ *     d'URL (« 19%3a », « Sousse%2C » : « % » suivi de deux chiffres hexadécimaux) ;
  *   - pluriels (décision R6) : un mot-clé ne perd jamais son s ou x final (« MLS » n'est pas
  *     « ML », « soldes » n'est pas « solde ») ; un mot du texte est cherché tel qu'il est écrit,
  *     puis, s'il a au moins 4 lettres, sans son s ou x final (« examens » = « examen », « comptes

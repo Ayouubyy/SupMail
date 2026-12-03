@@ -277,9 +277,23 @@ static void finir_jeton(char *t, size_t *pos, Classe classe, size_t lettres, siz
     (*nb)++;
 }
 
+/* Blancs admis entre un nombre et « % » : espace, tabulation, insécable, espaces typographiques
+ * (dont l'espace fine), espace fine insécable. */
+static int blanc_avant_pourcent(uint32_t cp)
+{
+    return cp == ' ' || cp == '\t' || cp == 0xA0 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F;
+}
+
+static int hexadecimal(unsigned char o)
+{
+    return (o >= '0' && o <= '9') || (o >= 'a' && o <= 'f') || (o >= 'A' && o <= 'F');
+}
+
 /* Découpe les n premiers octets de s en jetons normalisés (voir regles.h). Un octet qui n'est pas
  * de l'UTF-8 valide sépare deux mots. texte : 1 pour un texte (objet, corps, nom), 0 pour un
- * mot-clé. SM_OK ou SM_ERR_MEMOIRE. */
+ * mot-clé. Dans un texte, « % » n'est un mot qu'après un nombre (rien entre les deux que des
+ * blancs) et s'il n'est pas suivi de deux chiffres hexadécimaux (encodage d'URL : « 19%3a »,
+ * « %2C ») ; sinon il sépare deux mots. SM_OK ou SM_ERR_MEMOIRE. */
 static int decouper(Arene *a, const char *s, size_t n, int texte, Jetons *j)
 {
     j->jetons = NULL;
@@ -302,31 +316,43 @@ static int decouper(Arene *a, const char *s, size_t n, int texte, Jetons *j)
     const unsigned char *p = (const unsigned char *)s;
     size_t i = 0, pos = 0, lettres = 0, nb = 0;
     Classe courante = CL_SEPARATEUR;   /* classe du jeton en cours, CL_SEPARATEUR si aucun */
+    int apres_nombre = 0;              /* un nombre vient de finir, suivi au plus de blancs */
     while (i < n) {
         size_t l = utf8_sequence_valide(p + i, n - i);
         char repli[2];
         size_t nb_repli = 0;
+        uint32_t cp = 0;
         Classe c;
         if (l == 0) {
             l = 1;
             c = CL_SEPARATEUR;
         } else {
-            c = classer_point(decoder_point(p + i, l), repli, &nb_repli);
+            cp = decoder_point(p + i, l);
+            c = classer_point(cp, repli, &nb_repli);
         }
         if (c == CL_IGNORE) {
             i += l;
             continue;
         }
         if (courante != CL_SEPARATEUR && c != courante) {
+            apres_nombre = courante == CL_CHIFFRE;
             finir_jeton(t, &pos, courante, lettres, &nb, pluriel);
             courante = CL_SEPARATEUR;
         }
         if (c == CL_POURCENT) {
-            if (pluriel != NULL)
-                pluriel[nb] = 0;
-            t[pos++] = '%';
-            t[pos++] = '\0';
-            nb++;
+            /* i + l ≤ n : les deux octets suivants existent si n − i − l ≥ 2. */
+            int encodage = n - i - l >= 2 && hexadecimal(p[i + l]) && hexadecimal(p[i + l + 1]);
+            if (!texte || (apres_nombre && !encodage)) {
+                if (pluriel != NULL)
+                    pluriel[nb] = 0;
+                t[pos++] = '%';
+                t[pos++] = '\0';
+                nb++;
+            }
+            apres_nombre = 0;
+        } else if (c == CL_SEPARATEUR) {
+            if (!blanc_avant_pourcent(cp))   /* octet invalide : cp vaut 0 */
+                apres_nombre = 0;
         } else if (c == CL_LETTRE || c == CL_CHIFFRE) {
             if (courante == CL_SEPARATEUR) {
                 courante = c;
