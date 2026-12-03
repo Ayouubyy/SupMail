@@ -163,6 +163,13 @@ static void test_serveur_arguments(void)
     VERIFIER(s == NULL);
     VERIFIER_EGAL_ENTIER(serveur_demarrer(&s, 65536, NULL, NULL), SM_ERR_ARGUMENT);
     VERIFIER_EGAL_ENTIER(serveur_demarrer(NULL, 8080, NULL, NULL), SM_ERR_ARGUMENT);
+    /* Port 80 : le navigateur enverrait « Host: 127.0.0.1 » sans le port, que le serveur
+     * refuserait (403) ; mieux vaut le dire au démarrage. */
+    s = (ServeurWeb *)1;
+    VERIFIER_EGAL_ENTIER(serveur_demarrer(&s, 80, NULL, NULL), SM_ERR_ARGUMENT);
+    VERIFIER(s == NULL);
+    if (s != NULL && s != (ServeurWeb *)1)
+        serveur_arreter(s);
     serveur_arreter(NULL);
     serveur_poll(NULL, 0);
     serveur_delai_inactivite(NULL, 10);

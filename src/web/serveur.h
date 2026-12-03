@@ -60,8 +60,10 @@ typedef struct ServeurWeb ServeurWeb;
 typedef int (*GestionnaireApi)(void *contexte, const char *methode, const char *chemin,
                                const char *corps, size_t n, Chaine *reponse_json, int *statut_http);
 
-/* Démarre le serveur sur http://127.0.0.1:<port>. port : 1 à 65535, ou 0 pour un port libre
- * choisi par le système (tests). g peut être NULL : /api/ répond alors 404.
+/* Démarre le serveur sur http://127.0.0.1:<port>. port : 1 à 65535 sauf 80, ou 0 pour un port
+ * libre choisi par le système (tests). Le port 80 est refusé (SM_ERR_ARGUMENT) : le navigateur
+ * n'écrit pas ce port par défaut dans Host ni dans Origin, et le serveur, qui les exige avec le
+ * port, répondrait 403 à tout. g peut être NULL : /api/ répond alors 404.
  * SM_OK, SM_ERR_ARGUMENT, SM_ERR_MEMOIRE, ou SM_ERR_ES (port déjà pris, pas de générateur
  * aléatoire sûr pour le jeton). En cas d'échec, *s vaut NULL. */
 int serveur_demarrer(ServeurWeb **s, int port, GestionnaireApi g, void *contexte);

@@ -487,7 +487,7 @@ int serveur_demarrer(ServeurWeb **sortie, int port, GestionnaireApi g, void *con
     if (sortie == NULL)
         return SM_ERR_ARGUMENT;
     *sortie = NULL;
-    if (port < 0 || port > 65535)
+    if (port < 0 || port > 65535 || port == 80)   /* 80 : voir serveur.h */
         return SM_ERR_ARGUMENT;
 
     ServeurWeb *s = calloc(1, sizeof *s);
