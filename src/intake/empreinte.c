@@ -21,6 +21,37 @@ static void ajouter_minuscules(Sha256 *s, const char *texte)
     }
 }
 
+static int est_blanc(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/* Texte sans blancs autour, chaque suite de blancs (espaces, tabulations, sauts de ligne laissés
+ * par le pliage) réduite à une espace : « Rappel  TP3\t et DS » → « Rappel TP3 et DS ». */
+static void ajouter_blancs_reduits(Sha256 *s, const char *texte)
+{
+    int blanc_en_attente = 0, debut = 1;
+    for (const char *p = texte; *p != '\0'; p++) {
+        if (est_blanc(*p)) {
+            blanc_en_attente = !debut;
+            continue;
+        }
+        if (blanc_en_attente)
+            sha256_maj(s, " ", 1);
+        sha256_maj(s, p, 1);
+        blanc_en_attente = 0;
+        debut = 0;
+    }
+}
+
+/* invitation.ics que la macro régénère pour chaque réunion capturée : sa taille change d'une
+ * capture à l'autre (réunion acceptée entre-temps…), on ne la compte pas dans la liste. */
+static int invitation_regeneree(const PieceJointe *p)
+{
+    return strcmp(p->nom, "invitation.ics") == 0 && p->type_declare != NULL
+        && strcmp(p->type_declare, "text/calendar") == 0;
+}
+
 /* Contexte du tri : qsort ne transmet pas de paramètre, on trie des pointeurs. */
 static int comparer_pieces(const void *a, const void *b)
 {
@@ -44,19 +75,29 @@ int empreinte_calculer(const Email *e, char hex[65])
         qsort(tri, e->nb_pieces, sizeof *tri, comparer_pieces);
     }
 
-    const char *date = entetes_trouver(&e->entetes, "Date");
     Sha256 s;
     sha256_init(&s);
-    ajouter(&s, "supmail-empreinte-v1\n");
+    ajouter(&s, "supmail-empreinte-v2\n");
     ajouter_minuscules(&s, e->message_id ? e->message_id : "");
     ajouter(&s, "\n");
-    ajouter(&s, date ? date : "");
+    if (e->date_envoi != 0) {
+        /* Date analysée : le pliage, le jour de la semaine ou le fuseau d'écriture ne comptent plus. */
+        char date[32];
+        snprintf(date, sizeof date, "%lld", (long long)e->date_envoi);
+        ajouter(&s, date);
+    } else {
+        /* Date absente ou illisible : son texte, blancs réduits, départage encore deux e-mails. */
+        const char *date = entetes_trouver(&e->entetes, "Date");
+        ajouter_blancs_reduits(&s, date ? date : "");
+    }
     ajouter(&s, "\n");
     ajouter_minuscules(&s, e->de_adresse ? e->de_adresse : "");
     ajouter(&s, "\n");
-    ajouter(&s, e->objet ? e->objet : "");
+    ajouter_blancs_reduits(&s, e->objet ? e->objet : "");
     ajouter(&s, "\n");
     for (size_t i = 0; i < e->nb_pieces; i++) {
+        if (invitation_regeneree(tri[i]))
+            continue;
         char taille[32];
         snprintf(taille, sizeof taille, "\t%llu\n", (unsigned long long)tri[i]->taille);
         ajouter(&s, tri[i]->nom);

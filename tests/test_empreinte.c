@@ -36,9 +36,54 @@ static void test_empreinte_format_exact(void)
                     "--f\r\nContent-Disposition: attachment; filename=b.txt\r\n\r\nabc\r\n--f--\r\n";
     char hex[65], attendu[65];
     empreinte_de(s, hex);
-    const char *canonique = "supmail-empreinte-v1\nabc@x\nThu, 19 Nov 2026 13:05:00 +0000\na@b.tn\nSalut\nb.txt\t3\n";
+    /* v2 : la date est la date d'envoi analysée (secondes UTC), plus le texte brut de l'en-tête. */
+    const char *canonique = "supmail-empreinte-v2\nabc@x\n1795093500\na@b.tn\nSalut\nb.txt\t3\n";
     sha256_hex(canonique, strlen(canonique), attendu);
     VERIFIER_EGAL_TEXTE(hex, attendu);
+}
+
+#define ENTETES_EMPREINTE(date, objet)                                                     \
+    "Message-ID: <pli@x>\r\nDate: " date "\r\nFrom: a@b.tn\r\nSubject: " objet "\r\n\r\ncorps"
+
+/* Revue : le même e-mail venu de deux sources (macro, export OWA) peut avoir un en-tête Date ou
+ * Subject plié ou espacé autrement, ou une date écrite dans un autre fuseau : même empreinte. */
+static void test_empreinte_pliage_et_blancs(void)
+{
+    char h1[65], h2[65], h3[65], h4[65], h5[65];
+    empreinte_de(ENTETES_EMPREINTE("Thu, 19 Nov 2026 13:05:00 +0000", "Rappel TP3 et DS"), h1);
+    empreinte_de(ENTETES_EMPREINTE("Thu,\r\n 19 Nov 2026 14:05:00 +0100 (CET)", "Rappel  TP3\r\n\tet DS"), h2);
+    empreinte_de(ENTETES_EMPREINTE("19 Nov 2026 13:05 GMT", " Rappel TP3 et  DS "), h3);
+    VERIFIER_EGAL_TEXTE(h1, h2);
+    VERIFIER_EGAL_TEXTE(h1, h3);
+    /* Objet ou date vraiment différents : empreintes différentes. */
+    empreinte_de(ENTETES_EMPREINTE("Thu, 19 Nov 2026 13:05:01 +0000", "Rappel TP3 et DS"), h4);
+    empreinte_de(ENTETES_EMPREINTE("Thu, 19 Nov 2026 13:05:00 +0000", "Rappel TP3 et DS2"), h5);
+    VERIFIER(strcmp(h1, h4) != 0);
+    VERIFIER(strcmp(h1, h5) != 0);
+    /* Date illisible : son texte (blancs réduits) départage encore deux e-mails. */
+    char h6[65], h7[65], h8[65];
+    empreinte_de(ENTETES_EMPREINTE("hier  soir", "x"), h6);
+    empreinte_de(ENTETES_EMPREINTE("hier\r\n soir", "x"), h7);
+    empreinte_de(ENTETES_EMPREINTE("demain", "x"), h8);
+    VERIFIER_EGAL_TEXTE(h6, h7);
+    VERIFIER(strcmp(h6, h8) != 0);
+}
+
+#define REUNION(ics)                                                                            \
+    "Message-ID: <reunion@x>\r\nDate: Thu, 19 Nov 2026 13:05:00 +0000\r\nFrom: a@b.tn\r\n"     \
+    "Subject: Atelier\r\nContent-Type: multipart/mixed; boundary=f\r\n\r\n"                     \
+    "--f\r\nContent-Type: text/plain\r\n\r\nVenez.\r\n"                                         \
+    "--f\r\nContent-Type: text/calendar; method=REQUEST; charset=utf-8\r\n"                     \
+    "Content-Disposition: attachment; filename=\"invitation.ics\"\r\n\r\n" ics "\r\n--f--\r\n"
+
+/* Revue : la macro régénère invitation.ics à chaque capture (sa taille change si la réunion a été
+ * acceptée entre-temps) ; elle ne compte pas dans la liste des pièces jointes de l'empreinte. */
+static void test_empreinte_invitation_regeneree(void)
+{
+    char h1[65], h2[65];
+    empreinte_de(REUNION("BEGIN:VCALENDAR\r\nEND:VCALENDAR"), h1);
+    empreinte_de(REUNION("BEGIN:VCALENDAR\r\nX-ACCEPTEE:1\r\nEND:VCALENDAR"), h2);
+    VERIFIER_EGAL_TEXTE(h1, h2);
 }
 
 static void test_empreinte_frontieres_differentes(void)
@@ -127,6 +172,8 @@ void suite_empreinte(void)
 {
     LANCER(test_empreinte_sans_message_id_contenu);
     LANCER(test_empreinte_format_exact);
+    LANCER(test_empreinte_pliage_et_blancs);
+    LANCER(test_empreinte_invitation_regeneree);
     LANCER(test_empreinte_frontieres_differentes);
     LANCER(test_empreinte_ordre_pieces);
     LANCER(test_empreinte_objet_different);
