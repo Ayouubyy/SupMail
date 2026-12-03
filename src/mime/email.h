@@ -41,6 +41,9 @@ typedef struct {
     int                  en_ligne;      /* Content-Disposition: inline */
     const unsigned char *donnees;       /* octets décodés */
     size_t               taille;
+    char                *methode;       /* text/calendar seulement : paramètre method du
+                                           Content-Type, en majuscules ASCII (« REQUEST »,
+                                           « CANCEL ») ; NULL sinon, ou s'il est absent ou vide */
 } PieceJointe;
 
 typedef struct {

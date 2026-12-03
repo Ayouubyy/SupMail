@@ -13,8 +13,8 @@
 #include <string.h>
 
 static const PieceJointe PIECES[2] = {
-    { "emploi.pdf", "application/pdf", NULL, 0, (const unsigned char *)"%PDF", 4 },
-    { "logo.png", "image/png", "logo1", 1, (const unsigned char *)"PNG", 3 },
+    { "emploi.pdf", "application/pdf", NULL, 0, (const unsigned char *)"%PDF", 4, NULL },
+    { "logo.png", "image/png", "logo1", 1, (const unsigned char *)"PNG", 3, NULL },
 };
 static const Alerte ALERTE = { "intake", "eml_mal_forme", "moyenne", "code=2" };
 
