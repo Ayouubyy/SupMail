@@ -1,5 +1,7 @@
 /* plateforme_win.c — couche plateforme pour Windows (chemins UTF-8 → API Win32 « W »). */
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>   /* avant windows.h */
+#include <mstcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
 #include <shellapi.h>
@@ -334,6 +336,17 @@ uint32_t pf_aleatoire32(void)
     if (BCryptGenRandom(NULL, (PUCHAR)&r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0)
         return r;
     return (uint32_t)GetTickCount() ^ (uint32_t)pf_maintenant() ^ (++compteur * 2654435761u);
+}
+
+int pf_socket_refus_rapide(uintptr_t descripteur)
+{
+    TCP_INITIAL_RTO_PARAMETERS p;
+    DWORD n = 0;
+    p.Rtt = TCP_INITIAL_RTO_UNSPECIFIED_RTT;
+    p.MaxSynRetransmissions = TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS;
+    if (WSAIoctl((SOCKET)descripteur, SIO_TCP_INITIAL_RTO, &p, sizeof p, NULL, 0, &n, NULL, NULL) != 0)
+        return SM_ERR_ES;
+    return SM_OK;
 }
 
 struct Verrou {
