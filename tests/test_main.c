@@ -40,6 +40,7 @@ void suite_dates_texte(void);
 void suite_encodage(void);
 void suite_securite(void);
 void suite_quarantaine(void);
+void suite_terminal(void);
 
 int main(int argc, char **argv)
 {
@@ -82,6 +83,7 @@ int main(int argc, char **argv)
     suite_encodage();
     suite_securite();
     suite_quarantaine();
+    suite_terminal();
 
     return mt_resume();
 }
