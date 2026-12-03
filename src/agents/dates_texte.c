@@ -812,15 +812,16 @@ static int lire_lieu(const Texte *x, const Jeton *j, size_t *fin)
 static const char *const AVANT_LIEU[] = { "en", "au", "a", "l", "dans", "la", NULL };
 
 /* L'heure qui suit la date (dont le dernier jeton est dernier), éventuellement après un lieu :
- * « le 3 décembre à 9h », « le 3 décembre en amphi A à 9h », « le 3 décembre, amphi A, 9h ». */
+ * « le 3 décembre à 9h », « le 3 décembre en amphi A à 9h », « le 3 décembre, amphi A, 9h »,
+ * « le 3 décembre : 9h-11h », « jeudi 10 décembre - 14h ». */
 static int heure_apres(const Texte *x, const Jeton *dernier, Horaire *h)
 {
     Jeton k;
     suivant(x, dernier, &k);
+    if (est_signe(&k, ',') || est_signe(&k, ':') || est_tiret(&k))
+        suivant(x, &k, &k);
     if (lire_horaire(x, &k, h))
         return 1;
-    if (est_signe(&k, ','))
-        suivant(x, &k, &k);
     for (int i = 0; i < 3 && (est_mot_de(&k, AVANT_LIEU) || est_apostrophe(&k)); i++)
         suivant(x, &k, &k);
     size_t f;
@@ -1187,16 +1188,21 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
                 dernier = heure ? &h.dernier : &d.dernier;
             }
         } else if (lire_horaire(&x, &j, &h)) {
-            /* L'heure avant la date : « à 14h le 15 novembre », « 10h, le 4 décembre ». */
+            /* L'heure avant la date : « à 14h le 15 novembre », « 10h, le 4 décembre », sur la
+               même ligne (« Horaires : 8h30-17h » en tête d'un e-mail n'est l'heure d'aucune date
+               des lignes suivantes). Une heure écrite après une date (« lundi 7 décembre :
+               9h-11h, mardi 8 ») a déjà été prise par heure_apres et n'arrive pas ici. */
             Jeton avant[2], k;
             avant[0] = h.dernier;
             memset(&avant[1], 0, sizeof avant[1]);
             suivant(&x, &h.dernier, &k);
+            int lignes = k.lignes;
             if (est_signe(&k, ',')) {
                 avant[0] = k;
                 suivant(&x, &avant[0], &k);
+                lignes += k.lignes;
             }
-            if (k.type != J_FIN && lire_date(&x, &k, avant, s.aujourdhui, &d)) {
+            if (k.type != J_FIN && lignes == 0 && lire_date(&x, &k, avant, s.aujourdhui, &d)) {
                 if (heure_apres(&x, &d.dernier, &h2)) {
                     emettre(&s, &d, &h2);
                     dernier = &h2.dernier;

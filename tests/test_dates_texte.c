@@ -150,6 +150,31 @@ static void test_dates_texte_heures(void)
     UNE_DATE("le 4 décembre\n\nà 9h", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
 }
 
+/* Revue p4-dates, constat 2 : « date : heure » et « date - heure » ; une heure écrite avant une
+   date ne s'y rattache que sur la même ligne. */
+static void test_dates_texte_heure_apres_signe(void)
+{
+    DateTexte d[NB_MAX];
+    const char *t = "DS lundi 7 décembre : 9h-11h, mardi 8 décembre : 14h-16h";
+    size_t nb = extraire(__LINE__, t, JEU3, d, NB_MAX);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        VERIFIER_EGAL_ENTIER(d[0].debut, tunis(2026, 12, 7, 9, 0));
+        VERIFIER_EGAL_ENTIER(d[0].fin, tunis(2026, 12, 7, 11, 0));
+        VERIFIER_EGAL_ENTIER(d[1].debut, tunis(2026, 12, 8, 14, 0));
+        VERIFIER_EGAL_ENTIER(d[1].fin, tunis(2026, 12, 8, 16, 0));
+        VERIFIER_EGAL_TEXTE(d[0].titre, "DS");
+    }
+    UNE_DATE("Horaires : 8h30-17h\nLe 24 décembre : fermeture à 12h", JEU3, minuit(2026, 12, 24), 0, 0,
+             "", "fermeture");
+    UNE_DATE("Le 4 décembre : 10h", JEU3, tunis(2026, 12, 4, 10, 0), 0, 1, "", "");
+    UNE_DATE("Jeudi 10 décembre - 14h", JEU3, tunis(2026, 12, 10, 14, 0), 0, 1, "", "");
+    UNE_DATE("Jeudi 10 décembre – 14h-16h, amphi A", JEU3, tunis(2026, 12, 10, 14, 0),
+             tunis(2026, 12, 10, 16, 0), 1, "amphi A", "");
+    /* L'heure avant la date, sur une autre ligne : rien ne les relie. */
+    UNE_DATE("Permanence à 14h\nle 4 décembre", JEU3, minuit(2026, 12, 4), 0, 0, "", "");
+}
+
 static void test_dates_texte_plages_horaires(void)
 {
     UNE_DATE("le 4 décembre 14h-16h", JEU3, tunis(2026, 12, 4, 14, 0), tunis(2026, 12, 4, 16, 0), 1,
@@ -628,6 +653,7 @@ void suite_dates_texte(void)
     LANCER(test_dates_texte_exemples_demandes);
     LANCER(test_dates_texte_numeriques);
     LANCER(test_dates_texte_heures);
+    LANCER(test_dates_texte_heure_apres_signe);
     LANCER(test_dates_texte_plages_horaires);
     LANCER(test_dates_texte_relatifs);
     LANCER(test_dates_texte_annee);
