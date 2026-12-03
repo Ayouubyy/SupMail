@@ -41,6 +41,7 @@ void suite_encodage(void);
 void suite_securite(void);
 void suite_quarantaine(void);
 void suite_terminal(void);
+void suite_pieges(void);
 
 int main(int argc, char **argv)
 {
@@ -84,6 +85,7 @@ int main(int argc, char **argv)
     suite_securite();
     suite_quarantaine();
     suite_terminal();
+    suite_pieges();
 
     return mt_resume();
 }
