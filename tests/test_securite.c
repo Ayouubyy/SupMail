@@ -561,18 +561,22 @@ static void test_securite_message_illisible(void)
     static const char NOTES[] = "Nom: Ben Salah\nSalle: B12\n\nR\xC3\xA9vision du chapitre 3.\n";
     static const char ICS[] = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:Examen\r\n"
                               "DTSTART:20261215T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-    MtPiece p[2] = {
+    /* Rapport de non-remise (multipart/report) : message/delivery-status est lisible, sans pièce. */
+    static const char DSN[] = "Reporting-MTA: dns;mx.supcom.tn\r\nArrival-Date: Tue, 1 Dec 2026 "
+                              "10:00:00 +0000\r\n\r\nFinal-Recipient: rfc822;absent@supcom.tn\r\n"
+                              "Action: failed\r\nStatus: 5.1.1\r\n";
+    MtPiece p[3] = {
         { "notes.txt", "text/plain", NOTES, sizeof NOTES - 1 },
         { "examen.ics", "text/calendar", ICS, sizeof ICS - 1 },
+        { NULL, "message/delivery-status", DSN, sizeof DSN - 1 },
     };
     Cas k;
-    cas(&k, MT_ENTETES_SCOLARITE, "Notes.", NULL, p, 2, NULL);
+    cas(&k, MT_ENTETES_SCOLARITE, "Notes.", NULL, p, 3, NULL);
     VERIFIER_EGAL_ENTIER(k.r.alertes.nb, 0);
     VERIFIER_EGAL_TEXTE(k.r.statut, "recu");
-    if (k.r.verdicts != NULL) {
-        VERIFIER_EGAL_ENTIER(k.r.verdicts[0].verdict, VERDICT_SAIN);
-        VERIFIER_EGAL_ENTIER(k.r.verdicts[1].verdict, VERDICT_SAIN);
-    }
+    if (k.r.verdicts != NULL)
+        for (size_t i = 0; i < 3; i++)
+            VERIFIER_EGAL_ENTIER(k.r.verdicts[i].verdict, VERDICT_SAIN);
     cas_liberer(&k);
 }
 
