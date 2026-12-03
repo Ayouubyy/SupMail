@@ -28,6 +28,8 @@ void suite_capture_macro(void);
 void suite_programme(void);
 void suite_porte(void);
 void suite_pieces(void);
+void suite_masquage(void);
+void suite_extraction(void);
 
 int main(int argc, char **argv)
 {
@@ -58,6 +60,8 @@ int main(int argc, char **argv)
     suite_programme();
     suite_porte();
     suite_pieces();
+    suite_masquage();
+    suite_extraction();
 
     return mt_resume();
 }

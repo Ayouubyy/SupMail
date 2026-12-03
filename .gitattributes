@@ -4,5 +4,6 @@ tests/fixtures/** -text
 *.bas text eol=crlf
 *.c text eol=lf
 *.h text eol=lf
+*.inc text eol=lf
 Makefile text eol=lf
 tests/docker/* text eol=lf
