@@ -32,10 +32,24 @@ static int est_blanc(char c)
     return c == ' ' || c == '\t';
 }
 
+/* Le nom (lg octets) commence-t-il par « Content- », casse ignorée ? */
+static int nom_content(const char *nom, size_t lg)
+{
+    static const char prefixe[] = "content-";
+    if (lg < sizeof prefixe - 1)
+        return 0;
+    for (size_t i = 0; i < sizeof prefixe - 1; i++)
+        if (tolower((unsigned char)nom[i]) != prefixe[i])
+            return 0;
+    return 1;
+}
+
 /* Longueur du nom de champ au début de la ligne, 0 si ce n'est pas un champ. *deux_points reçoit
- * la position du ':'. Forme obsolète acceptée (RFC 5322 §4.5) : des blancs entre le nom et le
- * deux-points (« Subject : x ») ; ils ne font pas partie du nom. */
-static size_t longueur_nom(const Ligne *l, size_t *deux_points)
+ * la position du ':'. Forme obsolète (RFC 5322 §4.5) : des blancs entre le nom et le deux-points
+ * (« Subject : x ») ; ils ne font pas partie du nom. Elle vaut pour tout nom si obsolete_partout
+ * (en-têtes d'un e-mail ou d'un message transféré), sinon (partie MIME) seulement pour Content-* :
+ * « Remarque : la salle change » en tête d'une partie sans en-têtes est du texte, pas un champ. */
+static size_t longueur_nom(const Ligne *l, int obsolete_partout, size_t *deux_points)
 {
     size_t i = 0;
     while (i < l->longueur) {
@@ -50,6 +64,8 @@ static size_t longueur_nom(const Ligne *l, size_t *deux_points)
     while (i < l->longueur && est_blanc(l->debut[i]))
         i++;
     if (nom == 0 || i >= l->longueur || l->debut[i] != ':')
+        return 0;
+    if (i > nom && !obsolete_partout && !nom_content(l->debut, nom))
         return 0;
     *deux_points = i;
     return nom;
@@ -99,11 +115,12 @@ int entetes_analyser(Arene *a, const char *src, size_t n, int exiger_un_champ,
     int code = SM_OK;
     size_t pos = 0;
 
-    /* Ligne « From » d'un fichier mbox (mais « From : x » est un champ, en forme obsolète). */
+    /* Ligne « From » d'un fichier mbox (mais « From : x » est un champ, en forme obsolète). Seulement
+     * en tête d'un e-mail : dans une partie MIME, « From now on… » est la première ligne du texte. */
     size_t deux_points = 0;
-    if (n >= 5 && memcmp(src, "From ", 5) == 0) {
+    if (exiger_un_champ && n >= 5 && memcmp(src, "From ", 5) == 0) {
         Ligne premiere = lire_ligne(src, n, 0);
-        if (longueur_nom(&premiere, &deux_points) == 0)
+        if (longueur_nom(&premiere, 1, &deux_points) == 0)
             pos = premiere.suivante;
     }
 
@@ -124,7 +141,7 @@ int entetes_analyser(Arene *a, const char *src, size_t n, int exiger_un_champ,
             pos = l.suivante;
             continue;
         }
-        size_t lg_nom = longueur_nom(&l, &deux_points);
+        size_t lg_nom = longueur_nom(&l, exiger_un_champ, &deux_points);
         if (lg_nom == 0) {                   /* ligne qui n'est pas un champ */
             if (courant.nom == NULL && nb == 0) {
                 if (exiger_un_champ)

@@ -172,20 +172,43 @@ static void test_cli_afficher_introuvable(void)
     free(d);
 }
 
-static void test_cli_surveiller_deja_en_cours(void)
+/* Lance « supmail --donnees <neuf> surveiller » pendant qu'un autre tient le verrou ; titulaire est
+ * ce qu'il y a écrit (NULL : rien d'écrit, titulaire inconnu). */
+static Resultat surveiller_verrou_tenu(const char *titulaire)
 {
     char *d = mt_dossier_temp("cli_verrou");
     char *verrou = pf_joindre(d, "supmail.lock");
     Verrou *v = NULL;
     VERIFIER_EGAL_ENTIER(pf_verrou_prendre(verrou, &v), SM_OK);
+    if (titulaire != NULL)
+        VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v, titulaire), SM_OK);
     const char *argv[] = { "supmail", "--donnees", d, "surveiller" };
     Resultat r = lancer(4, argv);
-    VERIFIER_EGAL_ENTIER(r.code, 1);
-    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : une surveillance est d\xC3\xA9j\xC3\xA0 en cours.\n");
     pf_verrou_rendre(v);
-    liberer(&r);
     free(verrou);
     free(d);
+    return r;
+}
+
+/* Revue : le message dit qui tient vraiment le verrou (une surveillance, ou un import). */
+static void test_cli_surveiller_deja_en_cours(void)
+{
+    Resultat r = surveiller_verrou_tenu("surveiller");
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : une surveillance est d\xC3\xA9j\xC3\xA0 en cours.\n");
+    liberer(&r);
+
+    r = surveiller_verrou_tenu("importer");
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : un import est en cours ; relancez la surveillance quand il "
+                                   "sera termin\xC3\xA9.\n");
+    liberer(&r);
+
+    r = surveiller_verrou_tenu(NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : un autre supmail (surveillance ou import) utilise d\xC3\xA9j\xC3\xA0 "
+                                   "ce dossier de donn\xC3\xA9" "es.\n");
+    liberer(&r);
 }
 
 /* Revue finale n°1 : « importer » ne traite tout de suite que les fichiers qu'il vient de copier,
@@ -247,23 +270,70 @@ static size_t compter_depot(const char *donnees)
     return n;
 }
 
-/* Revue : « La surveillance en cours les traitera » seulement si le verrou est vraiment tenu par
- * une surveillance ; une autre erreur de verrou est une erreur. */
-static void test_cli_importer_verrou(void)
+/* Lance « supmail --donnees <neuf> importer source » pendant qu'un autre tient le verrou ;
+ * titulaire est ce qu'il y a écrit (NULL : rien d'écrit). *donnees reçoit le dossier (à libérer). */
+static Resultat importer_verrou_tenu(const char *source, const char *titulaire, char **donnees)
 {
-    char *source = source_deux_fichiers("cli_verrou_src");
-
     char *d = mt_dossier_temp("cli_verrou_pris");
     char *chemin_verrou = pf_joindre(d, "supmail.lock");
     Verrou *v = NULL;
     VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin_verrou, &v), SM_OK);
+    if (titulaire != NULL)
+        VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v, titulaire), SM_OK);
     const char *argv[] = { "supmail", "--donnees", d, "importer", source };
     Resultat r = lancer(5, argv);
     pf_verrou_rendre(v);
+    free(chemin_verrou);
+    *donnees = d;
+    return r;
+}
+
+/* Revue : « La surveillance en cours les traitera » seulement si le verrou est vraiment tenu par
+ * une surveillance. Tenu par un autre import (qui ne traite que ses propres copies), ou par on ne
+ * sait qui, les copies restent dans le dépôt sans que rien ne les traite : c'est une erreur. Une
+ * autre erreur de verrou est une erreur aussi. */
+static void test_cli_importer_verrou(void)
+{
+    char *source = source_deux_fichiers("cli_verrou_src");
+
+    char *d = NULL;
+    Resultat r = importer_verrou_tenu(source, "surveiller", &d);
     VERIFIER_EGAL_ENTIER(r.code, 0);
     VERIFIER(strstr(r.sortie, "La surveillance en cours les traitera.") != NULL);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "");
     VERIFIER_EGAL_ENTIER(compter_depot(d), 2);
     liberer(&r);
+    free(d);
+
+    r = importer_verrou_tenu(source, "importer", &d);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.sortie, "La surveillance en cours") == NULL);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : un autre import est en cours ; les fichiers copi\xC3\xA9s restent "
+                                   "dans le d\xC3\xA9p\xC3\xB4t, \xC2\xAB supmail surveiller \xC2\xBB les traitera.\n");
+    VERIFIER_EGAL_ENTIER(compter_depot(d), 2);
+    liberer(&r);
+    free(d);
+
+    r = importer_verrou_tenu(source, NULL, &d);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.sortie, "La surveillance en cours") == NULL);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "Erreur : un autre supmail (surveillance ou import) utilise d\xC3\xA9j\xC3\xA0 "
+                                   "ce dossier de donn\xC3\xA9" "es ; les fichiers copi\xC3\xA9s restent dans le "
+                                   "d\xC3\xA9p\xC3\xB4t, \xC2\xAB supmail surveiller \xC2\xBB les traitera.\n");
+    VERIFIER_EGAL_ENTIER(compter_depot(d), 2);
+    liberer(&r);
+    free(d);
+
+    /* Un import qui a tourné a écrit « importer » dans le verrou. */
+    d = mt_dossier_temp("cli_verrou_libre");
+    const char *argv_libre[] = { "supmail", "--donnees", d, "importer", source };
+    r = lancer(5, argv_libre);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    liberer(&r);
+    char *chemin_verrou = pf_joindre(d, "supmail.lock");
+    char titulaire[32];
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin_verrou, titulaire, sizeof titulaire), SM_OK);
+    VERIFIER_EGAL_TEXTE(titulaire, "importer");
     free(chemin_verrou);
     free(d);
 

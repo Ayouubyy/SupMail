@@ -67,6 +67,13 @@ uint32_t pf_aleatoire32(void);          /* générateur du système, sinon heure
 typedef struct Verrou Verrou;
 int  pf_verrou_prendre(const char *chemin, Verrou **verrou);   /* SM_ERR_VERROU si déjà pris */
 void pf_verrou_rendre(Verrou *verrou);                          /* accepte NULL */
+/* Remplace le contenu du fichier de verrou par texte : ce que fait celui qui le tient, pour qu'un
+ * autre processus qui ne peut pas le prendre sache pourquoi (« surveiller », « importer »). */
+int  pf_verrou_ecrire(Verrou *verrou, const char *texte);
+/* Lit le fichier de verrou, même tenu par un autre processus (sans le prendre) : au plus
+ * taille − 1 octets dans texte, suivis d'un NUL. SM_ERR_ES si le fichier est absent ou illisible,
+ * SM_ERR_LIMITE si taille vaut 0. */
+int  pf_verrou_lire(const char *chemin, char *texte, size_t taille);
 
 /* Windows : la console affiche l'UTF-8. POSIX : rien. */
 void pf_console_utf8(void);

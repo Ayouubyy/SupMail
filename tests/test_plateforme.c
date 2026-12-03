@@ -137,6 +137,55 @@ static void test_pf_renommer_cible_lien_casse(void)
 #endif
 }
 
+/* Revue : sous POSIX, un arrêt brutal entre link() et unlink() laisse le fichier sous ses deux noms.
+ * Le renommage suivant doit finir le travail (retirer l'ancien nom) au lieu d'échouer sans fin ;
+ * il ne doit jamais retirer le seul nom d'un fichier dans son dossier (renommage d'un nom vers
+ * lui-même, écrit autrement). */
+static void test_pf_renommer_apres_arret_brutal(void)
+{
+#if !defined(_WIN32)
+    char *d = mt_dossier_temp("renommer_arret");
+    ecrire(d, "src.eml", "source");
+    char *src = pf_joindre(d, "src.eml");
+    char *dst = pf_joindre(d, "dst.eml");
+    VERIFIER_EGAL_ENTIER(mt_lien_physique(src, dst), 0);   /* état laissé par l'arrêt brutal */
+    VERIFIER_EGAL_ENTIER(pf_renommer(src, dst), SM_OK);
+    VERIFIER(!pf_existe(src));
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(dst, 100, &o, &n), SM_OK);
+    VERIFIER_EGAL_OCTETS(o, n, "source", 6);
+    free(o);
+
+    VERIFIER_EGAL_ENTIER(pf_renommer(dst, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    char *point = pf_joindre(d, ".");
+    char *meme = pf_joindre(point, "dst.eml");   /* « d/./dst.eml » : le même nom, écrit autrement */
+    VERIFIER_EGAL_ENTIER(pf_renommer(meme, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    /* Même nom écrit autrement, alors que le fichier a un autre lien ailleurs (st_nlink = 2) : ce
+     * n'est pas l'état d'un arrêt brutal, et retirer « l'ancien » nom retirerait le nouveau. */
+    char *autre = pf_joindre(d, "autre.eml");
+    VERIFIER_EGAL_ENTIER(mt_lien_physique(dst, autre), 0);
+    VERIFIER_EGAL_ENTIER(pf_renommer(meme, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    VERIFIER(pf_existe(autre));
+    char *lien = pf_joindre(d, "lien");
+    char *par_lien = pf_joindre(lien, "dst.eml");   /* « d/lien/dst.eml », lien → « . » (d) */
+    VERIFIER_EGAL_ENTIER(mt_lien_symbolique(".", lien), 0);
+    VERIFIER_EGAL_ENTIER(pf_renommer(par_lien, dst), SM_ERR_ES);
+    VERIFIER(pf_existe(dst));
+    free(par_lien);
+    free(lien);
+    free(autre);
+    free(meme);
+    free(point);
+    free(dst);
+    free(src);
+    free(d);
+#endif
+}
+
 static void test_pf_supprimer_absent(void)
 {
     char *d = mt_dossier_temp("supprimer");
@@ -223,6 +272,35 @@ static void test_pf_verrou_exclusif(void)
     free(d);
 }
 
+/* Revue : celui qui tient le verrou y écrit ce qu'il fait (« surveiller », « importer ») ; un autre
+ * processus le lit sans pouvoir prendre le verrou pour autant. */
+static void test_pf_verrou_titulaire(void)
+{
+    char *d = mt_dossier_temp("verrou_titulaire");
+    char *chemin = pf_joindre(d, "supmail.lock");
+    char texte[32];
+    Verrou *v1 = NULL, *v2 = NULL;
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_ERR_ES);   /* absent */
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v1), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_OK);
+    VERIFIER_EGAL_TEXTE(texte, "");
+    VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v1, "surveiller"), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_OK);
+    VERIFIER_EGAL_TEXTE(texte, "surveiller");
+    VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin, &v2), SM_ERR_VERROU);   /* toujours exclusif */
+    VERIFIER(v2 == NULL);
+    VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v1, "importer"), SM_OK);       /* remplacé, pas ajouté */
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, texte, sizeof texte), SM_OK);
+    VERIFIER_EGAL_TEXTE(texte, "importer");
+    char court[4];
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, court, sizeof court), SM_OK);   /* tronqué, terminé */
+    VERIFIER_EGAL_TEXTE(court, "imp");
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin, court, 0), SM_ERR_LIMITE);
+    pf_verrou_rendre(v1);
+    free(chemin);
+    free(d);
+}
+
 static void test_pf_divers(void)
 {
     VERIFIER(pf_maintenant() > 1700000000);
@@ -291,10 +369,12 @@ void suite_plateforme(void)
     LANCER(test_pf_lire_taille_max);
     LANCER(test_pf_renommer_atomique);
     LANCER(test_pf_renommer_cible_lien_casse);
+    LANCER(test_pf_renommer_apres_arret_brutal);
     LANCER(test_pf_supprimer_absent);
     LANCER(test_pf_noms_accentues);
     LANCER(test_pf_copier_prefixe);
     LANCER(test_pf_verrou_exclusif);
+    LANCER(test_pf_verrou_titulaire);
     LANCER(test_pf_divers);
     LANCER(test_pf_variable_env);
     LANCER(test_journal_format);

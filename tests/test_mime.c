@@ -267,6 +267,59 @@ static void test_mime_message_rfc822_contenu(void)
     email_liberer(e);
 }
 
+/* Revue : une pièce message/rfc822 qui n'est pas un e-mail (un .msg Outlook binaire, ou du texte
+ * sans en-têtes) reste opaque : pas de texte inclus fait de U+FFFD, pas d'AV_UTF8_INVALIDE. */
+static void test_mime_message_rfc822_pas_un_email(void)
+{
+    static const unsigned char ole[] = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0x00, 0x00,
+                                         0xFE, 0xFF, 0x0D, 0x0A, 'B', ':', ' ', 0xC3, 0x28 };
+    const char *s = ENTETES_BASE
+        "Content-Type: multipart/mixed; boundary=f\r\n\r\n"
+        "--f\r\nContent-Type: text/plain\r\n\r\nVoir la pi\xC3\xA8" "ce.\r\n"
+        "--f\r\nContent-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n"
+        "Content-Disposition: attachment; filename=\"Convocation.msg\"\r\n\r\n"
+        "0M8R4KGxGuEAAP7/DQpCOiDDKA==\r\n"
+        "--f\r\nContent-Type: message/rfc822\r\n\r\n"
+        "Ceci n'est pas un e-mail\r\nmais du texte\r\n"
+        "--f--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e == NULL)
+        return;
+    VERIFIER_EGAL_TEXTE(e->texte, "Voir la pi\xC3\xA8" "ce.");
+    VERIFIER_EGAL_TEXTE(e->texte_inclus, NULL);
+    VERIFIER_EGAL_ENTIER(e->avertissements, 0);
+    VERIFIER_EGAL_ENTIER(e->nb_pieces, 2);
+    if (e->nb_pieces == 2) {
+        VERIFIER_EGAL_TEXTE(e->pieces[0].nom, "Convocation.msg");
+        VERIFIER_EGAL_TEXTE(e->pieces[0].type_declare, "message/rfc822");
+        VERIFIER_EGAL_OCTETS(e->pieces[0].donnees, e->pieces[0].taille, ole, sizeof ole);
+        VERIFIER_EGAL_TEXTE(e->pieces[1].nom, "message.eml");
+    }
+    email_liberer(e);
+}
+
+/* Revue : une partie sans en-têtes dont la première ligne ressemble à « Mot : texte » garde tout
+ * son texte (la forme obsolète « Nom : valeur » ne vaut, dans une partie, que pour Content-*). */
+static void test_mime_partie_sans_entetes_deux_points(void)
+{
+    const char *s = ENTETES_BASE
+        "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+        "--b\r\nRemarque : la salle change\r\nMerci\r\n\r\nFin\r\n"
+        "--b\r\nContent-Type : text/html\r\n\r\n<p>Salle B12</p>\r\n"
+        "--b--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e == NULL)
+        return;
+    VERIFIER_EGAL_TEXTE(e->texte, "Remarque : la salle change\r\nMerci\r\n\r\nFin");
+    VERIFIER_EGAL_TEXTE(e->html, "<p>Salle B12</p>");
+    VERIFIER_EGAL_ENTIER(e->nb_pieces, 0);
+    email_liberer(e);
+}
+
 /* La limite de profondeur compte aussi les multiparts du message transféré. */
 static void test_mime_message_rfc822_profondeur(void)
 {
@@ -452,6 +505,8 @@ void suite_mime(void)
     LANCER(test_mime_message_rfc822);
     LANCER(test_mime_message_rfc822_contenu);
     LANCER(test_mime_message_rfc822_profondeur);
+    LANCER(test_mime_message_rfc822_pas_un_email);
+    LANCER(test_mime_partie_sans_entetes_deux_points);
     LANCER(test_mime_identite);
     LANCER(test_mime_identite_absente);
     LANCER(test_mime_corps_indisponible);

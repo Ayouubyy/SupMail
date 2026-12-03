@@ -62,7 +62,8 @@ $(BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-test: $(BIN_TESTS)
+# Le programme aussi : sous Windows, un test lance supmail.exe avec des arguments accentués.
+test: $(BIN_TESTS) $(PROGRAMME)
 	rm -rf $(BUILD)/tmp
 	SUPMAIL_TMP=$(BUILD)/tmp ./$(BIN_TESTS) $(F)
 

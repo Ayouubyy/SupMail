@@ -9,8 +9,10 @@
  * Un message transféré (message/rfc822) est gardé comme pièce jointe, puis
  * analysé lui aussi, sur un seul niveau : son texte va dans texte_inclus, ses
  * pièces jointes sont ajoutées avec le préfixe « <nom du message>/ ». Un message
- * transféré dans un message transféré reste une pièce opaque. Les limites de
- * profondeur et de nombre de parties comptent tout, message transféré compris.
+ * transféré dans un message transféré reste une pièce opaque, comme une pièce
+ * message/rfc822 qui ne commence pas par un en-tête (un .msg Outlook binaire, du
+ * texte). Les limites de profondeur et de nombre de parties comptent tout,
+ * message transféré compris.
  */
 #include "mime/email.h"
 #include "mime/adresses.h"
@@ -298,14 +300,18 @@ static int est_blanc_texte(char c)
 }
 
 /* Analyse le message transféré contenu dans une pièce message/rfc822 nommée nom : ses pièces
- * s'ajoutent (préfixe « nom/ »), son texte (ou son HTML converti) s'ajoute à texte_inclus. */
+ * s'ajoutent (préfixe « nom/ »), son texte (ou son HTML converti) s'ajoute à texte_inclus.
+ * Ses en-têtes sont lus comme ceux d'un e-mail entier : sans aucun champ en tête, ce n'est pas un
+ * e-mail (un .msg Outlook binaire, du texte) et la pièce reste opaque, sans texte inclus. */
 static int analyser_message_inclus(Analyse *an, const char *nom, const unsigned char *octets,
                                    size_t taille, int profondeur)
 {
     const char *src = (const char *)octets;
     BlocEntetes h;
     size_t debut = 0;
-    int code = entetes_analyser(an->a, src, taille, 0, &h, &debut);
+    int code = entetes_analyser(an->a, src, taille, 1, &h, &debut);
+    if (code == SM_ERR_FORMAT)
+        return SM_OK;
     if (code != SM_OK)
         return code;
     an->message_inclus = nom;

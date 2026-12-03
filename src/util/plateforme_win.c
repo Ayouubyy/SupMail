@@ -346,8 +346,10 @@ int pf_verrou_prendre(const char *chemin, Verrou **verrou)
     wchar_t *w = chemin_large(chemin);
     if (w == NULL)
         return SM_ERR_MEMOIRE;
-    /* Partage 0 : tant que ce handle est ouvert, aucun autre ne peut ouvrir le fichier. */
-    HANDLE h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS,
+    /* Partage en lecture seulement : tant que ce handle est ouvert, aucun autre ne peut ouvrir le
+     * fichier en écriture, donc prendre le verrou ; il peut seulement lire qui le tient
+     * (pf_verrou_lire). */
+    HANDLE h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     DWORD erreur = GetLastError();
     free(w);
@@ -369,6 +371,52 @@ void pf_verrou_rendre(Verrou *verrou)
         return;
     CloseHandle(verrou->h);
     free(verrou);
+}
+
+int pf_verrou_ecrire(Verrou *verrou, const char *texte)
+{
+    size_t n = strlen(texte);
+    if (n > MAXDWORD)
+        return SM_ERR_LIMITE;
+    DWORD ecrit = 0;
+    if (SetFilePointer(verrou->h, 0, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER
+        || !SetEndOfFile(verrou->h)
+        || !WriteFile(verrou->h, texte, (DWORD)n, &ecrit, NULL) || ecrit != (DWORD)n)
+        return SM_ERR_ES;
+    return SM_OK;
+}
+
+int pf_verrou_lire(const char *chemin, char *texte, size_t taille)
+{
+    if (taille == 0)
+        return SM_ERR_LIMITE;
+    texte[0] = '\0';
+    wchar_t *w = chemin_large(chemin);
+    if (w == NULL)
+        return SM_ERR_MEMOIRE;
+    /* Le titulaire a le fichier ouvert en écriture : il faut partager l'écriture pour l'ouvrir. */
+    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE)
+        return SM_ERR_ES;
+    DWORD max = taille - 1 > 4096 ? 4096 : (DWORD)(taille - 1);   /* un verrou ne contient qu'un mot */
+    DWORD total = 0;
+    int code = SM_OK;
+    while (total < max) {
+        DWORD lu = 0;
+        if (!ReadFile(h, texte + total, max - total, &lu, NULL) || lu > max - total) {
+            code = SM_ERR_ES;
+            total = 0;
+            break;
+        }
+        if (lu == 0)
+            break;
+        total += lu;
+    }
+    CloseHandle(h);
+    texte[total] = '\0';
+    return code;
 }
 
 void pf_console_utf8(void)

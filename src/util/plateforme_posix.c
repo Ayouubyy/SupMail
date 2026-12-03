@@ -150,10 +150,58 @@ int pf_copier_fichier(const char *source, const char *dest)
     return ok ? SM_OK : SM_ERR_ES;
 }
 
+/* Dossier qui contient chemin, barre étant son dernier '/' (NULL s'il n'y en a pas). malloc. */
+static char *dossier_parent(const char *chemin, const char *barre)
+{
+    if (barre == NULL)
+        return strdup(".");
+    size_t n = barre == chemin ? 1 : (size_t)(barre - chemin);   /* « /x » : la racine */
+    char *p = malloc(n + 1);
+    if (p != NULL) {
+        memcpy(p, chemin, n);
+        p[n] = '\0';
+    }
+    return p;
+}
+
+/* ancien et nouveau sont-ils la même entrée de dossier (même dossier, même nom), écrite de deux
+ * façons (« d/./x » et « d/x », ou via un lien symbolique vers d) ? Dans le doute (mémoire, stat
+ * impossible), oui : l'appelant refuse alors. */
+static int meme_entree(const char *ancien, const char *nouveau)
+{
+    const char *barre_a = strrchr(ancien, '/');
+    const char *barre_n = strrchr(nouveau, '/');
+    if (strcmp(barre_a ? barre_a + 1 : ancien, barre_n ? barre_n + 1 : nouveau) != 0)
+        return 0;
+    char *pa = dossier_parent(ancien, barre_a);
+    char *pn = dossier_parent(nouveau, barre_n);
+    struct stat a, n;
+    int meme = pa == NULL || pn == NULL || stat(pa, &a) != 0 || stat(pn, &n) != 0
+               || (a.st_dev == n.st_dev && a.st_ino == n.st_ino);
+    free(pn);
+    free(pa);
+    return meme;
+}
+
+/* ancien et nouveau sont-ils deux noms distincts d'un même fichier ordinaire ? C'est l'état laissé
+ * par un arrêt brutal entre le link() et le unlink() de pf_renommer. Un même nom écrit deux fois
+ * n'en est pas un, même si le fichier a un autre lien ailleurs : retirer « l'ancien » nom
+ * retirerait alors le nouveau. */
+static int deux_noms_du_meme_fichier(const char *ancien, const char *nouveau)
+{
+    struct stat a, n;
+    if (strcmp(ancien, nouveau) == 0 || lstat(ancien, &a) != 0 || lstat(nouveau, &n) != 0)
+        return 0;
+    return S_ISREG(a.st_mode) && a.st_dev == n.st_dev && a.st_ino == n.st_ino && a.st_nlink >= 2
+           && !meme_entree(ancien, nouveau);
+}
+
 /* rename() écrase la cible : vérifier puis renommer laisserait une fenêtre où un fichier créé
  * entre-temps serait perdu. link() échoue (EEXIST) si la cible existe, quelle qu'elle soit (même
  * un lien symbolique cassé, que stat() ne voit pas) : la vérification et la création du nouveau
- * nom sont donc une seule opération atomique. On retire ensuite l'ancien nom. */
+ * nom sont donc une seule opération atomique. On retire ensuite l'ancien nom.
+ * Arrêt brutal entre les deux : le fichier garde ses deux noms ; au renommage suivant, link()
+ * échoue (EEXIST) sur le même fichier, et il ne reste qu'à retirer l'ancien nom. */
 int pf_renommer(const char *ancien, const char *nouveau)
 {
     if (link(ancien, nouveau) == 0) {
@@ -162,8 +210,13 @@ int pf_renommer(const char *ancien, const char *nouveau)
         unlink(nouveau);   /* l'ancien nom n'a pas pu être retiré : on revient à l'état de départ */
         return SM_ERR_ES;
     }
+    if (errno == EEXIST) {
+        if (deux_noms_du_meme_fichier(ancien, nouveau))
+            return unlink(ancien) == 0 ? SM_OK : SM_ERR_ES;
+        return SM_ERR_ES;   /* un autre fichier porte déjà ce nom : refus */
+    }
     /* Système de fichiers sans liens physiques (FAT, certains montages réseau) : on se contente de
-     * l'ancienne méthode, non atomique. Toute autre erreur (EEXIST compris) est un refus. */
+     * l'ancienne méthode, non atomique. Toute autre erreur est un refus. */
     if (errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENOSYS)
         return SM_ERR_ES;
     struct stat st;
@@ -279,6 +332,51 @@ void pf_verrou_rendre(Verrou *verrou)
     flock(verrou->fd, LOCK_UN);
     close(verrou->fd);
     free(verrou);
+}
+
+int pf_verrou_ecrire(Verrou *verrou, const char *texte)
+{
+    size_t n = strlen(texte);
+    if (ftruncate(verrou->fd, 0) != 0)
+        return SM_ERR_ES;
+    for (size_t fait = 0; fait < n;) {
+        ssize_t r = pwrite(verrou->fd, texte + fait, n - fait, (off_t)fait);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return SM_ERR_ES;
+        fait += (size_t)r;
+    }
+    return SM_OK;
+}
+
+int pf_verrou_lire(const char *chemin, char *texte, size_t taille)
+{
+    if (taille == 0)
+        return SM_ERR_LIMITE;
+    texte[0] = '\0';
+    int fd = open(chemin, O_RDONLY);   /* flock est consultatif : la lecture reste possible */
+    if (fd < 0)
+        return SM_ERR_ES;
+    size_t max = taille - 1 > 4096 ? 4096 : taille - 1;   /* un verrou ne contient qu'un mot */
+    size_t total = 0;
+    int code = SM_OK;
+    while (total < max) {
+        ssize_t r = read(fd, texte + total, max - total);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r < 0) {
+            code = SM_ERR_ES;
+            total = 0;
+            break;
+        }
+        if (r == 0)
+            break;
+        total += (size_t)r;
+    }
+    close(fd);
+    texte[total] = '\0';
+    return code;
 }
 
 void pf_console_utf8(void)

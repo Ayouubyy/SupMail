@@ -322,6 +322,56 @@ static void test_stockage_migrations_par_etapes(void)
     free(chemin);
 }
 
+/* Gestionnaire d'attente de la connexion qui migre : au premier appel, il valide la transaction de
+ * l'« autre processus » (une autre connexion), comme si celui-ci finissait sa migration pendant
+ * qu'on attend le verrou d'écriture. */
+typedef struct {
+    sqlite3 *autre;
+    int      appels;
+} Concurrent;
+
+static int valider_l_autre(void *contexte, int essais)
+{
+    Concurrent *c = contexte;
+    (void)essais;
+    if (c->appels++ == 0 && sqlite3_exec(c->autre, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
+        return 0;
+    return c->appels < 10;   /* 1 : réessayer de prendre le verrou */
+}
+
+/* Revue : la vraie course de deux « supmail » sur une base à migrer. X lit user_version = 0, puis
+ * attend le verrou d'écriture pendant que Y applique les étapes et valide. Sous le verrou, X doit
+ * relire user_version (déjà à jour) et ne rien rejouer : des étapes non idempotentes (comme le sera
+ * un ALTER TABLE en v2) échoueraient. */
+static void test_stockage_migration_relue_sous_verrou(void)
+{
+    char *d = mt_dossier_temp("bd_course");
+    char *chemin = pf_joindre(d, "course.db");
+    const EtapeMigration etapes[] = {
+        { 1, "CREATE TABLE etape_un (x INTEGER);" },
+        { 2, "CREATE TABLE etape_deux (x INTEGER);" },
+    };
+    sqlite3 *x = NULL, *y = NULL;
+    VERIFIER_EGAL_ENTIER(sqlite3_open(chemin, &x), SQLITE_OK);
+    VERIFIER_EGAL_ENTIER(sqlite3_exec(x, "PRAGMA journal_mode = WAL", NULL, NULL, NULL), SQLITE_OK);
+    VERIFIER_EGAL_ENTIER(sqlite3_open(chemin, &y), SQLITE_OK);
+    /* Y a pris le verrou d'écriture et appliqué les étapes, sans avoir encore validé. */
+    VERIFIER_EGAL_ENTIER(sqlite3_exec(y, "BEGIN IMMEDIATE; CREATE TABLE etape_un (x INTEGER);"
+                                         "CREATE TABLE etape_deux (x INTEGER); PRAGMA user_version = 2;",
+                                      NULL, NULL, NULL), SQLITE_OK);
+    Concurrent c = { y, 0 };
+    sqlite3_busy_handler(x, valider_l_autre, &c);
+    VERIFIER_EGAL_ENTIER(migrations_appliquer(x, etapes, 2), SM_OK);
+    VERIFIER(c.appels >= 1);   /* X a vraiment attendu Y : la course a eu lieu */
+    VERIFIER_EGAL_ENTIER(sqlite3_get_autocommit(x), 1);   /* rien laissé ouvert */
+    sqlite3_close(x);
+    sqlite3_close(y);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 2);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'etape_%'"), 2);
+    free(chemin);
+    free(d);
+}
+
 static void test_stockage_verrou_delai(void)
 {
     char *chemin;
@@ -351,5 +401,6 @@ void suite_stockage(void)
     LANCER(test_stockage_version_future);
     LANCER(test_stockage_creation_concurrente);
     LANCER(test_stockage_migrations_par_etapes);
+    LANCER(test_stockage_migration_relue_sous_verrou);
     LANCER(test_stockage_verrou_delai);
 }
