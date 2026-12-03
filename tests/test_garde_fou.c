@@ -805,6 +805,13 @@ static void test_garde_evenements_dates(void)
     VERIFIER_EGAL_ENTIER(garde_fou_evenements(borne, strlen(borne), MAINTENANT, NULL, 0, &e, &m), SM_OK);
     VERIFIER_EGAL_ENTIER(garde_fou_evenements(borne, strlen(borne), MAINTENANT - 1, NULL, 0, &e, &m), SM_ERR_FORMAT);
     VERIFIER_EGAL_ENTIER(m, GARDE_DATE_LOINTAINE);
+
+    /* Champ Date falsifié (revue) : « Date: 1 Dec 2031 » et une réunion le 3 décembre 2031. Pris
+     * pour référence, il ferait accepter l'événement ; la date de réception (MAINTENANT) le refuse. */
+    const char *faux = "{\"evenements\":[{\"titre\":\"Reunion obligatoire\",\"debut\":\"2031-12-03T09:00\"}]}";
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(faux, strlen(faux), tunis(2031, 12, 1, 9, 0), NULL, 0, &e, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(garde_fou_evenements(faux, strlen(faux), MAINTENANT, NULL, 0, &e, &m), SM_ERR_FORMAT);
+    VERIFIER_EGAL_ENTIER(m, GARDE_DATE_LOINTAINE);
 }
 
 static void test_garde_evenements_structure(void)

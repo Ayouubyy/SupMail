@@ -32,9 +32,10 @@
  *       « AAAA-MM-JJTHH:MM:SS », suivis pour une heure d'un fuseau facultatif « Z » ou
  *       « ±HH:MM » ; sans fuseau, l'heure est celle de Tunis (UTC+1, comme dates_texte) ; une
  *       date impossible (30 février, 25 h, 9 h 60) est refusée ;
- *     - debut et fin à GARDE_ECART_MAX (366 jours) au plus de maintenant, dans le passé comme
- *       dans l'avenir (décision : une date passée de moins d'un an n'est pas « impossible » :
- *       résultats, rappel d'un événement d'hier) ;
+ *     - debut et fin à GARDE_ECART_MAX (366 jours) au plus de maintenant (date de réception,
+ *       jamais la date d'envoi choisie par l'expéditeur), dans le passé comme dans l'avenir
+ *       (décision : une date passée de moins d'un an n'est pas « impossible » : résultats,
+ *       rappel d'un événement d'hier) ;
  *     - fin : une date seule désigne le dernier jour, compris (« du 3 au 5 décembre » →
  *       fin le 6 à minuit, fin exclue comme un DTEND) ; fin avant debut est refusée ;
  *     - type : examen, devoir, atelier ou autre (casse ignorée) ; absent : evenement_type(titre) ;
@@ -140,9 +141,12 @@ int garde_fou_categorie(const char *reponse, size_t n, const char *const *domain
 
 /*
  * Vérifie la réponse de l'agent c. maintenant : date de référence (secondes UTC, de 1970 à
- * 9999 ; en pratique la date d'envoi de l'e-mail). domaines_permis : comme garde_fou_categorie,
- * pour le titre et le lieu. Mêmes codes que garde_fou_categorie ; SM_ERR_ARGUMENT aussi pour
- * maintenant hors bornes.
+ * 9999) : la date de réception de l'e-mail (X-SupMail-Recu, posée par SupMail) ou l'horloge
+ * (pf_maintenant), JAMAIS la date d'envoi (champ Date) : l'expéditeur la choisit, et un « Date:
+ * 1 Dec 2031 » déplacerait toute la fenêtre de ±366 jours. La date d'envoi ne sert qu'au prompt
+ * (PromptEntree.date_envoi), comme point de départ des dates relatives. domaines_permis : comme
+ * garde_fou_categorie, pour le titre et le lieu. Mêmes codes que garde_fou_categorie ;
+ * SM_ERR_ARGUMENT aussi pour maintenant hors bornes.
  */
 int garde_fou_evenements(const char *reponse, size_t n, int64_t maintenant,
                          const char *const *domaines_permis, size_t nb_domaines, EvenementsIA *out,

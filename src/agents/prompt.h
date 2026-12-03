@@ -86,7 +86,11 @@ typedef struct {
                                             premières valides sont montrées */
     size_t               nb_exemples;
     /* Agent c seulement. */
-    int64_t              date_envoi;     /* secondes UTC ; <= 0 ou après 9999 : « inconnue » */
+    int64_t              date_envoi;     /* champ Date, secondes UTC ; <= 0 ou après 9999 :
+                                            « inconnue ». Point de départ des dates relatives
+                                            seulement : le garde-fou se règle sur la date de
+                                            réception (garde_fou_evenements), l'expéditeur
+                                            choisissant celle-ci. */
 } PromptEntree;
 
 typedef struct {
