@@ -23,9 +23,15 @@
  *      distance 1 au plus ; recherche de la marque à partir de 5 caractères.
  *      Les sous-domaines d'un domaine de confiance sont de confiance, quelle que soit leur forme
  *      (Punycode ou UTF-8) ; un domaine de plus de 253 octets ou à label vide ne l'est jamais.
- *   3. Faux noms affichés : un nom protégé (« Scolarité », un professeur…) affiché avec une adresse
- *      d'un domaine qui n'est pas de confiance, ou un nom affiché qui contient une adresse d'un autre
- *      domaine que la vraie. Comparaison sans casse, accents, ponctuation ni ordre des mots.
+ *   3. Faux noms affichés, pour une adresse d'un domaine qui n'est pas de confiance : le nom affiché
+ *      contient un nom protégé (« Scolarité », un professeur…), ou une adresse (@ ou ＠) d'un domaine
+ *      de confiance ou sosie autre que le domaine réel (« dsi@supcom.tn » <x@gmail.com>). Les noms
+ *      sont repliés comme les domaines (casse, accents, sosies, invisibles) puis découpés en mots ;
+ *      un nom protégé est reconnu si des mots consécutifs, collés, le redonnent (« SUPCOM »,
+ *      « Sup Com ») ou si tous ses mots sont là, dans n'importe quel ordre (« BEN ALI, Mohamed »).
+ *      Seuls les 128 premiers mots comptent ; un nom protégé de moins de 3 lettres est ignoré. Une
+ *      adresse d'un autre domaine extérieur dans le nom n'est pas signalée (Google Groups écrit
+ *      « 'a@yahoo.fr' via Club » <club@googlegroups.com>).
  * Chaque adresse de chaque champ From est vérifiée (groupes de la RFC 6854 compris), dans la limite
  * de 50 adresses prises dans les 100 premiers morceaux, pour borner le temps passé sur un champ
  * hostile. Plusieurs adresses ou champs From sont un signal à part (from_multiple).
@@ -35,7 +41,7 @@
  *   spf_echec, dkim_echec  moyenne, sauf si DMARC passe (l'alignement a réussi par l'autre voie) ;
  *   domaine_sosie  haute, une par domaine, détail « domaine sosie supc0m.tn » (domaine seul, jamais
  *                  l'adresse ; tout caractère hors ASCII imprimable devient « ? », 100 au plus) ;
- *   faux_nom       haute, sans le nom ni l'adresse dans le détail ;
+ *   faux_nom       haute, une par e-mail, sans le nom ni l'adresse dans le détail ;
  *   from_multiple  moyenne.
  * Seuls « fail » (et l'ancien « hardfail » de SPF) sont des échecs : softfail, neutral, temperror,
  * permerror… sont notés dans le résultat sans alerte.
@@ -81,12 +87,16 @@ int expediteur_verifier(const Email *e, const ConfigExpediteur *c, ResultatExped
  * « fail » s'il y en a un ; sinon le premier compte. valeur NULL = champ absent. */
 void expediteur_lire_authentification(const char *valeur, ResultatExpediteur *r);
 
-/* 1 si le domaine est un domaine de confiance ou l'un de ses sous-domaines (casse et point final
- * ignorés), 0 sinon. */
+/* Pour les trois fonctions suivantes, c NULL = configuration par défaut ; une liste configurée
+ * remplace celle par défaut (elle ne s'y ajoute pas). */
+
+/* 1 si le domaine est un domaine de confiance ou l'un de ses sous-domaines (casse, point final et
+ * forme Punycode ou UTF-8 ignorés), 0 sinon. */
 int expediteur_domaine_confiance(const char *domaine, const ConfigExpediteur *c);
 
 /* 1 si le domaine, qui n'est pas de confiance, en imite un (*imite reçoit alors son rang dans
- * c->domaines_confiance, si imite n'est pas NULL) ; 0 sinon ; -1 si la mémoire manque. */
+ * c->domaines_confiance, si imite n'est pas NULL) ; 0 sinon, et pour un littéral [adresse IP] ;
+ * -1 si la mémoire manque. */
 int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, size_t *imite);
 
 /* 1 si le nom affiché (UTF-8) contient un nom protégé, 0 sinon, -1 si la mémoire manque. */

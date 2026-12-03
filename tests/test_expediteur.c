@@ -645,6 +645,286 @@ static void test_sosie_beaucoup_d_adresses(void)
     free(eml);
 }
 
+/* ---- Faux noms affichés ---- */
+
+static int protege(const char *nom)
+{
+    ConfigExpediteur c;
+    expediteur_config_defaut(&c);
+    return expediteur_nom_protege(nom, &c);
+}
+
+/* Comme verifier_eml, avec une configuration donnée. */
+static int verifier_eml_config(const char *eml, const ConfigExpediteur *c, ResultatExpediteur *r,
+                               ListeAlertes *l)
+{
+    alertes_init(l);
+    memset(r, 0x5A, sizeof *r);
+    Email *e = analyser(eml);
+    if (e == NULL)
+        return -1;
+    int code = expediteur_verifier(e, c, r, l);
+    email_liberer(e);
+    return code;
+}
+
+static size_t compter_regle(const ListeAlertes *l, const char *regle)
+{
+    size_t nb = 0;
+    for (size_t i = 0; i < l->nb; i++)
+        nb += strcmp(l->liste[i].regle, regle) == 0;
+    return nb;
+}
+
+static void test_nom_protege_defaut(void)
+{
+    VERIFIER_EGAL_ENTIER(protege("Scolarit\xC3\xA9 SUP'COM"), 1);
+    VERIFIER_EGAL_ENTIER(protege("SCOLARITE"), 1);
+    VERIFIER_EGAL_ENTIER(protege("Service de la scolarit\xC3\xA9"), 1);
+    VERIFIER_EGAL_ENTIER(protege("SUPCOM"), 1);
+    VERIFIER_EGAL_ENTIER(protege("Sup Com Alumni"), 1);
+    VERIFIER_EGAL_ENTIER(protege("SUP\xE2\x80\x99" "COM"), 1);               /* apostrophe typographique */
+    VERIFIER_EGAL_ENTIER(protege("Direction des Etudes"), 1);
+    VERIFIER_EGAL_ENTIER(protege("\xC3\x89tudes (direction des)"), 1);       /* ordre des mots */
+    VERIFIER_EGAL_ENTIER(protege("L'administration"), 1);
+    /* Sosies dans le nom : chiffres, cyrillique, pleine chasse, invisibles, accent combinant. */
+    VERIFIER_EGAL_ENTIER(protege("Sc0larit\xC3\xA9"), 1);
+    VERIFIER_EGAL_ENTIER(protege("Scolarit\xD0\xB5"), 1);                    /* е cyrillique */
+    VERIFIER_EGAL_ENTIER(protege("\xEF\xBC\xB3\xEF\xBC\xB5\xEF\xBC\xB0" "COM"), 1);  /* ＳＵＰCOM */
+    VERIFIER_EGAL_ENTIER(protege("Scola\xE2\x80\x8Brit\xC3\xA9"), 1);        /* espace sans chasse */
+    VERIFIER_EGAL_ENTIER(protege("Scolarite\xCC\x81"), 1);                   /* e + accent combinant */
+    VERIFIER_EGAL_ENTIER(protege("Adrninistration"), 1);                     /* rn → m */
+}
+
+static void test_nom_protege_non_reconnu(void)
+{
+    const char *noms[] = {
+        "Ami", "Paul Martin", "Directeur commercial", "Directions", "Administrateur r\xC3\xA9seau",
+        "Scolaire", "SUPCOMM", "Sup", "Com", "Coursera", "LinkedIn", "", "   ", "@@@", "'''",
+        "\xFF\xFE\xC3", "\xE2\x80\x8B\xE2\x80\x8B",
+    };
+    for (size_t i = 0; i < sizeof noms / sizeof noms[0]; i++)
+        if (protege(noms[i]) != 0)
+            VERIFIER_EGAL_TEXTE(noms[i], "(reconnu à tort)");
+    VERIFIER_EGAL_ENTIER(protege(NULL), 0);
+    ConfigExpediteur vide = { NULL, 0, NULL, 4 };
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Scolarit\xC3\xA9", &vide), 0);
+}
+
+static void test_nom_protege_professeurs(void)
+{
+    const char *const noms[] = { NULL, "", "Mohamed Ben Ali", "Trabelsi", "M." };
+    ConfigExpediteur c = { NULL, 0, noms, 5 };
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Prof. Mohamed BEN ALI", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ben Ali Mohamed", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("BEN ALI, Mohamed", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Benali", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Dr Trabelsi", &c), 1);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Mohamed Ben Salah", &c), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Ali Mohamed", &c), 0);
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Trabelsii", &c), 0);
+    /* « M. » est trop court pour être cherché : tout nom avec « M. » serait signalé. */
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("M. Dupont", &c), 0);
+    /* Une liste configurée remplace les noms par défaut. */
+    VERIFIER_EGAL_ENTIER(expediteur_nom_protege("Scolarit\xC3\xA9", &c), 0);
+}
+
+static void test_nom_protege_long(void)
+{
+    size_t n = 60000;
+    char *nom = malloc(n + 32);
+    if (nom == NULL)
+        return;
+    /* 30 000 mots puis le nom protégé : temps borné, pas d'erreur. */
+    for (size_t i = 0; i < n; i++)
+        nom[i] = (i % 2) ? ' ' : 'x';
+    strcpy(nom + n, "Scolarit\xC3\xA9");
+    VERIFIER(protege(nom) >= 0);
+    memcpy(nom, "Scolarite ", 10);
+    VERIFIER_EGAL_ENTIER(protege(nom), 1);
+    /* Un seul mot très long. */
+    memset(nom, 'a', n);
+    nom[n] = '\0';
+    VERIFIER_EGAL_ENTIER(protege(nom), 0);
+    /* 20 000 caractères invisibles : ils ne font pas de mots. */
+    for (size_t i = 0; i < n; i += 3)
+        memcpy(nom + i, "\xE2\x80\x8B", 3);
+    strcpy(nom + n, "Scolarit\xC3\xA9");
+    VERIFIER_EGAL_ENTIER(protege(nom), 1);
+    free(nom);
+}
+
+static void test_faux_nom_dans_un_email(void)
+{
+    ResultatExpediteur r;
+    ListeAlertes l;
+    const AlerteSecu *a;
+
+    /* Exemple du plan : « Scolarité SUP'COM » avec une adresse Gmail. */
+    VERIFIER_EGAL_ENTIER(verifier_eml("From: \"Scolarit\xC3\xA9 SUP'COM\" <scolarite.supcom@gmail.com>\r\n"
+                                      SUITE_ENTETES, &r, &l), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER_EGAL_ENTIER(r.sosie, 0);
+    a = alerte(&l, "faux_nom");
+    VERIFIER(a != NULL);
+    if (a != NULL) {
+        VERIFIER_EGAL_TEXTE(a->couche, "expediteur");
+        VERIFIER_EGAL_ENTIER(a->gravite, GRAV_HAUTE);
+        /* Ni le nom ni l'adresse dans le détail. */
+        VERIFIER(strstr(a->detail, "gmail") == NULL);
+        VERIFIER(strstr(a->detail, "colarit") == NULL);
+        VERIFIER(strstr(a->detail, "SUP") == NULL);
+    }
+    VERIFIER_EGAL_ENTIER(l.nb, 1);
+    alertes_liberer(&l);
+
+    /* Nom encodé (RFC 2047) ; forme « adresse (nom) ». */
+    verifier_eml("From: =?UTF-8?B?U2NvbGFyaXTDqQ==?= <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    alertes_liberer(&l);
+    verifier_eml("From: x@gmail.com (Direction des etudes)\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    alertes_liberer(&l);
+
+    /* Même nom avec un domaine de confiance, sous-domaine compris : rien. */
+    verifier_eml("From: \"Scolarit\xC3\xA9 SUP'COM\" <scolarite@etud.supcom.tn>\r\n" SUITE_ENTETES,
+                 &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+
+    /* Nom ordinaire, domaine extérieur : rien. */
+    verifier_eml("From: Paul Martin <paul@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+}
+
+static void test_faux_nom_adresse_dans_le_nom(void)
+{
+    ResultatExpediteur r;
+    ListeAlertes l;
+
+    /* Adresse d'un domaine de confiance dans le nom, vraie adresse ailleurs. */
+    verifier_eml("From: \"dsi@supcom.tn\" <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER(alerte(&l, "faux_nom") != NULL);
+    VERIFIER_EGAL_ENTIER(l.nb, 1);
+    alertes_liberer(&l);
+    verifier_eml("From: \"Service <info@etud.supcom.tn>\" <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    alertes_liberer(&l);
+
+    /* Arobase pleine chasse ; adresse sosie dans le nom. */
+    verifier_eml("From: \"dsi\xEF\xBC\xA0supcom.tn\" <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    alertes_liberer(&l);
+    verifier_eml("From: \"dsi@supc0m.tn\" <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER_EGAL_ENTIER(r.sosie, 0);      /* la vraie adresse n'est pas un sosie */
+    alertes_liberer(&l);
+
+    /* L'adresse elle-même en guise de nom (Outlook le fait) : rien de plus. */
+    verifier_eml("From: \"x@gmail.com\" <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+    /* Même chose avec un domaine sosie : sans nom protégé, seule l'alerte du sosie ; avec les noms
+     * par défaut, « supc0m » dans le nom imite aussi « SUP'COM ». */
+    const char *const domaines[] = { "supcom.tn" };
+    ConfigExpediteur sans_noms = { domaines, 1, NULL, 0 };
+    verifier_eml_config("From: \"x@supc0m.tn\" <x@supc0m.tn>\r\n" SUITE_ENTETES, &sans_noms, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 0);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER_EGAL_ENTIER(l.nb, 1);
+    alertes_liberer(&l);
+    verifier_eml("From: \"x@supc0m.tn\" <x@supc0m.tn>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER_EGAL_ENTIER(l.nb, 2);
+    alertes_liberer(&l);
+    /* Sans nom protégé, une adresse de confiance dans le nom reste un faux nom. */
+    verifier_eml_config("From: \"dsi@supcom.tn\" <x@gmail.com>\r\n" SUITE_ENTETES, &sans_noms, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    alertes_liberer(&l);
+
+    /* Adresse d'un autre domaine extérieur (réécriture de Google Groups : « 'a@yahoo.fr' via
+     * Club ») : ce n'est pas une imitation d'un domaine de confiance. */
+    verifier_eml("From: \"'a@yahoo.fr' via Club\" <club@googlegroups.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+
+    /* Arobases sans domaine : pas de plantage, rien. */
+    verifier_eml("From: \"@ @@ a@ @. @\" <x@gmail.com>\r\n" SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+}
+
+static void test_faux_nom_plusieurs_adresses(void)
+{
+    ResultatExpediteur r;
+    ListeAlertes l;
+
+    /* La deuxième et la troisième adresse sont fautives : une seule alerte faux_nom. */
+    verifier_eml("From: <a@supcom.tn>, Scolarit\xC3\xA9 <b@gmail.com>, Direction <c@yahoo.fr>\r\n"
+                 SUITE_ENTETES, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER_EGAL_ENTIER(compter_regle(&l, "faux_nom"), 1);
+    VERIFIER(alerte(&l, "from_multiple") != NULL);
+    alertes_liberer(&l);
+
+    /* Professeur configuré. */
+    const char *const domaines[] = { "supcom.tn" };
+    const char *const noms[] = { "Mohamed Ben Ali" };
+    ConfigExpediteur c = { domaines, 1, noms, 1 };
+    verifier_eml_config("From: Prof Mohamed Ben Ali <mba@gmail.com>\r\n" SUITE_ENTETES, &c, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    alertes_liberer(&l);
+    verifier_eml_config("From: Prof Mohamed Ben Ali <mba@supcom.tn>\r\n" SUITE_ENTETES, &c, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 0);
+    VERIFIER_EGAL_ENTIER(l.nb, 0);
+    alertes_liberer(&l);
+    /* Faux nom et domaine sosie : deux alertes. */
+    verifier_eml_config("From: Ben Ali Mohamed <mba@supc0m.tn>\r\n" SUITE_ENTETES, &c, &r, &l);
+    VERIFIER_EGAL_ENTIER(r.faux_nom, 1);
+    VERIFIER_EGAL_ENTIER(r.sosie, 1);
+    VERIFIER(alerte(&l, "faux_nom") != NULL);
+    VERIFIER(alerte(&l, "domaine_sosie") != NULL);
+    VERIFIER_EGAL_ENTIER(l.nb, 2);
+    alertes_liberer(&l);
+}
+
+static void test_expediteur_fixtures(void)
+{
+    /* Les e-mails de test viennent tous de supcom.tn : aucune alerte de la couche. */
+    const char *fixtures[] = {
+        "01-texte-simple.eml", "02-latin1-qp.eml", "03-alternative.eml", "04-pieces-jointes.eml",
+        "05-nom-rfc2231.eml", "06-image-en-ligne.eml", "07-capture-macro-mail.eml",
+        "08-capture-macro-reunion.eml", "09-capture-macro-synthetique.eml",
+        "10-fins-de-ligne-lf.eml", "11-sans-message-id.eml", "12-frontiere-non-fermee.eml",
+        "14-base64-tronque.eml", "15-entetes-pliees-utf8.eml", "16-owa-meme-message.eml",
+        "18-corps-indisponible.eml", "19-message-transfere.eml",
+    };
+    for (size_t i = 0; i < sizeof fixtures / sizeof fixtures[0]; i++) {
+        int code;
+        Email *e = mt_charger_fixture(fixtures[i], &code);
+        if (e == NULL) {
+            VERIFIER_EGAL_TEXTE(fixtures[i], "(illisible)");
+            continue;
+        }
+        ResultatExpediteur r;
+        ListeAlertes l;
+        alertes_init(&l);
+        VERIFIER_EGAL_ENTIER(expediteur_verifier(e, NULL, &r, &l), SM_OK);
+        if (l.nb != 0)
+            VERIFIER_EGAL_TEXTE(fixtures[i], l.liste[0].regle);
+        alertes_liberer(&l);
+        email_liberer(e);
+    }
+}
+
 void suite_expediteur(void)
 {
     LANCER(test_levenshtein_vecteurs);
@@ -667,4 +947,12 @@ void suite_expediteur(void)
     LANCER(test_sosie_dans_un_email);
     LANCER(test_sosie_chaque_from);
     LANCER(test_sosie_beaucoup_d_adresses);
+    LANCER(test_nom_protege_defaut);
+    LANCER(test_nom_protege_non_reconnu);
+    LANCER(test_nom_protege_professeurs);
+    LANCER(test_nom_protege_long);
+    LANCER(test_faux_nom_dans_un_email);
+    LANCER(test_faux_nom_adresse_dans_le_nom);
+    LANCER(test_faux_nom_plusieurs_adresses);
+    LANCER(test_expediteur_fixtures);
 }

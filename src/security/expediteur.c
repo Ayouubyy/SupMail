@@ -759,11 +759,187 @@ int expediteur_domaine_sosie(const char *domaine, const ConfigExpediteur *c, siz
  * Noms protégés
  * ====================================================================================== */
 
+#define NOM_MOTS_MAX 128   /* mots d'un nom examinés : les suivants ne comptent pas */
+#define NOM_MIN      3     /* nom protégé plus court (lettres collées) : jamais cherché */
+
+/* Mots repliés d'un nom, collés bout à bout dans texte : le mot k occupe
+ * texte[debut[k] .. debut[k] + lg[k]), et texte entier est la concaténation des mots. */
+typedef struct {
+    Chaine texte;
+    size_t debut[NOM_MOTS_MAX];
+    size_t lg[NOM_MOTS_MAX];
+    size_t nb;
+} Mots;
+
+/* Octet d'un mot : lettre ou chiffre ASCII (déjà en minuscules), ou octet d'un caractère non ASCII
+ * sans repli (arabe…). */
+static int octet_de_mot(unsigned char o)
+{
+    return (o >= 'a' && o <= 'z') || (o >= '0' && o <= '9') || o >= 0x80;
+}
+
+/* Découpe le nom (UTF-8) en mots repliés comme les domaines : casse, accents, sosies et caractères
+ * invisibles n'y comptent plus, et tout caractère ASCII qui n'est ni lettre ni chiffre sépare deux
+ * mots. Au plus NOM_MOTS_MAX mots. SM_OK ou SM_ERR_MEMOIRE (rien à libérer). */
+static int mots_construire(const char *nom, Mots *m)
+{
+    chaine_init(&m->texte);
+    m->nb = 0;
+    const unsigned char *s = (const unsigned char *)nom;
+    size_t n = strlen(nom), i = 0;
+    while (i < n) {
+        size_t lg;
+        ajouter_replie(&m->texte, lire_point(s + i, n - i, &lg));
+        i += lg;
+    }
+    if (m->texte.echec) {
+        chaine_liberer(&m->texte);
+        return SM_ERR_MEMOIRE;
+    }
+    replier_ascii(&m->texte);
+
+    /* Les mots sont recollés sur place, sans leurs séparateurs. */
+    char *t = m->texte.donnees;
+    size_t j = 0;
+    int dans_mot = 0;
+    for (size_t k = 0; k < m->texte.taille; k++) {
+        unsigned char o = (unsigned char)t[k];
+        if (!octet_de_mot(o)) {
+            dans_mot = 0;
+            continue;
+        }
+        if (!dans_mot) {
+            if (m->nb == NOM_MOTS_MAX)
+                break;
+            m->debut[m->nb] = j;
+            m->lg[m->nb] = 0;
+            m->nb++;
+            dans_mot = 1;
+        }
+        t[j++] = (char)o;
+        m->lg[m->nb - 1]++;
+    }
+    m->texte.taille = j;
+    if (m->texte.capacite > 0)
+        t[j] = '\0';
+    return SM_OK;
+}
+
+/* Le nom d contient-il le nom protégé p ? Oui si des mots consécutifs de d, collés, donnent les mots
+ * de p collés (« SUPCOM », « Sup Com », « Mohamed Benali »), ou si chaque mot de p est un mot de d,
+ * dans n'importe quel ordre (« BEN ALI, Mohamed »). */
+static int mots_contiennent(const Mots *d, const Mots *p)
+{
+    size_t total = p->texte.taille;
+    if (p->nb == 0 || total < NOM_MIN)
+        return 0;
+    const char *td = d->texte.donnees, *tp = p->texte.donnees;
+    for (size_t s = 0; s < d->nb; s++) {
+        size_t pos = 0;
+        for (size_t j = s; j < d->nb && pos < total; j++) {
+            if (d->lg[j] > total - pos || memcmp(td + d->debut[j], tp + pos, d->lg[j]) != 0)
+                break;
+            pos += d->lg[j];
+        }
+        if (pos == total)
+            return 1;
+    }
+    if (p->nb < 2)
+        return 0;
+    for (size_t k = 0; k < p->nb; k++) {
+        int trouve = 0;
+        for (size_t j = 0; j < d->nb && !trouve; j++)
+            trouve = d->lg[j] == p->lg[k]
+                  && memcmp(td + d->debut[j], tp + p->debut[k], p->lg[k]) == 0;
+        if (!trouve)
+            return 0;
+    }
+    return 1;
+}
+
 int expediteur_nom_protege(const char *nom, const ConfigExpediteur *c)
 {
-    (void)nom;
-    (void)c;
+    ConfigExpediteur defaut;
+    if (c == NULL) {
+        expediteur_config_defaut(&defaut);
+        c = &defaut;
+    }
+    if (nom == NULL || c->noms_proteges == NULL)
+        return 0;
+    Mots d, p;
+    if (mots_construire(nom, &d) != SM_OK)
+        return -1;
+    int res = 0;
+    for (size_t i = 0; res == 0 && d.nb > 0 && i < c->nb_noms; i++) {
+        if (c->noms_proteges[i] == NULL)
+            continue;
+        if (mots_construire(c->noms_proteges[i], &p) != SM_OK) {
+            res = -1;
+            break;
+        }
+        res = mots_contiennent(&d, &p);
+        chaine_liberer(&p.texte);
+    }
+    chaine_liberer(&d.texte);
+    return res;
+}
+
+/* ---- Adresse dans le nom affiché ---- */
+
+#define NOM_ARROBASES_MAX 8   /* adresses du nom affiché examinées */
+
+/* Arobase en s (ASCII, pleine chasse U+FF20 ou petite U+FE6B) : sa longueur en octets, 0 sinon.
+ * Les octets sont lus un à un : jamais au-delà du NUL final. */
+static size_t arobase(const char *s)
+{
+    const unsigned char *o = (const unsigned char *)s;
+    if (o[0] == '@')
+        return 1;
+    if (o[0] == 0xEF && ((o[1] == 0xBC && o[2] == 0xA0) || (o[1] == 0xB9 && o[2] == 0xAB)))
+        return 3;
     return 0;
+}
+
+/* Le nom affiché contient-il une adresse d'un domaine de confiance ou sosie, autre que le domaine
+ * réel ? 1, 0, ou -1 si la mémoire manque. */
+static int adresse_dans_nom(const char *nom, const char *domaine_reel, const ConfigExpediteur *c)
+{
+    char reel[CANON_MAX], autre[CANON_MAX];
+    int reel_valide = forme_canonique(domaine_reel, reel);
+    size_t vues = 0;
+    for (const char *p = nom; *p != '\0' && vues < NOM_ARROBASES_MAX; p++) {
+        size_t lg = arobase(p);
+        if (lg == 0)
+            continue;
+        vues++;
+        const char *debut = p + lg;
+        size_t n = strcspn(debut, " \t<>()\"',;:[]@");
+        if (n == 0)
+            continue;
+        Chaine dom;
+        chaine_init(&dom);
+        if (chaine_ajouter(&dom, debut, n) != SM_OK)
+            return -1;
+        int res = 0;
+        if (!(reel_valide && forme_canonique(dom.donnees, autre) && strcmp(autre, reel) == 0)) {
+            res = expediteur_domaine_confiance(dom.donnees, c);
+            if (res == 0)
+                res = expediteur_domaine_sosie(dom.donnees, c, NULL);
+        }
+        chaine_liberer(&dom);
+        if (res != 0)
+            return res;
+    }
+    return 0;
+}
+
+/* Le nom affiché imite-t-il un expéditeur de confiance (le domaine réel n'en est pas un) ? */
+static int nom_trompeur(const char *nom, const char *domaine_reel, const ConfigExpediteur *c)
+{
+    if (nom == NULL || *nom == '\0')
+        return 0;
+    int res = expediteur_nom_protege(nom, c);
+    return res != 0 ? res : adresse_dans_nom(nom, domaine_reel, c);
 }
 
 /* ======================================================================================
@@ -799,9 +975,9 @@ static void domaine_pour_detail(const char *s, char dst[DETAIL_DOMAINE_MAX + 4])
     while (i < n && j < DETAIL_DOMAINE_MAX) {
         unsigned char o = (unsigned char)s[i];
         size_t lg = 1;
-        if (o >= 0x20 && o < 0x7F)
+        if (o >= 0x20 && o < 0x7F) {
             dst[j++] = (char)o;
-        else {
+        } else {
             lire_point((const unsigned char *)s + i, n - i, &lg);
             dst[j++] = '?';
         }
@@ -841,6 +1017,14 @@ static int examiner_adresse(Verification *v, const Adresse *adr)
             if (code != SM_OK)
                 return code;
         }
+    }
+    int f = nom_trompeur(adr->nom, adr->domaine, v->c);
+    if (f < 0)
+        return SM_ERR_MEMOIRE;
+    if (f > 0 && !v->r->faux_nom) {
+        v->r->faux_nom = 1;
+        return alerter(v->alertes, "faux_nom", GRAV_HAUTE,
+                       "nom affich\xC3\xA9 d'un exp\xC3\xA9" "diteur de confiance, adresse ext\xC3\xA9rieure");
     }
     return SM_OK;
 }
