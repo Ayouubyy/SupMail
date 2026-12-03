@@ -48,6 +48,7 @@ void suite_prompt(void);
 void suite_contexte_ia(void);
 void suite_agent_categorie(void);
 void suite_agent_evenements(void);
+void suite_sentinelle(void);
 
 int main(int argc, char **argv)
 {
@@ -98,6 +99,7 @@ int main(int argc, char **argv)
     suite_contexte_ia();
     suite_agent_categorie();
     suite_agent_evenements();
+    suite_sentinelle();
 
     return mt_resume();
 }
