@@ -153,9 +153,10 @@ static void ouvrir_journal(const char *donnees)
 
 /* Ce qu'écrit dans supmail.lock le processus qui le tient. */
 #define TITULAIRE_SURVEILLER "surveiller"
+#define TITULAIRE_SURVEILLER_REGLE "surveiller:depot-regle"   /* lit le dossier_depot réglé, pas <données>/depot */
 #define TITULAIRE_IMPORTER   "importer"
 
-typedef enum { AUTRE_INCONNU, AUTRE_SURVEILLANCE, AUTRE_IMPORT } AutreTitulaire;
+typedef enum { AUTRE_INCONNU, AUTRE_SURVEILLANCE, AUTRE_SURVEILLANCE_REGLEE, AUTRE_IMPORT } AutreTitulaire;
 
 /* Prend le verrou du dossier de données et y écrit titulaire. SM_ERR_VERROU s'il est déjà tenu :
  * *autre dit alors par qui, d'après ce que le titulaire y a écrit (inconnu s'il n'a encore rien
@@ -175,6 +176,8 @@ static int prendre_verrou(const char *donnees, const char *titulaire, Verrou **v
         if (pf_verrou_lire(chemin, texte, sizeof texte) == SM_OK) {
             if (strcmp(texte, TITULAIRE_SURVEILLER) == 0)
                 *autre = AUTRE_SURVEILLANCE;
+            else if (strcmp(texte, TITULAIRE_SURVEILLER_REGLE) == 0)
+                *autre = AUTRE_SURVEILLANCE_REGLEE;
             else if (strcmp(texte, TITULAIRE_IMPORTER) == 0)
                 *autre = AUTRE_IMPORT;
         }
@@ -299,7 +302,7 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     AutreTitulaire autre;
     int code = prendre_verrou(donnees, TITULAIRE_SURVEILLER, &v, &autre);
     if (code == SM_ERR_VERROU) {
-        if (autre == AUTRE_SURVEILLANCE)
+        if (autre == AUTRE_SURVEILLANCE || autre == AUTRE_SURVEILLANCE_REGLEE)
             fputs("Erreur : une surveillance est d\xC3\xA9j\xC3\xA0 en cours.\n", erreurs);
         else if (autre == AUTRE_IMPORT)
             fputs("Erreur : un import est en cours ; relancez la surveillance quand il sera termin\xC3\xA9.\n",
@@ -325,6 +328,8 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     Arene *ar = arene_creer(0);   /* le dossier de dépôt réglé, pour toute la surveillance */
     const char *depot_regle = NULL;
     int echec = lire_depot_regle(s, donnees, ar, &depot_regle, erreurs);
+    if (!echec && depot_regle != NULL)
+        pf_verrou_ecrire(v, TITULAIRE_SURVEILLER_REGLE);   /* « importer » ne promettra rien à tort */
     code = echec ? SM_ERR_ARGUMENT : reglages_securite_ouvrir(&sv, s);
     if (!echec && code != SM_OK)
         erreur_reglages(erreurs, code);
@@ -424,6 +429,22 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
     Verrou *v = NULL;
     AutreTitulaire autre;
     code = prendre_verrou(donnees, TITULAIRE_IMPORTER, &v, &autre);
+    if (code == SM_ERR_VERROU && autre == AUTRE_SURVEILLANCE_REGLEE) {
+        /* Elle ne lit pas <données>/depot : nos copies y resteraient sans fin ; la source reste. */
+        char *depot = pf_joindre(donnees, "depot");
+        for (size_t i = 0; depot != NULL && i < crees.nb; i++) {
+            char *f = pf_joindre(depot, crees.noms[i]);
+            if (f != NULL)
+                pf_supprimer(f);
+            free(f);
+        }
+        free(depot);
+        pf_liste_liberer(&crees);
+        fputs("Erreur : la surveillance en cours lit le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9, pas celui-ci ; "
+              "rien n'a \xC3\xA9t\xC3\xA9 import\xC3\xA9. D\xC3\xA9posez les fichiers dans le dossier de d\xC3\xA9p\xC3\xB4t "
+              "r\xC3\xA9gl\xC3\xA9, ou arr\xC3\xAAtez la surveillance puis relancez l'import.\n", erreurs);
+        return 1;
+    }
     if (code == SM_ERR_VERROU) {
         pf_liste_liberer(&crees);
         if (autre == AUTRE_SURVEILLANCE) {

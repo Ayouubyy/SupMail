@@ -7,7 +7,8 @@
  *                        refuse un dossier d'un autre disque, ou un dossier de SupMail (données,
  *                        traites, quarantaine, journal : intake_verifier_depot ; l'API refuse aussi
  *                        ce dernier cas quand elle connaît le dossier de données) ;
- *                        « importer » garde <données>/depot ;
+ *                        « importer » garde <données>/depot (et retire ses copies si la
+ *                        surveillance en cours lit le dossier réglé : elle ne les verrait pas) ;
  *   modele_gguf          chemin absolu d'un fichier .gguf (indicatif : SupMail ne lance aucun
  *                        modèle) ; absent : aucun ;
  *   ia_active            « 1 » ou « 0 » ; absent : 1 (lu par l'orchestrateur) ;

@@ -546,6 +546,20 @@ static void test_cli_importer_verrou(void)
     liberer(&r);
     free(d);
 
+    /* Revue p5-serveur : une surveillance qui lit un dossier de dépôt réglé ne verrait pas les
+     * copies de <données>/depot : elles sont retirées (la source reste) et c'est une erreur. */
+    r = importer_verrou_tenu(source, "surveiller:depot-regle", &d);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.sortie, "La surveillance en cours les traitera") == NULL);
+    VERIFIER(strstr(r.erreurs, "dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9") != NULL);
+    VERIFIER_EGAL_ENTIER(compter_depot(d), 0);
+    ListeFichiers ls;
+    pf_lister(source, ".eml", &ls);
+    VERIFIER_EGAL_ENTIER(ls.nb, 2);
+    pf_liste_liberer(&ls);
+    liberer(&r);
+    free(d);
+
     r = importer_verrou_tenu(source, "importer", &d);
     VERIFIER_EGAL_ENTIER(r.code, 1);
     VERIFIER(strstr(r.sortie, "La surveillance en cours") == NULL);
@@ -1268,6 +1282,12 @@ static void test_cli_surveiller_depot_regle(void)
     VERIFIER(strstr(r.sortie, depot) != NULL);
     VERIFIER(pf_existe(depot));
     liberer(&r);
+    /* Le verrou dit qu'elle lit un dossier réglé : « importer » le saura. */
+    char *chemin_verrou = pf_joindre(d, "supmail.lock");
+    char titulaire[32] = "";
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin_verrou, titulaire, sizeof titulaire), SM_OK);
+    VERIFIER_EGAL_TEXTE(titulaire, "surveiller:depot-regle");
+    free(chemin_verrou);
 
     char *fichier = pf_joindre(d, "un fichier");
     VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(fichier, "x", 1), SM_OK);
