@@ -83,7 +83,7 @@ function reglesType() {
   return [
     { id: 1, champ: "expediteur", valeur: "scolarite@supcom.tn", categorie: "ADMINISTRATION", origine: "defaut",
       utilisations: 12, active: true },
-    { id: 2, champ: "domaine", valeur: "supcom.tn", categorie: "CLUB", origine: "defaut", utilisations: 40,
+    { id: 2, champ: "domaine", valeur: "supcom.tn", categorie: null, origine: "defaut", utilisations: 40,
       active: true },
     { id: 3, champ: "mot_cle", valeur: "<script>alert(1)</script>\u202E", categorie: "PUBLICITE",
       origine: "manuelle", utilisations: 0, active: false },
@@ -259,13 +259,37 @@ function parametres(requete) {
   return p;
 }
 
+/* Comme le serveur : domaine d'au moins deux étiquettes de 1 à 63 caractères [a-z0-9-] sans tiret au
+ * bord, 253 en tout ; adresse : partie locale de 1 à 64 caractères ASCII visibles sans
+ * « "(),:;<>[\] », 254 en tout ; mot-clé de 2 à 64 points de code ; catégorie : jamais SUSPECT,
+ * null pour un domaine seulement. */
+function domaineValide(d) {
+  const l = d.split(".");
+  return d.length <= 253 && l.length >= 2 && l.every((e) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(e));
+}
+
+function adresseValide(a) {
+  const i = a.indexOf("@"), locale = a.slice(0, i);
+  return i > 0 && i <= 64 && a.length <= 254 && /^[!-~]+$/.test(locale) && !/["(),:;<>[\]\\]/.test(locale) &&
+    domaineValide(a.slice(i + 1));
+}
+
+function erreurValeurRegle(champ, valeur) {
+  const v = typeof valeur === "string" ? valeur : "";
+  const ok = typeof valeur === "string" && (champ === "expediteur" ? adresseValide(v)
+    : champ === "domaine" ? domaineValide(v) : texteValide(v.trim(), 64) && [...v.trim()].length >= 2);
+  return ok ? null : [400, { erreur: "Valeur refusée.", champ: "valeur" }];
+}
+
+function erreurCategorieRegle(champ, categorie) {
+  const permise = categorie === null ? champ === "domaine"
+    : categorie !== "SUSPECT" && CATEGORIES.some((c) => c.nom === categorie);
+  return permise ? null : [400, { erreur: "Catégorie refusée.", champ: "categorie" }];
+}
+
 function validerRegle(champ, valeur, categorie) {
   if (!["expediteur", "domaine", "mot_cle"].includes(champ)) return [400, { erreur: "Champ inconnu.", champ: "champ" }];
-  if (!CATEGORIES.some((c) => c.nom === categorie)) return [400, { erreur: "Catégorie inconnue.", champ: "categorie" }];
-  const ok = typeof valeur === "string" && (champ === "expediteur" ? /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(valeur)
-    : champ === "domaine" ? /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(valeur)
-      : texteValide(valeur, 64) && [...valeur.trim()].length >= 2);
-  return ok ? null : [400, { erreur: "Valeur refusée.", champ: "valeur" }];
+  return erreurValeurRegle(champ, valeur) || erreurCategorieRegle(champ, categorie);
 }
 
 class FausseApi {
@@ -510,9 +534,11 @@ class FausseApi {
       this.regles = this.regles.filter((x) => x.id !== id);
       return [200, { ok: true }];
     }
+    /* Comme le serveur, seuls les champs envoyés sont contrôlés. */
     const valeur = "valeur" in corps ? corps.valeur : r.valeur;
     const categorie = "categorie" in corps ? corps.categorie : r.categorie;
-    const err = validerRegle(r.champ, valeur, categorie);
+    const err = ("valeur" in corps && erreurValeurRegle(r.champ, valeur)) ||
+      ("categorie" in corps && erreurCategorieRegle(r.champ, categorie));
     if (err) return err;
     if ("active" in corps && typeof corps.active !== "boolean") {
       return [400, { erreur: "Booléen attendu.", champ: "active" }];

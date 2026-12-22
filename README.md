@@ -147,13 +147,15 @@ qui ont un événement.
 **Réglages.** Le dossier de dépôt et le modèle d'IA (`.gguf`), en chemins absolus ; l'IA oui ou
 non ; les cinq seuils de sécurité (taille d'un e-mail, taille d'une pièce jointe, nombre de pièces
 jointes, taux de compression d'une archive, e-mails par minute), chacun avec ses limites affichées
-et vérifiées. Seuls les réglages changés sont envoyés. Le dossier de dépôt n'est lu qu'au démarrage de
-SupMail, ce que rappelle une note sous le champ ; une fois changé, il porte la mention « Modifié :
-prendra effet au prochain démarrage » jusqu'au rechargement de la page. Dessous, les **règles de classement** (condition, valeur, catégorie,
-origine, nombre d'utilisations) : ajouter, modifier sur place (Entrée enregistre, Échap annule),
-activer ou désactiver d'une case à cocher, supprimer en deux temps. Enfin le **journal des
-alertes** de sécurité, 50 par page, en lecture seule, avec un lien vers l'e-mail concerné quand il
-y en a un.
+et vérifiées. Seuls les réglages changés sont envoyés. Le dossier de dépôt n'est lu qu'au démarrage
+de SupMail, ce que rappelle une note sous le champ ; une fois changé, il porte la mention
+« Modifié : prendra effet au prochain démarrage » jusqu'au rechargement de la page. Dessous, les
+**règles de classement** (condition, valeur, catégorie, origine, nombre d'utilisations) : ajouter,
+modifier sur place (Entrée enregistre, Échap annule), activer ou désactiver d'une case à cocher,
+supprimer en deux temps. Une règle de domaine peut n'avoir aucune catégorie : c'est la règle qui
+reconnaît le domaine de l'école ; Suspect n'est jamais proposé, seule la sécurité le décide. Enfin
+le **journal des alertes** de sécurité, 50 par page, en lecture seule, avec un lien vers l'e-mail
+concerné quand il y en a un.
 
 La page s'actualise toutes les 30 secondes, sauf pendant qu'une liste de catégories est ouverte. Si
 SupMail est arrêté, un bandeau le dit et propose de réessayer ; si SupMail a été relancé depuis

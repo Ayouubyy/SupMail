@@ -2451,32 +2451,58 @@
 
   const ORIGINES_REGLE = { defaut: "Par défaut", manuelle: "Manuelle", apprise: "Apprise" };
 
+  /* Catégories qu'une règle peut donner : toutes sauf SUSPECT (seule la sécurité le décide) ; un
+   * domaine peut n'en donner aucune (AUCUNE, envoyée null : le domaine de l'école). */
+  const AUCUNE = "aucune";
+
+  function optionsCategorieRegle(select, champ, avecChoisir) {
+    const options = avecChoisir ? [["", "Choisir…"]] : [];
+    if (champ === "domaine") options.push([AUCUNE, "Aucune (domaine de l'école)"]);
+    for (const c of etat.categories) if (c.nom !== "SUSPECT") options.push([c.nom, c.libelle]);
+    for (const [valeur, libelle] of options) {
+      const o = el("option", null, libelle);
+      o.value = valeur;
+      select.appendChild(o);
+    }
+  }
+
+  /* Option de la catégorie enregistrée d'une règle, "" si elle n'est pas proposée. */
+  function optionCategorieRegle(r) {
+    if (r.categorie === null && r.champ === "domaine") return AUCUNE;
+    return r.categorie !== "SUSPECT" && etat.categories.some((c) => c.nom === r.categorie) ? r.categorie : "";
+  }
+
+  function libelleCategorieRegle(c) {
+    return c === null ? "Aucune" : libelleCategorie(c);
+  }
+
   function remplirCategoriesRegle() {
     const select = $("nr-categorie");
     const valeur = select.value;
     vider(select);
-    const vide = el("option", null, "Choisir…");
-    vide.value = "";
-    select.appendChild(vide);
-    for (const c of etat.categories) {
-      const o = el("option", null, c.libelle);
-      o.value = c.nom;
-      select.appendChild(o);
-    }
-    select.value = etat.categories.some((c) => c.nom === valeur) ? valeur : "";
+    optionsCategorieRegle(select, $("nr-champ").value, true);
+    select.value = Array.from(select.options).some((o) => o.value === valeur) ? valeur : "";
   }
 
-  /* Valeur d'une règle (contrat : 2 à 64 caractères ; adresse, domaine ou mot-clé). */
+  /* Valeur d'une règle, contrôlée comme le serveur : adresse (partie locale de 1 à 64 caractères
+   * ASCII visibles sans « "(),:;<>[\] », 254 en tout), domaine (étiquettes de 1 à 63 caractères
+   * [a-z0-9-] sans tiret au bord, 253 en tout), mot-clé de 2 à 64 caractères. */
+  const ETIQUETTE = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?";
+  const DOMAINE_REGLE = new RegExp("^(?=.{1,253}$)" + ETIQUETTE + "(\\." + ETIQUETTE + ")+$", "i");
+  const LOCALE_REGLE = /^[!#-'*+\-./0-9=?A-Z^-~]{1,64}$/;
+
   function erreurValeurRegle(champ, v) {
+    if (champ === "expediteur") {
+      const i = v.indexOf("@");
+      return i > 0 && v.length <= 254 && LOCALE_REGLE.test(v.slice(0, i)) && DOMAINE_REGLE.test(v.slice(i + 1)) ? null
+        : "Une adresse e-mail est attendue (par exemple scolarite@supcom.tn).";
+    }
+    if (champ === "domaine") {
+      return DOMAINE_REGLE.test(v) ? null : "Un nom de domaine est attendu (par exemple supcom.tn).";
+    }
     const n = longueur(v);
-    if (n < 2 || n > 64 || CONTROLES.test(v)) return "La valeur doit faire de 2 à 64 caractères, sans caractère de contrôle.";
-    if (champ === "expediteur" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(v)) {
-      return "Une adresse e-mail est attendue (par exemple scolarite@supcom.tn).";
-    }
-    if (champ === "domaine" && !/^[^@\s.]+(\.[^@\s.]+)+$/u.test(v)) {
-      return "Un nom de domaine est attendu (par exemple supcom.tn).";
-    }
-    return null;
+    return n < 2 || n > 64 || CONTROLES.test(v)
+      ? "La valeur doit faire de 2 à 64 caractères, sans caractère de contrôle." : null;
   }
 
   async function chargerRegles() {
@@ -2540,10 +2566,12 @@
       const l = el("label", "visuellement-cache", "Valeur de la règle");
       l.htmlFor = base + "-valeur";
       td.appendChild(l);
+      /* Saisie gardée : une autre règle peut faire redessiner le tableau pendant la modification. */
+      const g = etat.reglages, brouillon = g.brouillon && g.brouillon.id === r.id ? g.brouillon : null;
       const v = controleDe(cle(el("input"), base + "-valeur"), entite);
       v.id = base + "-valeur";
       v.type = "text";
-      v.value = ligne(r.valeur);
+      v.value = brouillon ? brouillon.valeur : ligne(r.valeur);
       v.setAttribute("aria-describedby", base + "-erreur");
       v.setAttribute("spellcheck", "false");
       v.addEventListener("keydown", (e) => {
@@ -2565,17 +2593,12 @@
       tdc.appendChild(lc);
       const sel = controleDe(cle(el("select"), base + "-categorie"), entite);
       sel.id = base + "-categorie";
-      if (!etat.categories.some((c) => c.nom === r.categorie)) {
-        const o = el("option", null, "Choisir…");
-        o.value = "";
-        sel.appendChild(o);
-      }
-      for (const c of etat.categories) {
-        const o = el("option", null, c.libelle);
-        o.value = c.nom;
-        sel.appendChild(o);
-      }
-      sel.value = etat.categories.some((c) => c.nom === r.categorie) ? r.categorie : "";
+      const actuelle = optionCategorieRegle(r);
+      optionsCategorieRegle(sel, r.champ, actuelle === "");
+      sel.value = brouillon ? brouillon.categorie : actuelle;
+      const garder = () => { g.brouillon = { id: r.id, valeur: v.value, categorie: sel.value }; };
+      v.addEventListener("input", garder);
+      sel.addEventListener("change", garder);
       sel.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -2620,13 +2643,13 @@
   }
 
   function ouvrirEditionRegle(r) {
-    etat.reglages.edition = r.id;
+    Object.assign(etat.reglages, { edition: r.id, brouillon: null });
     dessinerRegles();
     $("g-" + r.id + "-valeur").focus();
   }
 
   function fermerEditionRegle(r) {
-    etat.reglages.edition = null;
+    Object.assign(etat.reglages, { edition: null, brouillon: null });
     dessinerRegles();
     const m = parCle($("regles-liste"), "g-" + r.id + "-modifier");
     if (m) m.focus();
@@ -2646,18 +2669,20 @@
     const base = "g-" + r.id;
     const v = $(base + "-valeur"), sel = $(base + "-categorie"), zone = $(base + "-erreur");
     if (!v || !sel || entitesOccupees.has("regle-" + r.id)) return;
-    const valeur = v.value.trim(), categorie = sel.value;
-    const m = erreurValeurRegle(r.champ, valeur) || (categorie ? null : "Choisissez une catégorie.");
+    const valeur = v.value.trim(), categorie = sel.value, change = valeur !== ligne(r.valeur);
+    const mv = change ? erreurValeurRegle(r.champ, valeur) : null;
+    const m = mv || (categorie ? null : "Choisissez une catégorie.");
     zone.textContent = m || "";
     if (m) {
-      const champ = categorie ? v : sel;
+      const champ = mv ? v : sel;
       champ.setAttribute("aria-invalid", "true");
       champ.focus();
       return;
     }
     const corps = {};
-    if (valeur !== ligne(r.valeur)) corps.valeur = valeur;
-    if (categorie !== r.categorie) corps.categorie = categorie;
+    if (change) corps.valeur = valeur;
+    const voulue = categorie === AUCUNE ? null : categorie;
+    if (voulue !== r.categorie) corps.categorie = voulue;
     if (!Object.keys(corps).length) {
       fermerEditionRegle(r);
       annoncer("Aucune modification.");
@@ -2669,7 +2694,7 @@
         remplacerRegle(nouvelle);
         fermerEditionRegle(nouvelle);
         annoncer("Règle modifiée : " + (ligne(nouvelle.valeur) || "(vide)") + " → " +
-          libelleCategorie(nouvelle.categorie) + ".");
+          libelleCategorieRegle(nouvelle.categorie) + ".");
       } catch (e) {
         signalerConnexion(e);
         annoncer(messageErreur(e), true);
@@ -2738,13 +2763,15 @@
     }
     enAction("nouvelle-regle", async () => {
       try {
-        const r = await api("POST", "/api/regles", { champ, valeur, categorie });
+        const r = await api("POST", "/api/regles",
+          { champ, valeur, categorie: categorie === AUCUNE ? null : categorie });
         if (!objet(r.regle) || !idValide(r.regle.id)) throw new ErreurApi("format", 200, MESSAGES.format);
         const g = etat.reglages;
         g.regles = g.regles.filter((x) => x.id !== r.regle.id).concat([r.regle]);
         dessinerRegles();
         $("nr-valeur").value = "";
-        annoncer("Règle ajoutée : " + (ligne(r.regle.valeur) || "(vide)") + " → " + libelleCategorie(r.regle.categorie) + ".");
+        annoncer("Règle ajoutée : " + (ligne(r.regle.valeur) || "(vide)") + " → " +
+          libelleCategorieRegle(r.regle.categorie) + ".");
       } catch (e) {
         signalerConnexion(e);
         annoncer(messageErreur(e), true);
@@ -2911,6 +2938,7 @@
       e.preventDefault();
       enregistrerReglages();
     });
+    $("nr-champ").addEventListener("change", remplirCategoriesRegle);
     $("nouvelle-regle").addEventListener("submit", (e) => {
       e.preventDefault();
       ajouterRegle();

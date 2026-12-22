@@ -1745,6 +1745,102 @@ test("réglages : journal des alertes, 50 par page, lecture seule, lien vers l'e
   assert.equal(requetes(p, "POST").length, 0, "lecture seule");
 });
 
+test("réglages : une règle en cours de modification garde la saisie quand le tableau se redessine", async () => {
+  const p = await ouvrirReglages();
+  exigerCle(p, "g-1-modifier").click();
+  saisir(exigerCle(p, "g-1-valeur"), "examens@supcom.tn");
+  choisir(exigerCle(p, "g-1-categorie"), "EXAMEN");
+  exigerCle(p, "g-3-active").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/3").length, 1);
+  assert.equal(exigerCle(p, "g-3-active").checked, true, "tableau redessiné");
+  assert.equal(exigerCle(p, "g-1-valeur").value, "examens@supcom.tn");
+  assert.equal(exigerCle(p, "g-1-categorie").value, "EXAMEN");
+  exigerCle(p, "g-1-enregistrer").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/1")[0].corps),
+    { valeur: "examens@supcom.tn", categorie: "EXAMEN" });
+  exigerCle(p, "g-1-modifier").click();
+  saisir(exigerCle(p, "g-1-valeur"), "autre@supcom.tn");
+  evenement(exigerCle(p, "g-1-valeur"), "keydown", { key: "Escape" });
+  exigerCle(p, "g-1-modifier").click();
+  assert.equal(exigerCle(p, "g-1-valeur").value, "examens@supcom.tn", "Échap oublie la saisie");
+});
+
+test("réglages : le domaine de l'école garde sa catégorie vide ; SUSPECT n'est jamais proposé", async () => {
+  const p = await ouvrirReglages();
+  const valeurs = (s) => s.options.map((o) => o.value);
+  const nouvelle = parId(p, "nr-categorie");
+  assert.ok(!valeurs(nouvelle).includes("SUSPECT"));
+  assert.ok(!valeurs(nouvelle).includes("aucune"), "expéditeur : une catégorie est exigée");
+  assert.match(exigerCle(p, "g-2").textContent, /Aucune/);
+  exigerCle(p, "g-2-modifier").click();
+  const sel = exigerCle(p, "g-2-categorie");
+  assert.equal(sel.value, "aucune");
+  assert.ok(!valeurs(sel).includes("SUSPECT"));
+  saisir(exigerCle(p, "g-2-valeur"), "supcom.rnu.tn");
+  exigerCle(p, "g-2-enregistrer").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/2")[0].corps), { valeur: "supcom.rnu.tn" });
+  assert.match(exigerCle(p, "g-2").textContent, /Aucune/);
+  exigerCle(p, "g-1-modifier").click();
+  assert.ok(!valeurs(exigerCle(p, "g-1-categorie")).includes("aucune"));
+  assert.ok(!valeurs(exigerCle(p, "g-1-categorie")).includes("SUSPECT"));
+  evenement(exigerCle(p, "g-1-valeur"), "keydown", { key: "Escape" });
+  choisir(parId(p, "nr-champ"), "domaine");
+  saisir(parId(p, "nr-valeur"), "ieee.org");
+  choisir(nouvelle, "aucune");
+  parId(p, "nr-ajouter").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regles")[0].corps),
+    { champ: "domaine", valeur: "ieee.org", categorie: null });
+  assert.match(exigerCle(p, "g-40").textContent, /Aucune/);
+  choisir(parId(p, "nr-champ"), "expediteur");
+  assert.ok(!valeurs(nouvelle).includes("aucune"));
+  assert.equal(nouvelle.value, "");
+});
+
+test("réglages : valeurs de règle contrôlées comme le serveur ; une valeur inchangée n'est pas recontrôlée",
+  async () => {
+    const p = await ouvrirReglages({
+      preparer: (api) => {
+        api.regles.push({ id: 4, champ: "expediteur", valeur: "élève.délégué@supcom.tn", categorie: "CLUB",
+          origine: "apprise", utilisations: 2, active: true });
+      },
+    });
+    const champ = parId(p, "nr-champ"), valeur = parId(p, "nr-valeur"), ajouter = parId(p, "nr-ajouter");
+    choisir(parId(p, "nr-categorie"), "EXAMEN");
+    for (const [c, v, m] of [["expediteur", "a".repeat(65) + "@supcom.tn", /adresse/],
+      ["expediteur", "x@" + "a".repeat(64) + ".tn", /adresse/], ["expediteur", "a b@supcom.tn", /adresse/],
+      ["domaine", "a".repeat(64) + ".tn", /domaine/], ["domaine", "-supcom.tn", /domaine/],
+      ["domaine", "supcom-.tn", /domaine/]]) {
+      choisir(champ, c);
+      saisir(valeur, v);
+      ajouter.click();
+      await attendre();
+      assert.equal(requetes(p, "POST", "/api/regles").length, 0, c + " « " + v + " »");
+      assert.match(parId(p, "nr-valeur-erreur").textContent, m, v);
+    }
+    const longue = "notifications-ne-pas-repondre@service-des-examens.etudiants.supcom.rnu.tn";
+    choisir(champ, "expediteur");
+    saisir(valeur, longue);
+    choisir(parId(p, "nr-categorie"), "EXAMEN");
+    ajouter.click();
+    await attendre();
+    assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regles")[0].corps),
+      { champ: "expediteur", valeur: longue, categorie: "EXAMEN" });
+    choisir(champ, "domaine");
+    saisir(valeur, "a".repeat(63) + ".etudiants.supcom.rnu.tn");
+    ajouter.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/regles").length, 2, "étiquette de 63 caractères");
+    exigerCle(p, "g-4-modifier").click();
+    choisir(exigerCle(p, "g-4-categorie"), "ADMINISTRATION");
+    exigerCle(p, "g-4-enregistrer").click();
+    await attendre();
+    assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/4")[0].corps), { categorie: "ADMINISTRATION" });
+  });
+
 test("identifiants (phase 5) : seuls des entiers positifs entrent dans les adresses", async () => {
   const p = await ouvrirEtAttendre({
     hash: "#calendrier",
