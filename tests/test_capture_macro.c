@@ -291,11 +291,12 @@ static void test_capture_macro_sans_date(void)
     email_liberer(e);
 }
 
-/* En-têtes d'origine précédés de lignes vides ou blanches et d'une bannière (« Microsoft Mail
- * Internet Headers Version 2.0 », Exchange sur site, PST) : NettoyerEntetes les retire, remet
- * « From : » en « From: » et retire le X-SupMail-Recu forgé. Les en-têtes ci-dessous sont la
- * sortie exacte de NettoyerEntetes, vérifiée sous VBScript par tests/macro/verifier-macro.ps1
- * (cas « en-tetes nettoyes ») ; la macro y ajoute ses propres lignes, puis le corps. */
+/* Contrat d'analyse seulement : le bloc ci-dessous, déjà nettoyé, donne SM_OK. Ce test ne voit
+ * pas la règle de NettoyerEntetes (lignes vides ou blanches et bannière « Microsoft Mail Internet
+ * Headers Version 2.0 » retirées avant le premier champ, « From : » remis en « From: »,
+ * X-SupMail-Recu forgé retiré) : elle est vérifiée sous VBScript par tests/macro/verifier-macro.ps1
+ * (cas « en-tetes nettoyes », même sortie que les premières lignes d'ici), lancé à la main sous
+ * Windows, pas par make test. La macro ajoute ensuite ses propres lignes, puis le corps. */
 static void test_capture_macro_entetes_banniere(void)
 {
     const char *s =
