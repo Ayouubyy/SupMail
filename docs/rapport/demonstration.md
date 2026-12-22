@@ -8,8 +8,10 @@ visée : 10 à 12 minutes.
 Chaque étape donne la commande exacte et ce que le public doit voir. Les sorties citées ont été
 relevées le 22/12/2026 en suivant ce script mot pour mot sur la branche `p6-docs` (Windows 11,
 MSYS2 UCRT64, GCC 16.2.0), sans `llama-server` ; seule l'étape 8b, qui demande le modèle, n'a pas
-été jouée. Les heures du journal et les noms de fichiers du dépôt (`20261222-054559-88d6a053.eml`)
-changent à chaque fois ; tout le reste doit être identique.
+été jouée. Les heures du journal, les noms de fichiers du dépôt (`20261222-054559-88d6a053.eml`)
+et les numéros des e-mails et des événements créés à partir de l'étape 4 (l'`UID` du `.ics`, par
+exemple) changent à chaque fois : les fichiers du dépôt ne sont pas traités dans le même ordre.
+Tout le reste doit être identique.
 
 ## 0. Avant la soutenance (la veille)
 
@@ -22,8 +24,8 @@ changent à chaque fois ; tout le reste doit être identique.
    `p6-docs` ; il peut grandir). Sur un clone neuf, `make` a pris 1 min 30 s ici (SQLite compris).
 2. Option IA : si le modèle est installé (`scripts/installer-ia.ps1`, voir le README), répéter une
    fois l'étape 8b.
-3. Vérifier que le port 8080 est libre. Sinon, ajouter `--port 8090` à la commande de l'étape 4 et
-   ouvrir `http://127.0.0.1:8090/`.
+3. Vérifier que le port 8080 est libre. Sinon, ajouter `--port 8090` à la commande de l'étape 5
+   (`./build/supmail.exe --donnees $D tableau --port 8090`) et ouvrir `http://127.0.0.1:8090/`.
 4. Répéter le script en entier une fois, puis repartir de zéro (étape 1) : les compteurs
    « Nouveautés » du tableau de bord ne montrent tout qu'à la **première** visite.
 
@@ -256,7 +258,7 @@ PRODID:-//SupMail//SupMail//FR
 CALSCALE:GREGORIAN
 METHOD:PUBLISH
 BEGIN:VEVENT
-UID:21@supmail.local
+UID:…@supmail.local
 DTSTAMP:…
 DTSTART:20261203T080000Z
 SUMMARY:Le DS de traitement du signal aura lieu
@@ -316,8 +318,11 @@ garde-fou du §7.6 ; un e-mail signalé ne lui est jamais envoyé.
 ## 9. Les résultats mesurés (fenêtre A, 1 min, facultatif)
 
 ```
-./build/supmail.exe evaluer --sans-ia tests/evaluation
+./build/supmail.exe --donnees $D evaluer --sans-ia tests/evaluation
 ```
+
+(`--donnees $D` est nécessaire : `evaluer` lit les règles apprises et les seuils de la base ; sans
+lui, il ouvrirait la vraie base de l'étudiant.)
 
 Le public voit le tableau du §13 : règles seules 28 / 30 (93,3 %), objectif ≥ 65 %, rappel des
 événements 18 / 19 (94,7 %), moins d'une milliseconde par e-mail. Sans `--sans-ia` et avec le

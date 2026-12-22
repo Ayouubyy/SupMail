@@ -317,8 +317,9 @@ Fichiers les plus fournis : `test_pieces` 49, `test_stockage` 42, `test_expedite
 
 ### 9.1 Précision du tri (§11, §13)
 
-Commande : `supmail evaluer --rapport docs/rapport/resultats-jeu-synthetique.md tests/evaluation`,
-sans `llama-server` lancé (le fichier produit dit « IA indisponible » pour les deux modes avec IA).
+Commande : `supmail --donnees build/eval evaluer --rapport docs/rapport/resultats-jeu-synthetique.md
+tests/evaluation`, avec un dossier de données neuf (`build/eval`) et sans `llama-server` lancé
+(le fichier produit dit « IA indisponible » pour les deux modes avec IA).
 Le jeu `tests/evaluation/` contient **30 e-mails synthétiques**, fabriqués en connaissant les
 règles et sans aucune donnée réelle : ses chiffres sont optimistes et ne remplacent pas le jeu
 réel du §13.
@@ -385,8 +386,9 @@ Sécurité et analyse :
 - Le `.eml` écrit par la macro est reconstruit par Outlook, pas le MIME d'origine : encodages et
   structure d'origine perdus, signatures S/MIME perdues ; un e-mail chiffré illisible n'a que ses
   en-têtes (`X-SupMail-Corps: indisponible`).
-- Seuls cinq jeux de caractères sont intégrés ; un autre (arabe `windows-1256`, par exemple) donne
-  des caractères de remplacement. À vérifier sur le jeu réel.
+- Neuf jeux de caractères sont intégrés : UTF-8, ASCII, Latin-1, windows-1252, Latin-9,
+  windows-1256, ISO-8859-6, windows-1250 et ISO-8859-2 ; un autre jeu donne des caractères de
+  remplacement. À vérifier sur le jeu réel.
 - Les objets `Package` d'un RTF (`\objdata`) ne sont pas analysés ; le texte et les formules
   d'injection d'un e-mail joint en `application/octet-stream` ne sont pas dans l'extrait (ses
   pièces passent quand même par le §7.2).
@@ -450,12 +452,15 @@ Ces points ne peuvent pas être faits sans l'étudiant ou l'encadrant :
    ```
    powershell -ExecutionPolicy Bypass -File scripts/installer-ia.ps1
    powershell -ExecutionPolicy Bypass -File scripts/lancer-ia.ps1 -ArrierePlan
-   build/supmail.exe evaluer --rapport resultats.md <dossier du jeu réel>
-   build/supmail.exe mesurer <dossier du jeu réel>
+   build/supmail.exe --donnees build/eval evaluer --rapport resultats.md <dossier du jeu réel>
+   build/supmail.exe --donnees build/eval mesurer <dossier du jeu réel>
    powershell -ExecutionPolicy Bypass -File scripts/mesurer-ia.ps1
    ```
    puis reporter les tableaux dans les sections 9.1 à 9.3, choisir entre 3B et 1.5B (§8), et
-   régler le prompt si le mode combiné reste sous 85 %.
+   régler le prompt si le mode combiné reste sous 85 %. `evaluer` et `mesurer` appliquent les
+   règles apprises et les seuils de sécurité de la base choisie : un dossier `--donnees` neuf
+   (`build/eval`, à effacer avant) donne des chiffres reproductibles, sans les règles apprises en
+   corrigeant ces mêmes e-mails.
 3. **La validation des bibliothèques** par l'encadrant (§12, risque R5) : présenter
    [docs/bibliotheques.md](../bibliotheques.md) et noter la décision au bas de ce document.
 4. **La date de soutenance** (question ouverte du §14) : la demander et la noter dans le README.
