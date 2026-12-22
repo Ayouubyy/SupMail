@@ -158,11 +158,13 @@ Verifier "blanc", EstAdresseSmtp("a b@supcom.tn"), False
 Verifier "chevrons", EstAdresseSmtp("<a@supcom.tn>"), False
 Verifier "partie locale vide", EstAdresseSmtp("@supcom.tn"), False
 
-' --- Copies de travail : noms reconnus.
+' --- Copies de travail : noms reconnus, et dossier <donnees>\tmp (pas %TEMP%).
 Verifier "copie .msg", EstCopieDeTravail("0123456789abcdef.msg"), True
 Verifier "copie .ICS", EstCopieDeTravail("0123456789ABCDEF.ICS"), True
 Verifier "pas hexa", EstCopieDeTravail("0123456789abcdeg.bin"), False
 Verifier "capture", EstCopieDeTravail("20261119-130530-1234abcd.eml"), False
+Verifier "dossier des copies", DossierTemp(), WScript.Arguments(0) & "\SupMail\tmp"
+Verifier "dossier des copies cree", Fso().FolderExists(WScript.Arguments(0) & "\SupMail\tmp"), True
 
 If nbEchecs > 0 Then
     WScript.Echo "verifier-macro : " & nbEchecs & " echec(s) sur " & nbVerifs

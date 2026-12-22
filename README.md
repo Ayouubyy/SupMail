@@ -131,6 +131,7 @@ quarantaine/   fichiers refusés (illisibles, trop gros…) et copies nettoyées
                quarantaine par une couche de sécurité, jamais supprimés
 traites/       fichiers traités, seulement avec --conserver
 journal/       supmail.log (programme) et capture.log (macro)
+tmp/           copies de travail de la macro pendant une capture (jamais lu par supmail)
 supmail.db     base SQLite
 ```
 

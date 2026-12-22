@@ -85,7 +85,7 @@ Private Const CAPTURE_OK As Long = 0
 Private Const CAPTURE_IGNOREE As Long = 1
 Private Const CAPTURE_ECHEC As Long = 2
 
-' Une piece jointe a exporter, copiee dans %TEMP%\SupMail.
+' Une piece jointe a exporter, copiee dans le dossier des copies de travail (DossierTemp).
 Private Type PartieAExporter
     Nom As String
     TypeMime As String
@@ -123,7 +123,7 @@ Private rattrapageRedemande As Boolean
 ' Capture un element Outlook (MailItem ou MeetingItem) ; les autres types sont ignores.
 ' Renvoie CAPTURE_OK, CAPTURE_IGNOREE ou CAPTURE_ECHEC. Ne laisse jamais remonter d'erreur
 ' vers Outlook : une erreur est journalisee, puis Resume Nettoyage quitte le gestionnaire
-' avant de retirer le .tmp et les fichiers de %TEMP%\SupMail.
+' avant de retirer le .tmp et les copies de travail (tmp\ du dossier de donnees).
 Public Function SupMail_Capturer(ByVal item As Object) As Long
     Dim typeItem As String, etape As String, reussi As Boolean
     Dim depot As String, nom As String, chemin As String, cheminTemp As String
@@ -1098,7 +1098,7 @@ Private Sub NettoyerTemporaires(ByRef contenu As ContenuMessage)
     Next i
 End Sub
 
-' Supprime les copies de travail de plus d'un jour restees dans %TEMP%\SupMail (un .msg qu'Outlook
+' Supprime les copies de travail de plus d'un jour restees dans DossierTemp (un .msg qu'Outlook
 ' tenait encore ouvert, une capture coupee par la fermeture d'Outlook). Seuls les noms que la
 ' macro donne sont touches. Ne leve jamais d'erreur.
 Private Sub NettoyerDossierTemp()
@@ -1324,12 +1324,11 @@ Private Function PreparerDossiers() As String
     PreparerDossiers = DossierBase() & "\depot"
 End Function
 
-' %TEMP%\SupMail, cree si besoin. Erreur 76 si TEMP manque.
+' Copies de travail : tmp\ du dossier de donnees (tout reste dans le dossier de SupMail), cree si
+' besoin. supmail ne lit que depot\ : il ne voit jamais ces copies. Erreur 76 comme DossierBase.
 Private Function DossierTemp() As String
-    Dim racine As String
-    racine = VariableEnvironnement("TEMP")
-    If Len(racine) = 0 Then Err.Raise 76
-    DossierTemp = racine & "\SupMail"
+    CreerDossier DossierBase()
+    DossierTemp = DossierBase() & "\tmp"
     CreerDossier DossierTemp
 End Function
 
