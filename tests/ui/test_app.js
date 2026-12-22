@@ -12,7 +12,7 @@ const path = require("path");
 const vm = require("vm");
 const assert = require("assert/strict");
 const { Evenement, Fenetre, lireHtml } = require("./faux_dom");
-const { FausseApi, JETON, VISITE_ENREGISTREE, courriel } = require("./fausse_api");
+const { FausseApi, JETON, VISITE_ENREGISTREE, ICS, courriel } = require("./fausse_api");
 
 const RACINE = path.join(__dirname, "..", "..");
 const HTML = fs.readFileSync(path.join(RACINE, "src", "web", "static", "index.html"), "utf8");
@@ -20,7 +20,13 @@ const APP = fs.readFileSync(path.join(RACINE, "src", "web", "static", "app.js"),
 const MAINTENANT = Date.parse("2026-12-03T10:00:00+01:00");
 
 /* Adresses que app.js a le droit d'appeler : identifiants numériques seulement. */
-const ADRESSES_PERMISES = /^\/api\/(tableau|categories|visite|emails\?(statut=[a-z_]+&)?(categorie=[A-Z]+&)?page=[1-9][0-9]*|email\/[1-9][0-9]*(\/(categorie|confirmer|ignorer))?|evenement\/[1-9][0-9]*\/supprimer)$/;
+const ADRESSES_PERMISES = new RegExp("^/api/(tableau|categories|visite|reglages|regles|calendrier\\.ics" +
+  "|emails\\?(statut=[a-z_]+&)?(categorie=[A-Z]+&)?page=[1-9][0-9]*" +
+  "|email/[1-9][0-9]*(/(categorie|confirmer|ignorer))?" +
+  "|evenement/[1-9][0-9]*(/supprimer)?" +
+  "|evenements\\?debut=[0-9]{4}-[0-9]{2}-[0-9]{2}&fin=[0-9]{4}-[0-9]{2}-[0-9]{2}" +
+  "|regle/[1-9][0-9]*(/(supprimer|activer|refuser))?" +
+  "|alertes\\?page=[1-9][0-9]*)$");
 
 /* ---- Page ---- */
 
@@ -44,6 +50,15 @@ function ouvrir(reglages) {
     if (i >= 0) minuteries.splice(i, 1);
   };
   const location = { hash: r.hash || "", rechargements: 0, reload() { this.rechargements++; } };
+  /* Téléchargements : objets passés à URL.createObjectURL, adresses révoquées. */
+  const telechargements = { objets: [], revoques: [] };
+  const URLFausse = {
+    createObjectURL: (b) => {
+      telechargements.objets.push(b);
+      return "blob:supmail/" + telechargements.objets.length;
+    },
+    revokeObjectURL: (u) => { telechargements.revoques.push(u); },
+  };
   Object.assign(fenetre, {
     document: doc,
     fetch: (url, options) => api.fetch(url, options),
@@ -53,12 +68,14 @@ function ouvrir(reglages) {
     setInterval: programmer(true),
     clearTimeout: annuler,
     clearInterval: annuler,
+    Blob,
+    URL: URLFausse,
   });
   fenetre.window = fenetre;
   const contexte = vm.createContext(fenetre);
   vm.runInContext("Date.now = function () { return " + MAINTENANT + "; };", contexte);
   vm.runInContext(APP, contexte, { filename: "app.js" });
-  return { doc, api, fenetre, minuteries, location };
+  return { doc, api, fenetre, minuteries, location, telechargements };
 }
 
 async function attendre() {
@@ -101,6 +118,30 @@ function evenement(cible, type, init) {
 function choisir(select, valeur) {
   select.value = valeur;
   evenement(select, "change");
+}
+
+function saisir(champ, valeur) {
+  champ.value = valeur;
+  evenement(champ, "input");
+}
+
+/* Liens <a> créés par le script, marqués « clique » quand ils reçoivent un clic. */
+function espionnerAncres(p) {
+  const ancres = [];
+  const creer = p.doc.createElement.bind(p.doc);
+  p.doc.createElement = (nom) => {
+    const e = creer(nom);
+    if (e.tagName === "A") {
+      ancres.push(e);
+      e.addEventListener("click", () => { e.clique = true; });
+    }
+    return e;
+  };
+  return ancres;
+}
+
+function lancerMinuteries(p) {
+  for (const m of p.minuteries.slice()) if (!m.repete) m.f();
 }
 
 function intervalle(p) {

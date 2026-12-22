@@ -263,10 +263,28 @@ class Element extends Noeud {
     doc.actif = null;
     this.dispatchEvent(new Evenement("blur", { bubbles: false }));
   }
+  /* Case à cocher : état propre, initialisé par l'attribut checked. */
+  get checked() { return this.coche === undefined ? this.hasAttribute("checked") : this.coche; }
+  set checked(v) { this.coche = !!v; }
+  /* Comme un navigateur : une case change d'état puis reçoit click et change ; un bouton
+   * « submit » (type par défaut) envoie submit à son formulaire. */
   click() {
     if (this.disabled) return;
     this.focus();
-    this.dispatchEvent(new Evenement("click"));
+    const type = (this.getAttribute("type") || "").toLowerCase();
+    const caseACocher = this.tagName === "INPUT" && type === "checkbox";
+    if (caseACocher) this.checked = !this.checked;
+    const e = new Evenement("click");
+    this.dispatchEvent(e);
+    if (caseACocher) {
+      if (e.defaultPrevented) this.checked = !this.checked;
+      else this.dispatchEvent(new Evenement("change"));
+      return;
+    }
+    if (e.defaultPrevented || this.tagName !== "BUTTON" || (type !== "" && type !== "submit")) return;
+    let f = this.parentNode;
+    while (f && f.tagName !== "FORM") f = f.parentNode;
+    if (f) f.dispatchEvent(new Evenement("submit"));
   }
 }
 

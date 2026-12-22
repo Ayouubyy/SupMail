@@ -487,11 +487,17 @@ static const char *js_puits(const char *t)
         "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment",
         "parseFromString", "srcdoc", ".style", "cssText", "javascript:", "setAttribute(\"on",
         "setAttribute('on", "setAttribute(\"style", "setAttribute('style", "setAttribute(\"href",
-        "setAttribute(\"src", ".href", ".src",
+        "setAttribute(\"src", ".src",
     };
     for (size_t i = 0; i < sizeof INTERDITS / sizeof INTERDITS[0]; i++)
         if (strstr(t, INTERDITS[i]) != NULL)
             return INTERDITS[i];
+    /* .href : seulement « .href = URL.createObjectURL( » (lien de téléchargement d'un Blob de la
+     * page, adresse blob: locale). Toute autre écriture reste refusée. */
+    static const char PERMIS[] = ".href = URL.createObjectURL(";
+    for (const char *p = strstr(t, ".href"); p != NULL; p = strstr(p + 1, ".href"))
+        if (strncmp(p, PERMIS, sizeof PERMIS - 1) != 0)
+            return ".href";
     if (appel_present(t, "eval", 0))
         return "eval(";
     if (appel_present(t, "Function", 0))
@@ -539,6 +545,11 @@ static void test_ressources_controle_puits(void)
     VERIFIER(js_puits("el.setAttribute(\"onclick\", x);") != NULL);
     VERIFIER(js_puits("el.style.color = x;") != NULL);
     VERIFIER(js_puits("lien.href = x;") != NULL);
+    /* Seule exception : le lien de téléchargement d'un Blob créé par la page (adresse blob:). */
+    VERIFIER(js_puits("lien.href = URL.createObjectURL(fichier);") == NULL);
+    VERIFIER(js_puits("lien.href = URL.createObjectURL(f); a.href = x;") != NULL);
+    VERIFIER(js_puits("lien.href = URL.createObjectURL + x;") != NULL);
+    VERIFIER(js_puits("lien.href=URL.createObjectURL(f);") != NULL);
     VERIFIER(html_avec_gestionnaire("<button type=\"button\" onclick=\"x()\">"));
     VERIFIER(html_avec_gestionnaire("<body\nONLOAD = x()>"));
     VERIFIER(!html_avec_gestionnaire("<p class=\"note\">Si on = 2</p><button type=\"button\">"));
