@@ -477,7 +477,7 @@ typedef struct {
 
 /*
  * Une ligne « clé: valeur » par champ ; « # » commence un commentaire. Tous obligatoires sauf
- * extrait_sans ; alerte peut être répétée (chacune doit être enregistrée) :
+ * extrait_sans ; alerte et extrait_sans peuvent être répétés (chaque ligne est vérifiée) :
  *   fichier: livre | genere          NN-nom.eml livré, ou fabriqué pendant le test seulement
  *   resultat: enregistre | quarantaine           ce que rend intake_traiter_fichier
  *   statut: traite | a_verifier | quarantaine    statut enregistré
@@ -487,6 +487,7 @@ typedef struct {
  *   pieces_retirees: N               pièces remplacées par une note dans la copie de quarantaine
  *   ia: oui | non                    l'e-mail peut-il partir à l'IA ?
  *   extrait_sans: <texte>            texte qui ne doit pas être dans l'extrait enregistré
+ *                                    (octets UTF-8 bruts, caractères invisibles compris)
  */
 typedef struct {
     int            livre;
@@ -498,7 +499,8 @@ typedef struct {
     size_t         nb_alertes;
     int            pieces_retirees;
     int            ia;
-    char           extrait_sans[48];
+    char           extrait_sans[ALERTES_ATTENDUES_MAX][48];
+    size_t         nb_extraits_sans;
 } Attendu;
 
 static int copier_champ(char *dst, size_t cap, const char *v)
@@ -557,8 +559,11 @@ static int lire_champ(Attendu *at, const char *cle, const char *v)
     }
     if (strcmp(cle, "ia") == 0)
         return oui_non(v, &at->ia);
-    if (strcmp(cle, "extrait_sans") == 0)
-        return copier_champ(at->extrait_sans, sizeof at->extrait_sans, v);
+    if (strcmp(cle, "extrait_sans") == 0) {
+        if (at->nb_extraits_sans >= ALERTES_ATTENDUES_MAX)
+            return -1;
+        return copier_champ(at->extrait_sans[at->nb_extraits_sans++], sizeof at->extrait_sans[0], v);
+    }
     return -1;   /* clé inconnue : une faute de frappe ne passe pas inaperçue */
 }
 
@@ -725,8 +730,8 @@ static void verifier_fiche(const Piege *p, const Attendu *at, const FicheEmail *
             printf("    %s (%s) : alerte %s/%s absente\n", p->nom, variante, al->couche, al->regle);
         VERIFIER(trouvee);
     }
-    if (at->extrait_sans[0] != '\0')
-        VERIFIER(strstr(f->extrait, at->extrait_sans) == NULL);
+    for (size_t k = 0; k < at->nb_extraits_sans; k++)
+        VERIFIER(strstr(f->extrait, at->extrait_sans[k]) == NULL);
     /* Une pièce piégée est bloquée. */
     for (size_t i = 0; at->pieces_retirees > 0 && i < f->nb_pieces; i++)
         VERIFIER_EGAL_TEXTE(f->pieces[i].verdict, "bloque");
