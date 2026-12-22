@@ -6,10 +6,12 @@
 #include "cli/cli.h"
 #include "security/securite.h"
 #include "storage/stockage.h"
+#include "util/arene.h"
 #include "util/chaine.h"
 #include "util/erreurs.h"
 #include "util/journal.h"
 #include "util/plateforme.h"
+#include "util/temps.h"
 #include "web/serveur.h"
 
 #include "cJSON.h"
@@ -545,6 +547,20 @@ static void test_cli_importer_verrou(void)
     liberer(&r);
     free(d);
 
+    /* Revue p5-serveur : une surveillance qui lit un dossier de dépôt réglé ne verrait pas les
+     * copies de <données>/depot : elles sont retirées (la source reste) et c'est une erreur. */
+    r = importer_verrou_tenu(source, "surveiller:depot-regle", &d);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.sortie, "La surveillance en cours les traitera") == NULL);
+    VERIFIER(strstr(r.erreurs, "dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9") != NULL);
+    VERIFIER_EGAL_ENTIER(compter_depot(d), 0);
+    ListeFichiers ls;
+    pf_lister(source, ".eml", &ls);
+    VERIFIER_EGAL_ENTIER(ls.nb, 2);
+    pf_liste_liberer(&ls);
+    liberer(&r);
+    free(d);
+
     r = importer_verrou_tenu(source, "importer", &d);
     VERIFIER_EGAL_ENTIER(r.code, 1);
     VERIFIER(strstr(r.sortie, "La surveillance en cours") == NULL);
@@ -826,8 +842,10 @@ static void test_cli_port_invalide(void)
 }
 
 static int gestionnaire_vide(void *contexte, const char *methode, const char *chemin, const char *corps,
-                             size_t n, Chaine *reponse_json, int *statut_http)
+                             size_t n, Chaine *reponse_json, int *statut_http,
+                             EntetesReponse *entetes)
 {
+    (void)entetes;
     (void)contexte;
     (void)methode;
     (void)chemin;
@@ -1079,6 +1097,334 @@ static void test_cli_sans_ia(void)
     free(source);
 }
 
+static int changer_ratio(void *contexte, ServeurWeb *s)
+{
+    *(int *)contexte = s != NULL ? mt_http(s, "POST", "/api/reglages", "{\"ratio_max\":400}", NULL) : -1;
+    return 1;
+}
+
+/* Revue p5-serveur : « tableau » écrit aussi les lignes d'audit (réglage modifié…) dans
+ * journal/supmail.log, comme « surveiller ». */
+static void test_cli_tableau_journal(void)
+{
+    char *d = mt_dossier_temp("cli_tableau_journal");
+    int statut = 0;
+    cli_definir_crochet(changer_ratio, &statut);
+    const char *argv[] = { "supmail", "--donnees", d, "tableau", "--port", "0" };
+    Resultat r = lancer(6, argv);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER_EGAL_ENTIER(statut, 200);
+    liberer(&r);
+    char *j = pf_joindre(d, "journal");
+    char *f = pf_joindre(j, "supmail.log");
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(f, 1 << 20, &o, &n), SM_OK);
+    char *t = calloc(n + 1, 1);
+    if (o != NULL)
+        memcpy(t, o, n);
+    VERIFIER(strstr(t, "r\xC3\xA9glage modifi\xC3\xA9 : ratio_max") != NULL);
+    free(t);
+    free(o);
+    free(f);
+    free(j);
+    free(d);
+}
+
+/* ---- Phase 5 : exporter-ics, resume, reclasser ---- */
+
+#define JOUR_CLI 86400
+
+/* Minuit à Tunis du jour (année, mois, jour). */
+static int64_t minuit_tunis_cli(int annee, int mois, int jour)
+{
+    return temps_jours_depuis_epoque(annee, mois, jour) * JOUR_CLI - 3600;
+}
+
+/* Enregistre dans le dossier de données d un e-mail de ce statut (classé dans cat si cat >= 0) et
+ * ses événements ; renvoie son identifiant. */
+static int64_t enregistrer_cli_statut(const char *d, const char *mid, const char *expediteur, const char *objet,
+                                      int cat, int suspect, int64_t reception, const EnregistrementEvenement *ev,
+                                      size_t nb_ev, const char *statut)
+{
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(d), SM_OK);
+    char *bd = pf_joindre(d, "supmail.db");
+    Stockage *s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    Classification cl;
+    memset(&cl, 0, sizeof cl);
+    cl.categorie = cat >= 0 ? (Categorie)cat : CAT_INCONNU;
+    cl.confiance = 0.9f;
+    EnregistrementEmail e;
+    memset(&e, 0, sizeof e);
+    e.message_id = mid;
+    e.empreinte = mid;
+    e.expediteur = expediteur;
+    e.expediteur_nom = "";
+    e.domaine = strchr(expediteur, '@') + 1;
+    e.objet = objet;
+    e.extrait = "";
+    e.statut = statut;
+    e.suspect = suspect;
+    e.date_reception = reception;
+    e.classification = cat >= 0 ? &cl : NULL;
+    e.source_classification = "regle";
+    e.evenements = ev;
+    e.nb_evenements = nb_ev;
+    int64_t id = 0;
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e, NULL, 0, &id), SM_OK);
+    stockage_fermer(s);
+    free(bd);
+    return id;
+}
+
+static int64_t enregistrer_cli(const char *d, const char *mid, const char *expediteur, const char *objet,
+                               int cat, int suspect, int64_t reception, const EnregistrementEvenement *ev,
+                               size_t nb_ev)
+{
+    return enregistrer_cli_statut(d, mid, expediteur, objet, cat, suspect, reception, ev, nb_ev, "recu");
+}
+
+static EnregistrementEvenement evt_cli(const char *uid, const char *titre, TypeEvenement t, int64_t debut,
+                                       int64_t duree)
+{
+    EnregistrementEvenement v;
+    memset(&v, 0, sizeof v);
+    v.uid = uid;
+    v.titre = titre;
+    v.debut = debut;
+    v.fin = duree > 0 ? debut + duree : 0;
+    v.type = t;
+    v.source = "ics";
+    return v;
+}
+
+/* exporter-ics <fichier> : le calendrier des événements actifs, écrit dans le fichier. */
+static void test_cli_exporter_ics(void)
+{
+    char *d = mt_dossier_temp("cli_ics");
+    int64_t demain = pf_maintenant() + JOUR_CLI;
+    EnregistrementEvenement ev[2] = { evt_cli("ds", "DS Signal", EVT_EXAMEN, demain, 7200),
+                                      evt_cli("tp", "Rendu TP", EVT_DEVOIR, demain + JOUR_CLI, 0) };
+    enregistrer_cli(d, "m1@x", "scolarite@supcom.tn", "Convocation", CAT_EXAMEN, 0, pf_maintenant(), ev, 2);
+    char *fichier = pf_joindre(d, "agenda \xC3\xA9t\xC3\xA9.ics");
+    const char *argv[] = { "supmail", "--donnees", d, "exporter-ics", fichier };
+    Resultat r = lancer(5, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "2 \xC3\xA9v\xC3\xA9nement(s)") != NULL);
+    liberer(&r);
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(fichier, 1 << 20, &o, &n), SM_OK);
+    char *t = calloc(n + 1, 1);
+    if (n > 0 && o != NULL)
+        memcpy(t, o, n);
+    VERIFIER(strncmp(t, "BEGIN:VCALENDAR\r\n", 17) == 0);
+    VERIFIER(strstr(t, "SUMMARY:DS Signal\r\n") != NULL);
+    VERIFIER(strstr(t, "SUMMARY:Rendu TP\r\n") != NULL);
+    free(t);
+    free(o);
+
+    const char *sans[] = { "supmail", "--donnees", d, "exporter-ics" };
+    r = lancer(4, sans);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    char *absent = pf_joindre(d, "absent/x/agenda.ics");
+    const char *argv_absent[] = { "supmail", "--donnees", d, "exporter-ics", absent };
+    r = lancer(5, argv_absent);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strncmp(r.erreurs, "Erreur : ", 9) == 0);
+    liberer(&r);
+    free(absent);
+    free(fichier);
+    free(d);
+}
+
+/* resume [--jour AAAA-MM-JJ] : e-mails reçus ce jour-là par catégorie, échéances de la semaine. */
+static void test_cli_resume(void)
+{
+    char *d = mt_dossier_temp("cli_resume");
+    int64_t d3 = minuit_tunis_cli(2026, 12, 3);
+    EnregistrementEvenement ev[3] = { evt_cli("tp", "Rendu TP", EVT_DEVOIR, d3 + 5 * JOUR_CLI, 0),
+                                      evt_cli("ds", "DS \x1b[31mSignal", EVT_EXAMEN, d3 + 2 * JOUR_CLI + 9 * 3600, 7200),
+                                      evt_cli("atelier", "Atelier", EVT_ATELIER, d3 + JOUR_CLI, 3600) };
+    ev[0].journee = 1;
+    enregistrer_cli(d, "m1@x", "scolarite@supcom.tn", "Convocation", CAT_EXAMEN, 0, d3 + 3600, ev, 3);
+    enregistrer_cli(d, "m2@x", "prof@supcom.tn", "Cours", CAT_COURS, 0, d3 + 7200, NULL, 0);
+    enregistrer_cli(d, "m3@x", "prof@supcom.tn", "Cours 2", CAT_COURS, 0, d3 + 7300, NULL, 0);
+    enregistrer_cli(d, "m4@x", "club@supcom.tn", "Hier", CAT_CLUB, 0, d3 - 1, NULL, 0);
+    const char *argv[] = { "supmail", "--donnees", d, "resume", "--jour", "2026-12-03" };
+    Resultat r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "R\xC3\xA9sum\xC3\xA9 du 2026-12-03 : 3 e-mail(s) re\xC3\xA7u(s)\n") != NULL);
+    VERIFIER(strstr(r.sortie, "  COURS : 2\n") != NULL);
+    VERIFIER(strstr(r.sortie, "  EXAMEN : 1\n") != NULL);
+    VERIFIER(strstr(r.sortie, "CLUB") == NULL);
+    const char *ds = strstr(r.sortie, "2026-12-05 09:00  DS ?[31mSignal  (examen, priorit\xC3\xA9 haute)");
+    const char *tp = strstr(r.sortie, "2026-12-08 (journ\xC3\xA9" "e)  Rendu TP  (devoir, priorit\xC3\xA9 normale)");
+    if (ds == NULL || tp == NULL)
+        printf("%s", r.sortie);
+    VERIFIER(ds != NULL && tp != NULL && ds < tp);
+    VERIFIER(strstr(r.sortie, "Atelier") == NULL);
+    VERIFIER(strchr(r.sortie, 0x1b) == NULL);
+    liberer(&r);
+
+    const char *vide[] = { "supmail", "--donnees", d, "resume", "--jour", "2026-11-01" };
+    r = lancer(6, vide);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, ": 0 e-mail(s) re\xC3\xA7u(s)\n") != NULL);
+    VERIFIER(strstr(r.sortie, "  (aucune)\n") != NULL);
+    liberer(&r);
+    const char *aujourdhui[] = { "supmail", "--donnees", d, "resume" };
+    r = lancer(4, aujourdhui);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    liberer(&r);
+    const char *mauvais[] = { "supmail", "--donnees", d, "resume", "--jour", "2026-02-30" };
+    r = lancer(6, mauvais);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    const char *trop[] = { "supmail", "--donnees", d, "resume", "--jour" };
+    r = lancer(5, trop);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    free(d);
+}
+
+/* reclasser : les e-mails jamais classés passent au classificateur à règles (objet, expéditeur,
+ * extrait enregistrés) ; SUSPECT reste à vérifier ; une seconde passe ne trouve plus rien. */
+static void test_cli_reclasser(void)
+{
+    char *d = mt_dossier_temp("cli_reclasser");
+    int64_t t = pf_maintenant();
+    int64_t gdg = enregistrer_cli(d, "a@x", "bureau@gdg.tn", "Atelier GDG Flutter", -1, 0, t, NULL, 0);
+    int64_t scol = enregistrer_cli(d, "b@x", "scolarite@supcom.tn", "Information", -1, 0, t, NULL, 0);
+    int64_t faux = enregistrer_cli(d, "c@x", "inconnu@gmail.com", "Atelier GDG", -1, 1, t, NULL, 0);
+    int64_t deja = enregistrer_cli(d, "d@x", "prof@supcom.tn", "Cours", CAT_COURS, 0, t, NULL, 0);
+    /* Revue p5-serveur : quarantaine de l'intake d'avant 55fa4b0 (suspect 0, jamais classée). */
+    int64_t quar = enregistrer_cli_statut(d, "e@x", "scolarite@supcom.tn", "Examen final", -1, 0, t, NULL, 0,
+                                          "quarantaine");
+    const char *argv[] = { "supmail", "--donnees", d, "reclasser" };
+    Resultat r = lancer(4, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "4 e-mail(s) class\xC3\xA9(s)") != NULL);
+    liberer(&r);
+
+    char *bd = pf_joindre(d, "supmail.db");
+    Stockage *s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    Arene *a = arene_creer(0);
+    FicheEmail *f = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, gdg, a, &f), SM_OK);
+    VERIFIER(f->classification.presente && f->classification.categorie == CAT_CLUB);
+    VERIFIER_EGAL_TEXTE(f->classification.source, "regle");
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, scol, a, &f), SM_OK);
+    VERIFIER(f->classification.presente && f->classification.categorie == CAT_ADMINISTRATION);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, faux, a, &f), SM_OK);
+    VERIFIER(f->classification.presente && f->classification.categorie == CAT_SUSPECT);
+    VERIFIER_EGAL_TEXTE(f->statut, "a_verifier");
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, deja, a, &f), SM_OK);
+    VERIFIER(f->classification.categorie == CAT_COURS);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, quar, a, &f), SM_OK);
+    VERIFIER(f->classification.presente && f->classification.categorie == CAT_SUSPECT);
+    VERIFIER_EGAL_TEXTE(f->statut, "quarantaine");
+    /* Les règles qui ont servi comptent une utilisation. */
+    RegleStockee *rg = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_lister_regles(s, 0, a, &rg, &nb), SM_OK);
+    for (size_t i = 0; i < nb; i++)
+        if (strcmp(rg[i].valeur, "GDG") == 0 || strcmp(rg[i].valeur, "scolarite@supcom.tn") == 0)
+            VERIFIER_EGAL_ENTIER(rg[i].utilisations, 1);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(bd);
+
+    r = lancer(4, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "Aucun e-mail \xC3\xA0 classer.\n") != NULL);
+    liberer(&r);
+    const char *trop[] = { "supmail", "--donnees", d, "reclasser", "x" };
+    r = lancer(5, trop);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    free(d);
+}
+
+static int arreter_tout_de_suite(void *contexte, ServeurWeb *s)
+{
+    (void)s;
+    (*(int *)contexte)++;
+    return 1;
+}
+
+/* Réglage dossier_depot : lu au démarrage de « surveiller » (créé s'il manque) ; un dépôt
+ * inutilisable arrête la commande avec un message en français. */
+static void test_cli_surveiller_depot_regle(void)
+{
+    char *d = mt_dossier_temp_absolu("cli_depot_regle");
+    char *depot = pf_joindre(d, "d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(d), SM_OK);
+    char *bd = pf_joindre(d, "supmail.db");
+    Stockage *s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "dossier_depot", depot), SM_OK);
+    stockage_fermer(s);
+    int appels = 0;
+    cli_definir_crochet(arreter_tout_de_suite, &appels);
+    const char *argv[] = { "supmail", "--donnees", d, "surveiller", "--sans-web" };
+    Resultat r = lancer(5, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(appels >= 1);
+    VERIFIER(strstr(r.sortie, depot) != NULL);
+    VERIFIER(pf_existe(depot));
+    liberer(&r);
+    /* Le verrou dit qu'elle lit un dossier réglé : « importer » le saura. */
+    char *chemin_verrou = pf_joindre(d, "supmail.lock");
+    char titulaire[32] = "";
+    VERIFIER_EGAL_ENTIER(pf_verrou_lire(chemin_verrou, titulaire, sizeof titulaire), SM_OK);
+    VERIFIER_EGAL_TEXTE(titulaire, "surveiller:depot-regle");
+    free(chemin_verrou);
+
+    char *fichier = pf_joindre(d, "un fichier");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(fichier, "x", 1), SM_OK);
+    s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "dossier_depot", fichier), SM_OK);
+    stockage_fermer(s);
+    r = lancer(5, argv);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strncmp(r.erreurs, "Erreur : dossier de d\xC3\xA9p\xC3\xB4t", 24) == 0);
+    liberer(&r);
+
+    /* Revue p5-serveur : traites/ comme dépôt est refusé avant toute passe (la copie gardée y
+     * serait prise pour un doublon et supprimée). */
+    char *traites = pf_joindre(d, "traites");
+    char *garde = pf_joindre(traites, "a.eml");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(traites), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(garde, "Subject: a\r\n\r\nx\r\n", 17), SM_OK);
+    s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "dossier_depot", traites), SM_OK);
+    stockage_fermer(s);
+    appels = 0;
+    cli_definir_crochet(arreter_tout_de_suite, &appels);
+    const char *argv_c[] = { "supmail", "--donnees", d, "surveiller", "--sans-web", "--conserver" };
+    r = lancer(6, argv_c);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER_EGAL_ENTIER(appels, 0);
+    VERIFIER(strstr(r.erreurs, "dossier de SupMail") != NULL);
+    VERIFIER(pf_existe(garde));
+    liberer(&r);
+    free(garde);
+    free(traites);
+    free(fichier);
+    free(bd);
+    free(depot);
+    free(d);
+}
+
 void suite_cli(void)
 {
     LANCER(test_cli_variable_donnees_accentuee);
@@ -1102,4 +1448,9 @@ void suite_cli(void)
     LANCER(test_cli_surveiller_web);
     LANCER(test_cli_tableau);
     LANCER(test_cli_sans_ia);
+    LANCER(test_cli_tableau_journal);
+    LANCER(test_cli_exporter_ics);
+    LANCER(test_cli_resume);
+    LANCER(test_cli_reclasser);
+    LANCER(test_cli_surveiller_depot_regle);
 }

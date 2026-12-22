@@ -6,6 +6,9 @@
  * Renvoie son chemin (à libérer avec free). */
 char *mt_dossier_temp(const char *nom);
 
+/* Comme mt_dossier_temp, en chemin absolu (UTF-8) : pour les réglages qui en exigent un. */
+char *mt_dossier_temp_absolu(const char *nom);
+
 /* Ajoute à sortie un e-mail complet (From imbrique@supcom.tn, objet « Imbrique ») dont le
  * corps est fait de `niveaux` multiparts imbriqués, avec au fond une partie text/plain « fond ». */
 #include "util/chaine.h"

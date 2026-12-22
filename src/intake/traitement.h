@@ -41,8 +41,16 @@
 
 #define SM_TAILLE_MAX_EMAIL (25u * 1024u * 1024u)   /* 25 Mo (cahier des charges §7.1) */
 
-typedef struct {
+typedef struct ContexteIntake ContexteIntake;
+
+/* Appelé par intake_surveiller(_avec) avant chaque passe (contexte : contexte_passe) : relit les
+ * réglages (intake/reglages.h), pour qu'un changement s'applique à la passe suivante. */
+typedef void (*AvantPasse)(ContexteIntake *ctx, void *contexte);
+
+struct ContexteIntake {
     const char *dossier_donnees;   /* contient depot/, quarantaine/, traites/, journal/ */
+    const char *dossier_depot;     /* NULL : <dossier_donnees>/depot ; sinon le réglage dossier_depot,
+                                      vérifié par intake_verifier_depot */
     Stockage   *stockage;
     int         conserver;         /* 1 : déplacer les fichiers traités dans traites/ au lieu de les supprimer */
     uint64_t    taille_max;
@@ -50,11 +58,30 @@ typedef struct {
     volatile sig_atomic_t *arret;  /* non NULL et non nul (Ctrl+C) : la passe s'arrête avant le fichier suivant */
     const ConfigSecurite *securite; /* seuils des couches de sécurité ; NULL : securite_config_defaut */
     const CrochetsAgents *agents;  /* agents d'IA (phase 4) ; NULL : règles seules (orchestrateur v1) */
-} ContexteIntake;
+    AvantPasse  avant_passe;       /* NULL : aucun */
+    void       *contexte_passe;
+};
 
 /* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0, arret = NULL,
- * securite = NULL, agents = NULL. */
+ * dossier_depot = NULL, securite = NULL, agents = NULL. */
 void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stockage *s);
+
+/* Dossier de dépôt de ctx (dossier_depot, sinon <dossier_donnees>/depot), à libérer ; NULL si la
+ * mémoire manque. */
+char *intake_chemin_depot(const ContexteIntake *ctx);
+
+/* SM_ERR_ARGUMENT si depot est le dossier de données, ou traites/, quarantaine/, journal/ ou un de
+ * leurs sous-dossiers : chaque copie gardée y serait relue, prise pour un doublon et supprimée.
+ * Comparé par le système de fichiers (casse de Windows, liens, « .. ») grâce à un témoin .tmp posé
+ * un instant dans chacun de ces dossiers ; depot n'a pas besoin d'exister et n'est pas créé.
+ * SM_OK si permis ; SM_ERR_ES (un témoin n'a pas pu être écrit), SM_ERR_MEMOIRE. */
+int intake_depot_hors_supmail(const char *dossier_donnees, const char *depot);
+
+/* Prépare un dossier de dépôt réglé : refuse un dossier de SupMail (intake_depot_hors_supmail,
+ * SM_ERR_ARGUMENT), le crée s'il manque, puis vérifie qu'un fichier peut en partir vers
+ * quarantaine/ du dossier de données par un simple renommage (même volume : sinon chaque e-mail
+ * mis en quarantaine serait réessayé sans fin). SM_OK, SM_ERR_ARGUMENT, SM_ERR_ES, SM_ERR_MEMOIRE. */
+int intake_verifier_depot(const char *dossier_donnees, const char *depot);
 
 /* Crée depot/, quarantaine/, traites/ et journal/ dans le dossier de données. */
 int intake_preparer_dossiers(const char *dossier_donnees);

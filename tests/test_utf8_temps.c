@@ -75,6 +75,33 @@ static void test_temps_iso(void)
     VERIFIER(court[4] == '-' && court[7] == '-' && court[10] == ' ' && court[13] == ':');
 }
 
+/* Jours de Tunis (UTC+1, sans heure d'été) : minuit d'un jour, lecture de « AAAA-MM-JJ ». */
+static void test_temps_jour_tunis(void)
+{
+    int64_t j = temps_jours_depuis_epoque(2026, 12, 3) * 86400;   /* 2026-12-03 00:00 UTC */
+    VERIFIER_EGAL_ENTIER(temps_minuit_tunis(j), j - 3600);       /* 01:00 à Tunis : même jour */
+    VERIFIER_EGAL_ENTIER(temps_minuit_tunis(j - 3600), j - 3600);
+    VERIFIER_EGAL_ENTIER(temps_minuit_tunis(j - 3601), j - 3600 - 86400);
+    VERIFIER_EGAL_ENTIER(temps_minuit_tunis(j + 22 * 3600 + 59 * 60), j - 3600);
+    VERIFIER_EGAL_ENTIER(temps_minuit_tunis(j + 23 * 3600), j - 3600 + 86400);
+    VERIFIER_EGAL_ENTIER(temps_minuit_tunis(-1), -3600);         /* avant 1970 : arrondi vers le bas */
+    VERIFIER_EGAL_ENTIER(temps_minuit_tunis(-3601), -3600 - 86400);
+
+    int64_t m = 0;
+    VERIFIER(temps_jour_tunis("2026-12-03", &m));
+    VERIFIER_EGAL_ENTIER(m, j - 3600);
+    VERIFIER(temps_jour_tunis("2024-02-29", &m));
+    static const char *const MAUVAIS[] = { "", "2026-12-3", "2026-12-031", "2026-02-29", "2026-13-01",
+                                           "2026-00-10", "2026/12/03", " 2026-12-03", "2026-12-03 ",
+                                           "+026-12-03", "2026-1a-03", "0999-12-03" };
+    for (size_t i = 0; i < sizeof MAUVAIS / sizeof MAUVAIS[0]; i++) {
+        m = 42;
+        VERIFIER(!temps_jour_tunis(MAUVAIS[i], &m));
+        VERIFIER_EGAL_ENTIER(m, 42);
+    }
+    VERIFIER(!temps_jour_tunis(NULL, &m));
+}
+
 void suite_utf8_temps(void)
 {
     LANCER(test_utf8_encoder);
@@ -82,4 +109,5 @@ void suite_utf8_temps(void)
     LANCER(test_utf8_couper_sans_casser);
     LANCER(test_temps_epoque);
     LANCER(test_temps_iso);
+    LANCER(test_temps_jour_tunis);
 }

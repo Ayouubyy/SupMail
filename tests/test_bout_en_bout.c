@@ -163,8 +163,10 @@ static cJSON *api(Banc *b, const char *methode, const char *chemin, const char *
     Chaine c;
     chaine_init(&c);
     int statut = 0;
+    EntetesReponse entetes = { NULL, NULL };
     size_t n = corps != NULL ? strlen(corps) : 0;
-    VERIFIER_EGAL_ENTIER(api_gerer(&b->api, methode, chemin, corps != NULL ? corps : "", n, &c, &statut),
+    VERIFIER_EGAL_ENTIER(api_gerer(&b->api, methode, chemin, corps != NULL ? corps : "", n, &c, &statut,
+                                   &entetes),
                          SM_OK);
     if (statut != attendu)
         printf("    %s %s : statut %d au lieu de %d\n", methode, chemin, statut, attendu);

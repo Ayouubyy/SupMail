@@ -147,6 +147,89 @@ static void test_passe_tmp_ignore(void)
     banc_fermer(&b);
 }
 
+/* Réglage dossier_depot (phase 5) : la passe lit le dépôt réglé ; les fichiers en partent vers
+ * quarantaine/ et traites/ du dossier de données. */
+static void test_passe_depot_regle(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_depot_regle");
+    char *autre = mt_dossier_temp("passe_depot_regle_autre");
+    char *depot = pf_joindre(autre, "d\xC3\xA9p\xC3\xB4t Outlook");
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, depot), SM_OK);   /* le crée */
+    VERIFIER(pf_existe(depot));
+    VERIFIER_EGAL_ENTIER(compter_dans(depot, ""), 0);                        /* sonde retirée */
+    b.ctx.dossier_depot = depot;
+    b.ctx.conserver = 1;
+    char *chemin = intake_chemin_depot(&b.ctx);
+    VERIFIER(chemin != NULL && strcmp(chemin, depot) == 0);
+    free(chemin);
+    deposer_frais(depot, "01-texte-simple.eml", "a.eml");
+    deposer_frais(depot, "13-pas-d-entetes.eml", "q.eml");
+    deposer_frais(b.depot, "04-pieces-jointes.eml", "ignore.eml");   /* l'ancien dépôt n'est plus lu */
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 1);
+    VERIFIER_EGAL_ENTIER(s.quarantaines, 1);
+    VERIFIER_EGAL_ENTIER(compter_dans(depot, ".eml"), 0);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 1);
+    char *traites = pf_joindre(b.dossier, "traites");
+    char *quarantaine = pf_joindre(b.dossier, "quarantaine");
+    VERIFIER_EGAL_ENTIER(compter_dans(traites, ".eml"), 1);
+    VERIFIER_EGAL_ENTIER(compter_dans(quarantaine, ".eml"), 1);
+    free(quarantaine);
+    free(traites);
+
+    /* Un dépôt qui ne peut pas être un dossier (un fichier porte déjà ce nom) est refusé. */
+    char *fichier = pf_joindre(autre, "fichier");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(fichier, "x", 1), SM_OK);
+    VERIFIER(intake_verifier_depot(b.dossier, fichier) != SM_OK);
+    VERIFIER(intake_verifier_depot(b.dossier, NULL) == SM_ERR_ARGUMENT);
+    free(fichier);
+    free(depot);
+    free(autre);
+    banc_fermer(&b);
+}
+
+/* Revue p5-serveur : un dossier_depot qui est le dossier de données, ou traites/, quarantaine/,
+ * journal/ ou l'un de leurs sous-dossiers, est refusé (sinon chaque copie gardée serait relue,
+ * prise pour un doublon et supprimée) ; aucun fichier de traites/ n'est touché, rien n'est créé. */
+static void test_depot_dossier_supmail_refuse(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "depot_supmail_refuse");
+    char *traites = pf_joindre(b.dossier, "traites");
+    deposer_frais(traites, "01-texte-simple.eml", "a.eml");
+    static const char *const INTERDITS[] = { "", ".", "traites", "quarantaine", "journal", "traites/sous",
+                                             "journal/a/b", "depot/../traites",
+#if defined(_WIN32)
+                                             "TRAITES", "Quarantaine\\x",   /* casse ignorée par Windows */
+#endif
+    };
+    for (size_t i = 0; i < sizeof INTERDITS / sizeof INTERDITS[0]; i++) {
+        char *d = pf_joindre(b.dossier, INTERDITS[i]);
+        if (intake_verifier_depot(b.dossier, d) != SM_ERR_ARGUMENT)
+            printf("  d\xC3\xA9p\xC3\xB4t accept\xC3\xA9 : %s\n", INTERDITS[i]);
+        VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, d), SM_ERR_ARGUMENT);
+        free(d);
+    }
+    char *sous = pf_joindre(traites, "sous");
+    VERIFIER(!pf_existe(sous));
+    VERIFIER_EGAL_ENTIER(compter_dans(traites, ""), 1);   /* a.eml seul : témoins retirés */
+    VERIFIER_EGAL_ENTIER(compter_dans(b.dossier, ".tmp"), 0);
+    /* Le dépôt par défaut et un voisin dans le dossier de données restent permis. */
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, b.depot), SM_OK);
+    char *voisin = pf_joindre(b.dossier, "depot outlook");
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, voisin), SM_OK);
+    char *traites_bis = pf_joindre(b.dossier, "traites bis");
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, traites_bis), SM_OK);
+    VERIFIER_EGAL_ENTIER(compter_dans(traites, ""), 1);
+    free(traites_bis);
+    free(voisin);
+    free(sous);
+    free(traites);
+    banc_fermer(&b);
+}
+
 static void test_passe_reessai_progressif(void)
 {
     Banc b;
@@ -370,6 +453,38 @@ static void test_surveiller_avec_attente(void)
     banc_fermer(&b);
 }
 
+/* Le crochet avant_passe (réglages relus) est appelé avant chaque passe, avec son contexte. */
+typedef struct {
+    int appels;
+    int fichiers_vus_au_2e;   /* lignes en base quand le 2e appel arrive */
+    Banc *b;
+} Crochet;
+
+static void avant_passe_test(ContexteIntake *ctx, void *contexte)
+{
+    Crochet *c = contexte;
+    c->appels++;
+    if (c->appels == 2)
+        c->fichiers_vus_au_2e = (int)lignes(c->b);
+    VERIFIER(ctx == &c->b->ctx);
+}
+
+static void test_surveiller_avant_passe(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "surveiller_crochet");
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    volatile sig_atomic_t arret = 0;
+    Attente at = { &b, &arret, 0, 0 };
+    Crochet c = { 0, -1, &b };
+    b.ctx.avant_passe = avant_passe_test;
+    b.ctx.contexte_passe = &c;
+    VERIFIER_EGAL_ENTIER(intake_surveiller_avec(&b.ctx, &arret, attendre_test, &at), SM_OK);
+    VERIFIER_EGAL_ENTIER(c.appels, 3);               /* 25 tranches de 100 ms : trois passes */
+    VERIFIER_EGAL_ENTIER(c.fichiers_vus_au_2e, 1);   /* après la 1re passe, avant la 2e */
+    banc_fermer(&b);
+}
+
 /* Revue finale n°1 : un fichier en cours de copie dont la date de modification est ancienne
  * (copie qui conserve la date d'origine) ne doit être traité qu'une fois stable. */
 static void test_passe_fichier_en_cours_de_copie(void)
@@ -581,6 +696,9 @@ void suite_surveillance(void)
     LANCER(test_import_continue_apres_echec);
     LANCER(test_surveiller_arret);
     LANCER(test_surveiller_avec_attente);
+    LANCER(test_surveiller_avant_passe);
+    LANCER(test_passe_depot_regle);
+    LANCER(test_depot_dossier_supmail_refuse);
     LANCER(test_passe_limite_debit);
     LANCER(test_passe_limite_debit_defaut);
     LANCER(test_passe_sans_limite_debit);

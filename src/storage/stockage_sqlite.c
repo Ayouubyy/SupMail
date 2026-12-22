@@ -150,6 +150,10 @@ static const char *const SCHEMA_V3 =
     " ('mot_cle', 'MLS', 'CLUB', 'defaut', CAST(strftime('%s','now') AS INTEGER)),"
     " ('mot_cle', 'SC', 'CLUB', 'defaut', CAST(strftime('%s','now') AS INTEGER));";
 
+/* v4 (phase 5) : propositions de règles apprises (F16) ; index pour le résumé du jour. */
+static const char *const SCHEMA_V4 =
+    "CREATE INDEX IF NOT EXISTS idx_emails_reception ON emails(date_reception);";
+
 typedef struct {
     const char *table, *colonne, *alter;
 } ColonneAjoutee;
@@ -170,19 +174,37 @@ static const ColonneAjoutee COLONNES_V3[] = {
       "ALTER TABLE emails ADD COLUMN ignore INTEGER NOT NULL DEFAULT 0 CHECK (ignore IN (0, 1))" },
 };
 
+/* Une règle existante n'est pas une proposition. */
+static const ColonneAjoutee COLONNES_V4[] = {
+    { "regles", "proposee",
+      "ALTER TABLE regles ADD COLUMN proposee INTEGER NOT NULL DEFAULT 0 CHECK (proposee IN (0, 1))" },
+};
+
 static int completer_v2(sqlite3 *bd);
 static int completer_v3(sqlite3 *bd);
+static int completer_v4(sqlite3 *bd);
 
 /* Étapes du schéma, dans l'ordre (voir migrations.h). */
 static const EtapeMigration ETAPES[] = {
     { 1, SCHEMA_V1, NULL },
     { 2, SCHEMA_V2, completer_v2 },
     { 3, SCHEMA_V3, completer_v3 },
+    { 4, SCHEMA_V4, completer_v4 },
 };
 
 static int executer(sqlite3 *bd, const char *sql)
 {
     return sqlite3_exec(bd, sql, NULL, NULL, NULL) == SQLITE_OK ? SM_OK : SM_ERR_BD;
+}
+
+/* Termine une transaction : COMMIT si code vaut SM_OK, sinon ROLLBACK ; renvoie le code final. */
+static int terminer(sqlite3 *bd, int code)
+{
+    if (code == SM_OK)
+        code = executer(bd, "COMMIT");
+    if (code != SM_OK)
+        executer(bd, "ROLLBACK");
+    return code;
 }
 
 static int lire_entier(sqlite3 *bd, const char *sql, long long *valeur)
@@ -287,6 +309,11 @@ static int completer_v2(sqlite3 *bd)
 static int completer_v3(sqlite3 *bd)
 {
     return ajouter_colonnes(bd, COLONNES_V3, sizeof COLONNES_V3 / sizeof COLONNES_V3[0]);
+}
+
+static int completer_v4(sqlite3 *bd)
+{
+    return ajouter_colonnes(bd, COLONNES_V4, sizeof COLONNES_V4 / sizeof COLONNES_V4[0]);
 }
 
 int stockage_ouvrir(Stockage **s, const char *chemin_bd)
@@ -600,15 +627,17 @@ static CleEvenement cle_evenement(const char *uid, int exception, int64_t occurr
 }
 
 /* Un événement « ics » de même clé, d'un autre e-mail du même expéditeur, a-t-il une SEQUENCE plus
- * grande ? (Alors l'événement qui arrive est une version périmée.) */
+ * grande ? Ou l'étudiant a-t-il corrigé (source « utilisateur ») un événement actif de même clé ?
+ * (Alors l'événement qui arrive est une version périmée : la correction de l'étudiant l'emporte.) */
 static int version_plus_recente(sqlite3 *bd, int64_t id_email, const char *expediteur,
                                 const CleEvenement *cle, int sequence, int *plus_recente)
 {
     *plus_recente = 0;
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(bd, "SELECT 1 FROM evenements v WHERE v.uid = ?1 AND v.source = 'ics'"
-                               " AND v.exception = ?2 AND v.occurrence = ?3"
-                               " AND v.email_id <> ?4 AND v.sequence > ?5 AND v.retenu = 0"
+    if (sqlite3_prepare_v2(bd, "SELECT 1 FROM evenements v WHERE v.uid = ?1"
+                               " AND v.exception = ?2 AND v.occurrence = ?3 AND v.email_id <> ?4"
+                               " AND ((v.source = 'ics' AND v.sequence > ?5 AND v.retenu = 0)"
+                               "      OR (v.source = 'utilisateur' AND v.annule = 0))"
                                " AND (SELECT expediteur FROM emails WHERE id = v.email_id) = ?6 COLLATE NOCASE"
                                " LIMIT 1", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
@@ -627,13 +656,16 @@ static int version_plus_recente(sqlite3 *bd, int64_t id_email, const char *exped
 
 /* Annule les événements « ics » venus d'autres e-mails du même expéditeur : avec toute_serie, tous
  * ceux du UID (la série et ses exceptions) ; sinon ceux de la même clé seulement. Avec
- * sequence_max >= 0, seulement ceux dont la SEQUENCE ne dépasse pas sequence_max. */
+ * sequence_max >= 0 (mise à jour), seulement ceux dont la SEQUENCE ne dépasse pas sequence_max ;
+ * avec sequence_max < 0 (METHOD:CANCEL), aussi ceux que l'étudiant a corrigés (« utilisateur ») :
+ * la correction résiste aux mises à jour (version_plus_recente), pas à l'annulation. */
 static int annuler_cle(sqlite3 *bd, int64_t id_email, const char *expediteur, const CleEvenement *cle,
                        int toute_serie, long long sequence_max, int64_t maintenant)
 {
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = 1, retenu = 0, maj_le = ?1 WHERE uid = ?2"
-                               " AND source = 'ics' AND (annule = 0 OR retenu = 1) AND email_id <> ?3"
+                               " AND (source = 'ics' OR (source = 'utilisateur' AND ?4 < 0))"
+                               " AND (annule = 0 OR retenu = 1) AND email_id <> ?3"
                                " AND (?4 < 0 OR sequence <= ?4)"
                                " AND (?5 = 1 OR (exception = ?6 AND occurrence = ?7))"
                                " AND (SELECT expediteur FROM emails WHERE id = evenements.email_id)"
@@ -1103,6 +1135,13 @@ int stockage_compter_categories(Stockage *s, int64_t depuis, int64_t comptes[CAT
     return r == SQLITE_DONE ? SM_OK : SM_ERR_BD;
 }
 
+int64_t stockage_fin_effective(const FicheEvenement *e)
+{
+    if (e == NULL)
+        return 0;
+    return e->fin <= e->debut && e->journee && e->debut <= INT64_MAX - 86400 ? e->debut + 86400 : e->fin;
+}
+
 int stockage_evenements_a_venir(Stockage *s, int64_t maintenant, int64_t horizon, Arene *a,
                                 FicheEvenement **evts, size_t *nb)
 {
@@ -1116,12 +1155,259 @@ int stockage_evenements_a_venir(Stockage *s, int64_t maintenant, int64_t horizon
     if (sqlite3_prepare_v2(s->bd, "SELECT " COLONNES_EVENEMENT " FROM evenements"
                                   " WHERE annule = 0 AND type IN ('examen', 'devoir') AND debut <= ?2"
                                   " AND ((fin IS NOT NULL AND fin > debut AND fin > ?1)"
-                                  "      OR ((fin IS NULL OR fin <= debut) AND debut >= ?1))"
+                                  "      OR ((fin IS NULL OR fin <= debut)"
+                                  "          AND (debut >= ?1 OR (journee = 1 AND debut > ?1 - 86400))))"
                                   " ORDER BY debut, id LIMIT 500", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, maintenant);
     sqlite3_bind_int64(st, 2, horizon);
     return lire_evenements(a, st, 500, evts, nb);
+}
+
+/* ---- Calendrier, résumé du jour, journal des alertes (phase 5) ---- */
+
+int stockage_evenements_plage(Stockage *s, int64_t debut, int64_t fin, Arene *a, FicheEvenement **evts,
+                              size_t *nb)
+{
+    if (evts != NULL)
+        *evts = NULL;
+    if (nb != NULL)
+        *nb = 0;
+    if (s == NULL || a == NULL || evts == NULL || nb == NULL || fin <= debut)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT " COLONNES_EVENEMENT " FROM evenements WHERE debut < ?2"
+                                  " AND ((fin IS NOT NULL AND fin > debut AND fin > ?1)"
+                                  "      OR ((fin IS NULL OR fin <= debut) AND debut >= ?1))"
+                                  " ORDER BY debut, id LIMIT ?3", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, debut);
+    sqlite3_bind_int64(st, 2, fin);
+    sqlite3_bind_int(st, 3, STOCKAGE_PLAGE_MAX);
+    return lire_evenements(a, st, STOCKAGE_PLAGE_MAX, evts, nb);
+}
+
+int stockage_evenements_actifs(Stockage *s, Arene *a, FicheEvenement **evts, size_t *nb)
+{
+    if (evts != NULL)
+        *evts = NULL;
+    if (nb != NULL)
+        *nb = 0;
+    if (s == NULL || a == NULL || evts == NULL || nb == NULL)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT " COLONNES_EVENEMENT " FROM evenements WHERE annule = 0"
+                                  " ORDER BY debut, id LIMIT ?", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int(st, 1, STOCKAGE_PLAGE_MAX);
+    return lire_evenements(a, st, STOCKAGE_PLAGE_MAX, evts, nb);
+}
+
+int stockage_obtenir_evenement(Stockage *s, int64_t id, Arene *a, FicheEvenement **ev)
+{
+    if (ev != NULL)
+        *ev = NULL;
+    if (s == NULL || a == NULL || ev == NULL)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT " COLONNES_EVENEMENT " FROM evenements WHERE id = ?", -1, &st, NULL)
+        != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    size_t nb = 0;
+    int code = lire_evenements(a, st, 1, ev, &nb);
+    if (code == SM_OK && nb == 0)
+        code = SM_ERR_INTROUVABLE;
+    return code;
+}
+
+int stockage_modifier_evenement(Stockage *s, int64_t id, const EnregistrementEvenement *ev)
+{
+    if (s == NULL || ev == NULL || ev->titre == NULL || (int)ev->priorite < (int)PRIO_HAUTE
+        || (int)ev->priorite > (int)PRIO_BASSE)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "UPDATE evenements SET titre = ?2, lieu = ?3, debut = ?4, fin = ?5,"
+                                  " journee = ?6, priorite = ?7, source = 'utilisateur', maj_le = ?8"
+                                  " WHERE id = ?1", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_bind_text(st, 2, ev->titre, -1, SQLITE_TRANSIENT);
+    lier_texte_ou_null(st, 3, ev->lieu);
+    sqlite3_bind_int64(st, 4, ev->debut);
+    if (ev->fin > ev->debut)
+        sqlite3_bind_int64(st, 5, ev->fin);
+    else
+        sqlite3_bind_null(st, 5);
+    sqlite3_bind_int(st, 6, ev->journee ? 1 : 0);
+    sqlite3_bind_text(st, 7, priorite_nom(ev->priorite), -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 8, pf_maintenant());
+    int changes = 0;
+    int code = executer_maj(s->bd, st, &changes);
+    return code == SM_OK && changes == 0 ? SM_ERR_INTROUVABLE : code;
+}
+
+int stockage_compter_categories_entre(Stockage *s, int64_t debut, int64_t fin, int64_t comptes[CAT_NB])
+{
+    for (int i = 0; i < CAT_NB; i++)
+        comptes[i] = 0;
+    if (s == NULL)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT COALESCE(c.categorie, 'INCONNU'), COUNT(*) FROM emails e"
+                                  " LEFT JOIN classifications c ON c.email_id = e.id"
+                                  " WHERE e.date_reception >= ? AND e.date_reception < ? GROUP BY 1",
+                           -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, debut);
+    sqlite3_bind_int64(st, 2, fin);
+    int r;
+    while ((r = sqlite3_step(st)) == SQLITE_ROW) {
+        Categorie c;
+        const unsigned char *nom = sqlite3_column_text(st, 0);
+        if (nom == NULL || categorie_depuis_nom((const char *)nom, &c) != SM_OK)
+            c = CAT_INCONNU;
+        comptes[c] += sqlite3_column_int64(st, 1);
+    }
+    sqlite3_finalize(st);
+    return r == SQLITE_DONE ? SM_OK : SM_ERR_BD;
+}
+
+int stockage_lister_alertes(Stockage *s, int64_t decalage, int limite, Arene *a, AlerteJournal **t,
+                            size_t *nb, int64_t *total)
+{
+    if (t != NULL)
+        *t = NULL;
+    if (nb != NULL)
+        *nb = 0;
+    if (s == NULL || a == NULL || t == NULL || nb == NULL || decalage < 0 || limite < 1 || limite > 1000)
+        return SM_ERR_ARGUMENT;
+    if (total != NULL) {
+        long long n = 0;
+        if (lire_entier(s->bd, "SELECT COUNT(*) FROM alertes_securite", &n) != SM_OK)
+            return SM_ERR_BD;
+        *total = n;
+    }
+    AlerteJournal *x = arene_alloc_tableau(a, (size_t)limite, sizeof *x);
+    if (x == NULL)
+        return SM_ERR_MEMOIRE;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT a.id, a.email_id, a.couche, a.regle, a.gravite, a.detail, a.date,"
+                                  " e.objet FROM alertes_securite a LEFT JOIN emails e ON e.id = a.email_id"
+                                  " ORDER BY a.id DESC LIMIT ? OFFSET ?", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int(st, 1, limite);
+    sqlite3_bind_int64(st, 2, decalage);
+    size_t k = 0;
+    int r = SQLITE_DONE, code = SM_OK;
+    while (k < (size_t)limite && (r = sqlite3_step(st)) == SQLITE_ROW) {
+        AlerteJournal *l = &x[k];
+        l->id = sqlite3_column_int64(st, 0);
+        l->email_id = sqlite3_column_type(st, 1) == SQLITE_NULL ? 0 : sqlite3_column_int64(st, 1);
+        l->couche = colonne(a, st, 2);
+        l->regle = colonne(a, st, 3);
+        l->gravite = colonne(a, st, 4);
+        l->detail = colonne(a, st, 5);
+        l->date = sqlite3_column_int64(st, 6);
+        l->objet = l->email_id != 0 ? colonne(a, st, 7) : NULL;
+        if (!l->couche || !l->regle || !l->gravite || !l->detail || (l->email_id != 0 && !l->objet)) {
+            code = SM_ERR_MEMOIRE;
+            break;
+        }
+        k++;
+    }
+    sqlite3_finalize(st);
+    if (code != SM_OK)
+        return code;
+    if (r != SQLITE_ROW && r != SQLITE_DONE)
+        return SM_ERR_BD;
+    *t = x;
+    *nb = k;
+    return SM_OK;
+}
+
+/* ---- Rattrapage du classement ---- */
+
+static int categorie_actuelle(sqlite3 *bd, int64_t id, int *connue, Categorie *c);
+
+int stockage_non_classes(Stockage *s, int64_t apres, int n, Arene *a, EmailNonClasse **t, size_t *nb)
+{
+    if (t != NULL)
+        *t = NULL;
+    if (nb != NULL)
+        *nb = 0;
+    if (s == NULL || a == NULL || t == NULL || nb == NULL || n < 1 || n > 1000)
+        return SM_ERR_ARGUMENT;
+    EmailNonClasse *x = arene_alloc_tableau(a, (size_t)n, sizeof *x);
+    if (x == NULL)
+        return SM_ERR_MEMOIRE;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT e.id, e.expediteur, e.expediteur_nom, e.domaine, e.objet, e.extrait,"
+                                  " e.statut, e.suspect FROM emails e WHERE e.id > ? AND NOT EXISTS"
+                                  " (SELECT 1 FROM classifications c WHERE c.email_id = e.id)"
+                                  " ORDER BY e.id LIMIT ?", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, apres);
+    sqlite3_bind_int(st, 2, n);
+    size_t k = 0;
+    int r = SQLITE_DONE, code = SM_OK;
+    while (k < (size_t)n && (r = sqlite3_step(st)) == SQLITE_ROW) {
+        EmailNonClasse *e = &x[k];
+        e->id = sqlite3_column_int64(st, 0);
+        e->expediteur = colonne(a, st, 1);
+        e->expediteur_nom = colonne(a, st, 2);
+        e->domaine = colonne(a, st, 3);
+        e->objet = colonne(a, st, 4);
+        e->extrait = colonne(a, st, 5);
+        e->statut = colonne(a, st, 6);
+        e->suspect = sqlite3_column_int(st, 7) != 0;
+        if (!e->expediteur || !e->expediteur_nom || !e->domaine || !e->objet || !e->extrait || !e->statut) {
+            code = SM_ERR_MEMOIRE;
+            break;
+        }
+        k++;
+    }
+    sqlite3_finalize(st);
+    if (code != SM_OK)
+        return code;
+    if (r != SQLITE_ROW && r != SQLITE_DONE)
+        return SM_ERR_BD;
+    *t = x;
+    *nb = k;
+    return SM_OK;
+}
+
+int stockage_classer(Stockage *s, int64_t id, const Classification *c, const char *statut,
+                     const int64_t *regles, size_t nb_regles)
+{
+    if (s == NULL || c == NULL || !classification_valide(c, "regle")
+        || !dans_liste(statut, STATUTS, NB(STATUTS)) || (nb_regles > 0 && regles == NULL))
+        return SM_ERR_ARGUMENT;
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    int64_t maintenant = pf_maintenant();
+    int connue = 0;
+    Categorie actuelle = CAT_INCONNU;
+    int code = categorie_actuelle(s->bd, id, &connue, &actuelle);
+    if (code == SM_OK && connue)
+        code = SM_ERR_DOUBLON;
+    if (code == SM_OK)
+        code = inserer_classification(s->bd, id, c, "regle", maintenant);
+    sqlite3_stmt *st = NULL;
+    if (code == SM_OK) {
+        if (sqlite3_prepare_v2(s->bd, "UPDATE emails SET statut = CASE WHEN statut IN ('quarantaine',"
+                                      " 'a_verifier') THEN statut ELSE ?2 END WHERE id = ?1",
+                               -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+        } else {
+            sqlite3_bind_int64(st, 1, id);
+            sqlite3_bind_text(st, 2, statut, -1, SQLITE_TRANSIENT);
+            code = executer_maj(s->bd, st, NULL);
+        }
+    }
+    for (size_t i = 0; code == SM_OK && i < nb_regles; i++)
+        code = compter_utilisation(s->bd, regles[i]);
+    return terminer(s->bd, code);
 }
 
 /* Compte les lignes d'une table liée à l'e-mail. */
@@ -1311,6 +1597,36 @@ int stockage_ecrire_reglage(Stockage *s, const char *cle, const char *valeur)
     return executer_insertion(s->bd, st) == SM_OK ? SM_OK : SM_ERR_BD;
 }
 
+
+int stockage_ecrire_reglages(Stockage *s, const char *const *cles, const char *const *valeurs, size_t nb)
+{
+    if (s == NULL || (nb > 0 && (cles == NULL || valeurs == NULL)))
+        return SM_ERR_ARGUMENT;
+    for (size_t i = 0; i < nb; i++)
+        if (cles[i] == NULL)
+            return SM_ERR_ARGUMENT;
+    if (nb == 0)
+        return SM_OK;
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    int code = SM_OK;
+    for (size_t i = 0; code == SM_OK && i < nb; i++) {
+        sqlite3_stmt *st = NULL;
+        const char *sql = valeurs[i] != NULL
+            ? "INSERT INTO reglages (cle, valeur) VALUES (?1, ?2)"
+              " ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur"
+            : "DELETE FROM reglages WHERE cle = ?1";
+        if (sqlite3_prepare_v2(s->bd, sql, -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+            break;
+        }
+        sqlite3_bind_text(st, 1, cles[i], -1, SQLITE_TRANSIENT);
+        if (valeurs[i] != NULL)
+            sqlite3_bind_text(st, 2, valeurs[i], -1, SQLITE_TRANSIENT);
+        code = executer_maj(s->bd, st, NULL);
+    }
+    return terminer(s->bd, code);
+}
 /* ---- Actions de l'étudiant (F14, F15) ---- */
 
 #define JUSTIFICATION_UTILISATEUR "cat\xC3\xA9gorie choisie par l'\xC3\xA9tudiant"
@@ -1456,6 +1772,97 @@ static int rendre_actifs(sqlite3 *bd, int64_t id, int64_t maintenant)
     return code;
 }
 
+/* ---- Règles apprises (F16) ---- */
+
+/* E-mails de l'adresse ?1 (casse ignorée) que l'étudiant a fait passer à la catégorie ?2 et qui y
+ * sont encore : classification « utilisateur » de cette catégorie, et une correction vers elle qui
+ * changeait vraiment la catégorie. Les e-mails signalés par le pare-feu ne comptent pas. */
+#define SQL_CORRECTIONS_IDENTIQUES \
+    "SELECT COUNT(*) FROM emails e JOIN classifications c ON c.email_id = e.id" \
+    " WHERE e.expediteur = ?1 COLLATE NOCASE AND e.suspect = 0 AND c.categorie = ?2" \
+    " AND c.source = 'utilisateur' AND EXISTS (SELECT 1 FROM corrections k WHERE k.email_id = e.id" \
+    " AND k.nouvelle = ?2 AND (k.ancienne IS NULL OR k.ancienne <> k.nouvelle))"
+
+#define ADRESSE_OCTETS_MAX 254
+
+/* Adresse utilisable comme valeur de règle apprise : un « @ », ni espace ni contrôle. */
+static int adresse_apprenable(const unsigned char *a, int n)
+{
+    if (a == NULL || n <= 0 || n > ADRESSE_OCTETS_MAX)
+        return 0;
+    int arobase = 0;
+    for (int i = 0; i < n; i++) {
+        if (a[i] <= 0x20 || a[i] == 0x7F)
+            return 0;
+        arobase += a[i] == '@';
+    }
+    return arobase == 1 && a[0] != '@' && a[n - 1] != '@';
+}
+
+/* Après la correction de l'e-mail id vers nouvelle (dans la transaction de
+ * stockage_corriger_categorie) : propose une règle expediteur → nouvelle au
+ * STOCKAGE_SEUIL_APPRENTISSAGE-ième e-mail corrigé de la même façon (voir stockage.h). */
+static int proposer_regle(sqlite3 *bd, int64_t id, Categorie nouvelle, int64_t maintenant)
+{
+    if (nouvelle == CAT_SUSPECT || nouvelle == CAT_INCONNU)
+        return SM_OK;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(bd, "SELECT lower(expediteur), suspect FROM emails WHERE id = ?", -1, &st, NULL)
+        != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    int r = sqlite3_step(st);
+    char adresse[ADRESSE_OCTETS_MAX + 1] = "";
+    int ok = 0;
+    if (r == SQLITE_ROW && sqlite3_column_int(st, 1) == 0) {
+        const unsigned char *t = sqlite3_column_text(st, 0);
+        int n = sqlite3_column_bytes(st, 0);
+        if (adresse_apprenable(t, n)) {
+            memcpy(adresse, t, (size_t)n);
+            adresse[n] = '\0';
+            ok = 1;
+        }
+    }
+    sqlite3_finalize(st);
+    if (r != SQLITE_ROW && r != SQLITE_DONE)
+        return SM_ERR_BD;
+    if (!ok)
+        return SM_OK;
+    const char *cat = categorie_nom(nouvelle);
+    st = NULL;
+    if (sqlite3_prepare_v2(bd, SQL_CORRECTIONS_IDENTIQUES, -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_text(st, 1, adresse, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, cat, -1, SQLITE_STATIC);
+    r = sqlite3_step(st);
+    long long n = r == SQLITE_ROW ? sqlite3_column_int64(st, 0) : 0;
+    sqlite3_finalize(st);
+    if (r != SQLITE_ROW)
+        return SM_ERR_BD;
+    if (n < STOCKAGE_SEUIL_APPRENTISSAGE)
+        return SM_OK;
+    /* Une seule fois : ni si la règle existe (proposée, acceptée ou écrite par l'étudiant), ni si
+     * l'étudiant a refusé cette proposition. */
+    char refus[ADRESSE_OCTETS_MAX + 64];
+    snprintf(refus, sizeof refus, "%s %s", cat, adresse);
+    st = NULL;
+    if (sqlite3_prepare_v2(bd, "INSERT OR IGNORE INTO regles (champ, valeur, categorie, origine,"
+                               " utilisations, active, proposee, cree_le)"
+                               " SELECT 'expediteur', ?1, ?2, 'apprise', 0, 0, 1, ?3"
+                               " WHERE NOT EXISTS (SELECT 1 FROM regles WHERE champ = 'expediteur'"
+                               "   AND valeur = ?1 COLLATE NOCASE AND categorie = ?2)"
+                               " AND NOT EXISTS (SELECT 1 FROM reglages WHERE cle = ?4"
+                               "   AND instr(char(10) || valeur || char(10), char(10) || ?5 || char(10)) > 0)",
+                           -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_text(st, 1, adresse, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, cat, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(st, 3, maintenant);
+    sqlite3_bind_text(st, 4, STOCKAGE_REGLES_REFUSEES, -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 5, refus, -1, SQLITE_TRANSIENT);
+    return executer_maj(bd, st, NULL);
+}
+
 int stockage_corriger_categorie(Stockage *s, int64_t id, Categorie nouvelle)
 {
     if (s == NULL)
@@ -1509,6 +1916,8 @@ int stockage_corriger_categorie(Stockage *s, int64_t id, Categorie nouvelle)
     if (code == SM_OK)
         code = nouvelle == CAT_SUSPECT ? retenir_evenements(s->bd, id, maintenant)
                                        : rendre_actifs(s->bd, id, maintenant);
+    if (code == SM_OK)
+        code = proposer_regle(s->bd, id, nouvelle, maintenant);
     if (code == SM_OK)
         code = executer(s->bd, "COMMIT");
     if (code != SM_OK) {
@@ -1613,6 +2022,54 @@ int stockage_corrections_recentes(Stockage *s, int n, Arene *a, CorrectionRecent
 
 /* ---- Règles ---- */
 
+#define COLONNES_REGLE "id, champ, valeur, categorie, origine, utilisations, active, proposee"
+
+/* Lit une ligne COLONNES_REGLE (colonne 8, si demandée : nombre de corrections). */
+static int lire_regle(Arene *a, sqlite3_stmt *st, int avec_corrections, RegleStockee *x)
+{
+    memset(x, 0, sizeof *x);
+    x->id = sqlite3_column_int64(st, 0);
+    x->champ = colonne(a, st, 1);
+    x->valeur = colonne(a, st, 2);
+    const unsigned char *cat = sqlite3_column_text(st, 3);
+    if (cat == NULL || categorie_depuis_nom((const char *)cat, &x->categorie) != SM_OK)
+        x->categorie = CAT_INCONNU;
+    x->origine = colonne(a, st, 4);
+    x->utilisations = sqlite3_column_int64(st, 5);
+    x->active = sqlite3_column_int(st, 6) != 0;
+    x->proposee = sqlite3_column_int(st, 7) != 0;
+    if (avec_corrections)
+        x->corrections = sqlite3_column_int64(st, 8);
+    return (x->champ && x->valeur && x->origine) ? SM_OK : SM_ERR_MEMOIRE;
+}
+
+/* Lit au plus total règles de st (déjà liée), puis finalise st. */
+static int lire_regles(Arene *a, sqlite3_stmt *st, long long total, int avec_corrections, RegleStockee **r,
+                       size_t *nb)
+{
+    RegleStockee *t = total > 0 ? arene_alloc_tableau(a, (size_t)total, sizeof *t) : NULL;
+    if (total > 0 && t == NULL) {
+        sqlite3_finalize(st);
+        return SM_ERR_MEMOIRE;
+    }
+    size_t k = 0;
+    int code = SM_OK, rc = SQLITE_DONE;
+    while (k < (size_t)total && (rc = sqlite3_step(st)) == SQLITE_ROW) {
+        code = lire_regle(a, st, avec_corrections, &t[k]);
+        if (code != SM_OK)
+            break;
+        k++;
+    }
+    sqlite3_finalize(st);
+    if (code != SM_OK)
+        return code;
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE)
+        return SM_ERR_BD;
+    *r = t;
+    *nb = k;
+    return SM_OK;
+}
+
 int stockage_lister_regles(Stockage *s, int actives_seulement, Arene *a, RegleStockee **r, size_t *nb)
 {
     if (r != NULL)
@@ -1629,41 +2086,298 @@ int stockage_lister_regles(Stockage *s, int actives_seulement, Arene *a, RegleSt
         return SM_ERR_BD;
     if (total <= 0)
         return SM_OK;
-    RegleStockee *t = arene_alloc_tableau(a, (size_t)total, sizeof *t);
-    if (t == NULL)
-        return SM_ERR_MEMOIRE;
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(s->bd, actives_seulement
-                ? "SELECT id, champ, valeur, categorie, origine, utilisations, active FROM regles"
-                  " WHERE active = 1 ORDER BY id"
-                : "SELECT id, champ, valeur, categorie, origine, utilisations, active FROM regles"
-                  " ORDER BY id", -1, &st, NULL) != SQLITE_OK)
+                ? "SELECT " COLONNES_REGLE " FROM regles WHERE active = 1 ORDER BY id"
+                : "SELECT " COLONNES_REGLE " FROM regles ORDER BY id", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
-    size_t k = 0;
-    int code = SM_OK;
-    while (k < (size_t)total && sqlite3_step(st) == SQLITE_ROW) {
-        RegleStockee *x = &t[k];
-        x->id = sqlite3_column_int64(st, 0);
-        x->champ = colonne(a, st, 1);
-        x->valeur = colonne(a, st, 2);
-        const unsigned char *cat = sqlite3_column_text(st, 3);
-        if (cat == NULL || categorie_depuis_nom((const char *)cat, &x->categorie) != SM_OK)
-            x->categorie = CAT_INCONNU;
-        x->origine = colonne(a, st, 4);
-        x->utilisations = sqlite3_column_int64(st, 5);
-        x->active = sqlite3_column_int(st, 6) != 0;
-        if (x->champ == NULL || x->valeur == NULL || x->origine == NULL) {
-            code = SM_ERR_MEMOIRE;
-            break;
-        }
-        k++;
-    }
-    sqlite3_finalize(st);
+    return lire_regles(a, st, total, 0, r, nb);
+}
+
+int stockage_regles_proposees(Stockage *s, Arene *a, RegleStockee **r, size_t *nb)
+{
+    if (r != NULL)
+        *r = NULL;
+    if (nb != NULL)
+        *nb = 0;
+    if (s == NULL || a == NULL || r == NULL || nb == NULL)
+        return SM_ERR_ARGUMENT;
+    long long total = 0;
+    if (lire_entier(s->bd, "SELECT COUNT(*) FROM regles WHERE proposee = 1", &total) != SM_OK)
+        return SM_ERR_BD;
+    if (total <= 0)
+        return SM_OK;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT " COLONNES_REGLE ", (SELECT COUNT(*) FROM emails e"
+                                  " JOIN classifications c ON c.email_id = e.id"
+                                  " WHERE e.expediteur = r.valeur COLLATE NOCASE AND e.suspect = 0"
+                                  " AND c.categorie = r.categorie AND c.source = 'utilisateur'"
+                                  " AND EXISTS (SELECT 1 FROM corrections k WHERE k.email_id = e.id"
+                                  " AND k.nouvelle = r.categorie"
+                                  " AND (k.ancienne IS NULL OR k.ancienne <> k.nouvelle)))"
+                                  " FROM regles r WHERE proposee = 1 ORDER BY id", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    return lire_regles(a, st, total, 1, r, nb);
+}
+
+int stockage_obtenir_regle(Stockage *s, int64_t id, Arene *a, RegleStockee **r)
+{
+    if (r != NULL)
+        *r = NULL;
+    if (s == NULL || a == NULL || r == NULL)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "SELECT " COLONNES_REGLE " FROM regles WHERE id = ?", -1, &st, NULL)
+        != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    RegleStockee *t = NULL;
+    size_t nb = 0;
+    int code = lire_regles(a, st, 1, 0, &t, &nb);
     if (code != SM_OK)
         return code;
+    if (nb == 0)
+        return SM_ERR_INTROUVABLE;
     *r = t;
-    *nb = k;
     return SM_OK;
+}
+
+static const char *const CHAMPS_REGLE[] = { REGLE_CHAMP_EXPEDITEUR, REGLE_CHAMP_DOMAINE, REGLE_CHAMP_MOT_CLE };
+
+static int valeur_regle_valide(const char *v)
+{
+    return v != NULL && v[0] != '\0' && strlen(v) <= STOCKAGE_REGLE_VALEUR_MAX;
+}
+
+/* Une autre règle (id <> exclure) du même champ, de même valeur (casse ignorée), de même catégorie ? */
+static int regle_en_double(sqlite3 *bd, const char *champ, const char *valeur, const char *categorie,
+                           int64_t exclure, int *double_)
+{
+    *double_ = 0;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(bd, "SELECT 1 FROM regles WHERE champ = ?1 AND valeur = ?2 COLLATE NOCASE"
+                               " AND categorie = ?3 AND id <> ?4 LIMIT 1", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_text(st, 1, champ, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, valeur, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, categorie, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 4, exclure);
+    int r = sqlite3_step(st);
+    sqlite3_finalize(st);
+    *double_ = r == SQLITE_ROW;
+    return (r == SQLITE_ROW || r == SQLITE_DONE) ? SM_OK : SM_ERR_BD;
+}
+
+/* Si la règle id est une règle expediteur active, désactive les autres règles expediteur actives de
+ * la même adresse (casse ignorée) : à score égal, la catégorie qui vient d'abord dans l'énumération
+ * l'emporterait et la règle qu'on vient d'activer ne servirait jamais. Dans la transaction appelante. */
+static int expediteur_seul_actif(sqlite3 *bd, int64_t id)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(bd, "UPDATE regles SET active = 0 WHERE champ = 'expediteur' AND active = 1"
+                               " AND id <> ?1 AND valeur = (SELECT valeur FROM regles WHERE id = ?1"
+                               " AND champ = 'expediteur' AND active = 1) COLLATE NOCASE",
+                           -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    return executer_maj(bd, st, NULL);
+}
+
+int stockage_ajouter_regle(Stockage *s, const RegleClassement *r, int64_t *id)
+{
+    if (s == NULL || r == NULL || !dans_liste(r->champ, CHAMPS_REGLE, NB(CHAMPS_REGLE))
+        || !valeur_regle_valide(r->valeur) || !categorie_valide((int)r->categorie))
+        return SM_ERR_ARGUMENT;
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    int doublon = 0;
+    int code = regle_en_double(s->bd, r->champ, r->valeur, categorie_nom(r->categorie), 0, &doublon);
+    if (code == SM_OK && doublon)
+        code = SM_ERR_DOUBLON;
+    sqlite3_stmt *st = NULL;
+    if (code == SM_OK) {
+        if (sqlite3_prepare_v2(s->bd, "INSERT INTO regles (champ, valeur, categorie, origine, utilisations,"
+                                      " active, proposee, cree_le) VALUES (?, ?, ?, 'manuelle', 0, 1, 0, ?)",
+                               -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+        } else {
+            sqlite3_bind_text(st, 1, r->champ, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, r->valeur, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, categorie_nom(r->categorie), -1, SQLITE_STATIC);
+            sqlite3_bind_int64(st, 4, pf_maintenant());
+            code = executer_insertion(s->bd, st);
+        }
+    }
+    int64_t nouveau = code == SM_OK ? sqlite3_last_insert_rowid(s->bd) : 0;
+    if (code == SM_OK)
+        code = expediteur_seul_actif(s->bd, nouveau);
+    code = terminer(s->bd, code);
+    if (code == SM_OK && id != NULL)
+        *id = nouveau;
+    return code;
+}
+
+/* Copie malloc d'un texte (NULL si la mémoire manque). */
+static char *strdup_ou_null(const char *t)
+{
+    size_t n = strlen(t) + 1;
+    char *c = malloc(n);
+    if (c != NULL)
+        memcpy(c, t, n);
+    return c;
+}
+
+/* Champ, valeur et catégorie actuels de la règle id (malloc, à libérer). */
+static int regle_actuelle(sqlite3 *bd, int64_t id, char **champ, char **valeur, char **categorie,
+                          int *proposee)
+{
+    *champ = *valeur = *categorie = NULL;
+    *proposee = 0;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(bd, "SELECT champ, valeur, categorie, proposee FROM regles WHERE id = ?", -1, &st,
+                           NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    int r = sqlite3_step(st);
+    int code = r == SQLITE_ROW ? SM_OK : r == SQLITE_DONE ? SM_ERR_INTROUVABLE : SM_ERR_BD;
+    if (r == SQLITE_ROW) {
+        char **sorties[3] = { champ, valeur, categorie };
+        for (int i = 0; i < 3 && code == SM_OK; i++) {
+            const unsigned char *t = sqlite3_column_text(st, i);
+            *sorties[i] = strdup_ou_null(t != NULL ? (const char *)t : "");
+            if (*sorties[i] == NULL)
+                code = SM_ERR_MEMOIRE;
+        }
+        *proposee = sqlite3_column_int(st, 3) != 0;
+    }
+    sqlite3_finalize(st);
+    if (code != SM_OK) {
+        free(*champ);
+        free(*valeur);
+        free(*categorie);
+        *champ = *valeur = *categorie = NULL;
+    }
+    return code;
+}
+
+int stockage_modifier_regle(Stockage *s, int64_t id, const char *valeur, int categorie, int active)
+{
+    if (s == NULL || (valeur != NULL && !valeur_regle_valide(valeur))
+        || (categorie != -1 && !categorie_valide(categorie)) || active < -1 || active > 1)
+        return SM_ERR_ARGUMENT;
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    char *champ = NULL, *ancienne_valeur = NULL, *ancienne_cat = NULL;
+    int proposee = 0;
+    int code = regle_actuelle(s->bd, id, &champ, &ancienne_valeur, &ancienne_cat, &proposee);
+    const char *cat = categorie != -1 ? categorie_nom((Categorie)categorie) : ancienne_cat;
+    int doublon = 0;
+    if (code == SM_OK)
+        code = regle_en_double(s->bd, champ, valeur != NULL ? valeur : ancienne_valeur, cat, id, &doublon);
+    if (code == SM_OK && doublon)
+        code = SM_ERR_DOUBLON;
+    sqlite3_stmt *st = NULL;
+    if (code == SM_OK) {
+        if (sqlite3_prepare_v2(s->bd, "UPDATE regles SET valeur = COALESCE(?2, valeur),"
+                                      " categorie = COALESCE(?3, categorie), active = COALESCE(?4, active),"
+                                      " proposee = 0, origine = CASE WHEN (?2 IS NOT NULL AND ?2 <> valeur)"
+                                      " OR (?3 IS NOT NULL AND ?3 <> categorie) THEN 'manuelle' ELSE origine END"
+                                      " WHERE id = ?1", -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+        } else {
+            sqlite3_bind_int64(st, 1, id);
+            lier_texte(st, 2, valeur);
+            lier_texte(st, 3, categorie != -1 ? cat : NULL);
+            if (active != -1)
+                sqlite3_bind_int(st, 4, active);
+            else
+                sqlite3_bind_null(st, 4);
+            code = executer_maj(s->bd, st, NULL);
+        }
+    }
+    if (code == SM_OK)
+        code = expediteur_seul_actif(s->bd, id);
+    free(champ);
+    free(ancienne_valeur);
+    free(ancienne_cat);
+    return terminer(s->bd, code);
+}
+
+int stockage_supprimer_regle(Stockage *s, int64_t id)
+{
+    if (s == NULL)
+        return SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(s->bd, "DELETE FROM regles WHERE id = ?", -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    int changes = 0;
+    int code = executer_maj(s->bd, st, &changes);
+    return code == SM_OK && changes == 0 ? SM_ERR_INTROUVABLE : code;
+}
+
+int stockage_activer_regle(Stockage *s, int64_t id)
+{
+    if (s == NULL)
+        return SM_ERR_ARGUMENT;
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    sqlite3_stmt *st = NULL;
+    int changes = 0;
+    int code = sqlite3_prepare_v2(s->bd, "UPDATE regles SET active = 1, proposee = 0 WHERE id = ?", -1, &st, NULL)
+                       == SQLITE_OK ? SM_OK : SM_ERR_BD;
+    if (code == SM_OK) {
+        sqlite3_bind_int64(st, 1, id);
+        code = executer_maj(s->bd, st, &changes);
+    }
+    if (code == SM_OK && changes == 0)
+        code = SM_ERR_INTROUVABLE;
+    if (code == SM_OK)
+        code = expediteur_seul_actif(s->bd, id);
+    return terminer(s->bd, code);
+}
+
+int stockage_refuser_regle(Stockage *s, int64_t id)
+{
+    if (s == NULL)
+        return SM_ERR_ARGUMENT;
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
+        return SM_ERR_BD;
+    char *champ = NULL, *valeur = NULL, *cat = NULL;
+    int proposee = 0;
+    int code = regle_actuelle(s->bd, id, &champ, &valeur, &cat, &proposee);
+    if (code == SM_OK && !proposee)
+        code = SM_ERR_ARGUMENT;
+    sqlite3_stmt *st = NULL;
+    if (code == SM_OK) {
+        if (sqlite3_prepare_v2(s->bd, "DELETE FROM regles WHERE id = ?", -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+        } else {
+            sqlite3_bind_int64(st, 1, id);
+            code = executer_maj(s->bd, st, NULL);
+        }
+    }
+    /* shortcut: la liste des refus grandit d'une ligne par refus, sans borne ; à purger si un
+     * étudiant en accumule des milliers. */
+    if (code == SM_OK) {
+        st = NULL;
+        if (sqlite3_prepare_v2(s->bd, "INSERT INTO reglages (cle, valeur) VALUES (?1, ?2 || ' ' || ?3)"
+                                      " ON CONFLICT (cle) DO UPDATE SET valeur ="
+                                      " CASE WHEN valeur = '' THEN excluded.valeur"
+                                      " ELSE valeur || char(10) || excluded.valeur END",
+                               -1, &st, NULL) != SQLITE_OK) {
+            code = SM_ERR_BD;
+        } else {
+            sqlite3_bind_text(st, 1, STOCKAGE_REGLES_REFUSEES, -1, SQLITE_STATIC);
+            sqlite3_bind_text(st, 2, cat, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, valeur, -1, SQLITE_TRANSIENT);
+            code = executer_maj(s->bd, st, NULL);
+        }
+    }
+    free(champ);
+    free(valeur);
+    free(cat);
+    return terminer(s->bd, code);
 }
 
 /* ---- Cache de l'IA ---- */

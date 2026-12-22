@@ -19,4 +19,14 @@ void temps_iso_utc(int64_t utc, char sortie[21]);
 /* "2026-11-19 14:05" dans le fuseau local de la machine (pour l'affichage). */
 void temps_local_court(int64_t utc, char sortie[17]);
 
+/* Jours de Tunis (Africa/Tunis : UTC+1, sans heure d'été depuis 2009), pour le calendrier. */
+#define TEMPS_DECALAGE_TUNIS 3600
+
+/* Minuit, heure de Tunis, du jour de Tunis qui contient utc (secondes UTC). */
+int64_t temps_minuit_tunis(int64_t utc);
+
+/* « AAAA-MM-JJ » exactement (date valide, années 1000 à 9999) : *minuit reçoit minuit de ce jour
+ * à Tunis, en secondes UTC. 1 si valide ; 0 sinon (*minuit inchangé). */
+int temps_jour_tunis(const char *s, int64_t *minuit);
+
 #endif

@@ -2,7 +2,11 @@
 #include "cli/cli.h"
 #include "agents/agents_ia.h"
 #include "agents/categories.h"
+#include "agents/decision.h"
 #include "agents/echeances.h"
+#include "agents/export_ics.h"
+#include "agents/regles.h"
+#include "intake/reglages.h"
 #include "intake/surveillance.h"
 #include "intake/traitement.h"
 #include "mime/avertissements.h"
@@ -19,6 +23,8 @@
 #include "util/utf8.h"
 #include "web/api.h"
 #include "web/serveur.h"
+
+#include "cJSON.h"
 
 #include <signal.h>
 #include <stdlib.h>
@@ -42,6 +48,11 @@ static const char *const USAGE =
     "  afficher <id>              affiche un e-mail enregistr\xC3\xA9 : classement, pi\xC3\xA8" "ces jointes, alertes,\n"
     "                             \xC3\xA9v\xC3\xA9nements\n"
     "  analyser <fichier.eml>     analyse un fichier sans rien enregistrer\n"
+    "  exporter-ics <fichier>     \xC3\xA9" "crit les \xC3\xA9v\xC3\xA9nements actifs dans un calendrier .ics (Outlook, Google\n"
+    "                             Agenda)\n"
+    "  resume [--jour AAAA-MM-JJ] r\xC3\xA9sum\xC3\xA9 du jour (aujourd'hui par d\xC3\xA9" "faut) : e-mails re\xC3\xA7us par\n"
+    "                             cat\xC3\xA9gorie, examens et devoirs des 7 jours\n"
+    "  reclasser                  classe avec les r\xC3\xA8gles les e-mails enregistr\xC3\xA9s sans classement\n"
     "\n"
     "--sans-ia : classement par les r\xC3\xA8gles seules, sans l'IA locale (llama-server).\n"
     "Port : 1024 \xC3\xA0 65535, ou 0 pour un port libre choisi par le syst\xC3\xA8me.\n"
@@ -114,19 +125,18 @@ static int ouvrir(const char *donnees, Stockage **s, FILE *erreurs)
     return 0;
 }
 
-/* Seuils de sécurité : valeurs du cahier des charges, listes de l'expéditeur (domaines de
- * confiance, noms protégés) lues dans la table reglages. Tout vit dans l'arène a. */
+static void erreur_reglages(FILE *erreurs, int code)
+{
+    fprintf(erreurs, "Erreur : lecture des r\xC3\xA9glages impossible (%s).\n", sm_code_texte(code));
+}
+
+/* Seuils de sécurité et listes de l'expéditeur, lus dans la table reglages (intake/reglages.h).
+ * Tout vit dans l'arène a. */
 static int charger_securite(Stockage *s, Arene *a, ConfigSecurite *c, FILE *erreurs)
 {
-    securite_config_defaut(c);
-    char *domaines = NULL, *noms = NULL;
-    int code = a != NULL ? stockage_lire_reglage(s, "domaines_confiance", a, &domaines) : SM_ERR_MEMOIRE;
-    if (code == SM_OK || code == SM_ERR_INTROUVABLE)
-        code = stockage_lire_reglage(s, "noms_proteges", a, &noms);
-    if (code == SM_OK || code == SM_ERR_INTROUVABLE)
-        code = securite_config_listes(c, a, domaines, noms);   /* NULL : liste par défaut */
+    int code = a != NULL ? reglages_charger_securite(s, a, c) : SM_ERR_MEMOIRE;
     if (code != SM_OK) {
-        fprintf(erreurs, "Erreur : lecture des r\xC3\xA9glages impossible (%s).\n", sm_code_texte(code));
+        erreur_reglages(erreurs, code);
         return 1;
     }
     return 0;
@@ -146,9 +156,10 @@ static void ouvrir_journal(const char *donnees)
 
 /* Ce qu'écrit dans supmail.lock le processus qui le tient. */
 #define TITULAIRE_SURVEILLER "surveiller"
+#define TITULAIRE_SURVEILLER_REGLE "surveiller:depot-regle"   /* lit le dossier_depot réglé, pas <données>/depot */
 #define TITULAIRE_IMPORTER   "importer"
 
-typedef enum { AUTRE_INCONNU, AUTRE_SURVEILLANCE, AUTRE_IMPORT } AutreTitulaire;
+typedef enum { AUTRE_INCONNU, AUTRE_SURVEILLANCE, AUTRE_SURVEILLANCE_REGLEE, AUTRE_IMPORT } AutreTitulaire;
 
 /* Prend le verrou du dossier de données et y écrit titulaire. SM_ERR_VERROU s'il est déjà tenu :
  * *autre dit alors par qui, d'après ce que le titulaire y a écrit (inconnu s'il n'a encore rien
@@ -168,6 +179,8 @@ static int prendre_verrou(const char *donnees, const char *titulaire, Verrou **v
         if (pf_verrou_lire(chemin, texte, sizeof texte) == SM_OK) {
             if (strcmp(texte, TITULAIRE_SURVEILLER) == 0)
                 *autre = AUTRE_SURVEILLANCE;
+            else if (strcmp(texte, TITULAIRE_SURVEILLER_REGLE) == 0)
+                *autre = AUTRE_SURVEILLANCE_REGLEE;
             else if (strcmp(texte, TITULAIRE_IMPORTER) == 0)
                 *autre = AUTRE_IMPORT;
         }
@@ -207,10 +220,11 @@ static int lire_port(const char *s, int *port)
 
 /* Démarre le serveur web avec l'API au-dessus de s. Chaque échec de serveur_demarrer a son
  * message en français. 0 si démarré (*w), 1 sinon. */
-static int demarrer_web(Stockage *s, int port, ContexteApi *api, ServeurWeb **w, int surveillance,
-                        FILE *sortie, FILE *erreurs)
+static int demarrer_web(Stockage *s, const char *donnees, int port, ContexteApi *api, ServeurWeb **w,
+                        int surveillance, FILE *sortie, FILE *erreurs)
 {
     api_contexte_defaut(api, s);
+    api->dossier_donnees = donnees;   /* dossier_depot comparé aux dossiers de SupMail */
     int code = serveur_demarrer(w, port, api_gerer, api);
     if (code == SM_ERR_ES) {
         fprintf(erreurs, "Erreur : le port %d est d\xC3\xA9j\xC3\xA0 utilis\xC3\xA9 (un autre supmail ?) ou ne "
@@ -262,6 +276,35 @@ static AgentsIa *creer_agents_ia(Stockage *s, const ConfigSecurite *cfg, Serveur
     return ia;
 }
 
+/* Dossier de dépôt réglé (page Réglages), lu au démarrage seulement ; *depot NULL : <données>/depot.
+ * 0, ou 1 (message écrit) si le réglage est illisible ou le dossier inutilisable. */
+static int lire_depot_regle(Stockage *s, const char *donnees, Arene *a, const char **depot, FILE *erreurs)
+{
+    *depot = NULL;
+    Reglages r;
+    int code = a != NULL ? reglages_lire(s, a, &r) : SM_ERR_MEMOIRE;
+    if (code != SM_OK) {
+        erreur_reglages(erreurs, code);
+        return 1;
+    }
+    if (r.dossier_depot == NULL)
+        return 0;
+    code = intake_verifier_depot(donnees, r.dossier_depot);
+    if (code == SM_ERR_ARGUMENT) {
+        fputs("Erreur : le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9 est un dossier de SupMail (donn\xC3\xA9" "es, "
+              "traites, quarantaine ou journal) : choisissez-en un autre dans la page R\xC3\xA9glages.\n", erreurs);
+        return 1;
+    }
+    if (code != SM_OK) {
+        fprintf(erreurs, "Erreur : dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9 inutilisable (%s) : il doit pouvoir \xC3\xAAtre "
+                         "cr\xC3\xA9\xC3\xA9 et se trouver sur le m\xC3\xAAme disque que le dossier de donn\xC3\xA9" "es.\n",
+                sm_code_texte(code));
+        return 1;
+    }
+    *depot = r.dossier_depot;
+    return 0;
+}
+
 static int cmd_surveiller(const char *donnees, int conserver, int web, int port, int sans_ia,
                           FILE *sortie, FILE *erreurs)
 {
@@ -273,7 +316,7 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     AutreTitulaire autre;
     int code = prendre_verrou(donnees, TITULAIRE_SURVEILLER, &v, &autre);
     if (code == SM_ERR_VERROU) {
-        if (autre == AUTRE_SURVEILLANCE)
+        if (autre == AUTRE_SURVEILLANCE || autre == AUTRE_SURVEILLANCE_REGLEE)
             fputs("Erreur : une surveillance est d\xC3\xA9j\xC3\xA0 en cours.\n", erreurs);
         else if (autre == AUTRE_IMPORT)
             fputs("Erreur : un import est en cours ; relancez la surveillance quand il sera termin\xC3\xA9.\n",
@@ -291,13 +334,23 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
         pf_verrou_rendre(v);
         return 1;
     }
-    Arene *a = arene_creer(0);
-    ConfigSecurite cfg;
+    /* Seuils relus avant chaque passe : un changement de la page Réglages s'applique à la
+     * passe suivante. */
+    SecuriteVivante sv;
     ContexteApi api;
     ServeurWeb *w = NULL;
-    if (charger_securite(s, a, &cfg, erreurs) != 0
-        || (web && demarrer_web(s, port, &api, &w, 1, sortie, erreurs) != 0)) {
-        arene_liberer(a);
+    Arene *ar = arene_creer(0);   /* le dossier de dépôt réglé, pour toute la surveillance */
+    const char *depot_regle = NULL;
+    int echec = lire_depot_regle(s, donnees, ar, &depot_regle, erreurs);
+    if (!echec && depot_regle != NULL)
+        pf_verrou_ecrire(v, TITULAIRE_SURVEILLER_REGLE);   /* « importer » ne promettra rien à tort */
+    code = echec ? SM_ERR_ARGUMENT : reglages_securite_ouvrir(&sv, s);
+    if (!echec && code != SM_OK)
+        erreur_reglages(erreurs, code);
+    if (code != SM_OK || (web && demarrer_web(s, donnees, port, &api, &w, 1, sortie, erreurs) != 0)) {
+        if (code == SM_OK)
+            reglages_securite_fermer(&sv);
+        arene_liberer(ar);
         stockage_fermer(s);
         pf_verrou_rendre(v);
         return 1;
@@ -306,11 +359,11 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     ContexteIntake ctx;
     intake_contexte_defaut(&ctx, donnees, s);
     ctx.conserver = conserver;
-    ctx.securite = &cfg;   /* limite de débit comprise (§7.1) */
-    ctx.taille_max = cfg.taille_email_max;
-    AgentsIa *ia = creer_agents_ia(s, &cfg, w, sans_ia, erreurs);
+    ctx.dossier_depot = depot_regle;
+    reglages_brancher(&ctx, &sv);   /* limite de débit comprise (§7.1) */
+    AgentsIa *ia = creer_agents_ia(s, &sv.config, w, sans_ia, erreurs);
     ctx.agents = agents_ia_crochets(ia);
-    char *depot = pf_joindre(donnees, "depot");
+    char *depot = intake_chemin_depot(&ctx);
     fprintf(sortie, "Surveillance de %s \xE2\x80\x94 Ctrl+C pour arr\xC3\xAAter.\n", depot ? depot : donnees);
     fflush(sortie);
     free(depot);
@@ -323,7 +376,8 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     serveur_arreter(w);
     fputs("Surveillance arr\xC3\xAAt\xC3\xA9" "e.\n", sortie);
     journal_fermer();
-    arene_liberer(a);
+    reglages_securite_fermer(&sv);
+    arene_liberer(ar);
     stockage_fermer(s);
     pf_verrou_rendre(v);
     return 0;
@@ -340,10 +394,11 @@ static int cmd_tableau(const char *donnees, int port, FILE *sortie, FILE *erreur
         return 1;
     ContexteApi api;
     ServeurWeb *w = NULL;
-    if (demarrer_web(s, port, &api, &w, 0, sortie, erreurs) != 0) {
+    if (demarrer_web(s, donnees, port, &api, &w, 0, sortie, erreurs) != 0) {
         stockage_fermer(s);
         return 1;
     }
+    ouvrir_journal(donnees);   /* lignes d'audit des réglages, règles et événements */
     fputs("Ctrl+C pour arr\xC3\xAAter.\n", sortie);
     fflush(sortie);
     arret_demande = 0;
@@ -353,6 +408,7 @@ static int cmd_tableau(const char *donnees, int port, FILE *sortie, FILE *erreur
     signal(SIGINT, SIG_DFL);
     serveur_arreter(w);
     fputs("Tableau de bord arr\xC3\xAAt\xC3\xA9.\n", sortie);
+    journal_fermer();
     stockage_fermer(s);
     return 0;
 }
@@ -390,6 +446,22 @@ static int cmd_importer(const char *donnees, const char *source, int sans_ia, FI
     Verrou *v = NULL;
     AutreTitulaire autre;
     code = prendre_verrou(donnees, TITULAIRE_IMPORTER, &v, &autre);
+    if (code == SM_ERR_VERROU && autre == AUTRE_SURVEILLANCE_REGLEE) {
+        /* Elle ne lit pas <données>/depot : nos copies y resteraient sans fin ; la source reste. */
+        char *depot = pf_joindre(donnees, "depot");
+        for (size_t i = 0; depot != NULL && i < crees.nb; i++) {
+            char *f = pf_joindre(depot, crees.noms[i]);
+            if (f != NULL)
+                pf_supprimer(f);
+            free(f);
+        }
+        free(depot);
+        pf_liste_liberer(&crees);
+        fputs("Erreur : la surveillance en cours lit le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9, pas celui-ci ; "
+              "rien n'a \xC3\xA9t\xC3\xA9 import\xC3\xA9. D\xC3\xA9posez les fichiers dans le dossier de d\xC3\xA9p\xC3\xB4t "
+              "r\xC3\xA9gl\xC3\xA9, ou arr\xC3\xAAtez la surveillance puis relancez l'import.\n", erreurs);
+        return 1;
+    }
     if (code == SM_ERR_VERROU) {
         pf_liste_liberer(&crees);
         if (autre == AUTRE_SURVEILLANCE) {
@@ -577,7 +649,7 @@ static void afficher_evenements(Arene *a, const FicheEmail *f, FILE *sortie)
         } else {
             snprintf(quand, sizeof quand, "%s", debut);
         }
-        Priorite p = echeance_priorite(e->type, e->debut, e->fin, maintenant);
+        Priorite p = echeance_priorite(e->type, e->debut, stockage_fin_effective(e), maintenant);
         /* Retenu : événement d'un e-mail SUSPECT (ou d'une copie au contenu différent), inactif
          * tant que l'étudiant ne l'a pas vérifié. */
         const char *etat = e->retenu ? "  [retenu : \xC3\xA0 v\xC3\xA9rifier]"
@@ -724,6 +796,192 @@ static int cmd_analyser(const char *fichier, FILE *sortie, FILE *erreurs)
     return 0;
 }
 
+/* ---- exporter-ics, resume, reclasser (phase 5) ---- */
+
+/* Calendrier des événements actifs (F13), écrit dans fichier. */
+static int cmd_exporter_ics(const char *donnees, const char *fichier, FILE *sortie, FILE *erreurs)
+{
+    Stockage *s = NULL;
+    if (ouvrir(donnees, &s, erreurs) != 0)
+        return 1;
+    Arene *a = arene_creer(0);
+    FicheEvenement *e = NULL;
+    size_t nb = 0;
+    Chaine ics;
+    chaine_init(&ics);
+    int code = a ? stockage_evenements_actifs(s, a, &e, &nb) : SM_ERR_MEMOIRE;
+    stockage_fermer(s);
+    if (code == SM_OK)
+        code = export_ics_ecrire(e, nb, pf_maintenant(), &ics);
+    if (code != SM_OK) {
+        fprintf(erreurs, "Erreur : lecture de la base impossible (%s).\n", sm_code_texte(code));
+    } else if ((code = pf_ecrire_fichier(fichier, ics.donnees, ics.taille)) != SM_OK) {
+        fprintf(erreurs, "Erreur : impossible d'\xC3\xA9" "crire le calendrier (%s).\n", sm_code_texte(code));
+    } else {
+        fprintf(sortie, "Calendrier \xC3\xA9" "crit : %zu \xC3\xA9v\xC3\xA9nement(s) actif(s).\n", nb);
+    }
+    chaine_liberer(&ics);
+    arene_liberer(a);
+    return code == SM_OK ? 0 : 1;
+}
+
+/* « AAAA-MM-JJ HH:MM » (heure de Tunis) d'une date ISO de l'API ; journee : la date seule. */
+static void date_api(const char *iso, int journee, char sortie[17])
+{
+    snprintf(sortie, 17, "%.16s", iso != NULL ? iso : "");
+    if (journee || strlen(sortie) < 16)
+        sortie[10] = '\0';
+    else
+        sortie[10] = ' ';
+}
+
+/* Résumé du jour : le même que GET /api/resume (api.h), lu dans la réponse de l'API. */
+static int cmd_resume(const char *donnees, const char *jour, FILE *sortie, FILE *erreurs)
+{
+    Stockage *s = NULL;
+    if (ouvrir(donnees, &s, erreurs) != 0)
+        return 1;
+    ContexteApi ctx;
+    api_contexte_defaut(&ctx, s);
+    char chemin[48];
+    snprintf(chemin, sizeof chemin, "/api/resume%s%s", jour != NULL ? "?jour=" : "", jour != NULL ? jour : "");
+    Chaine json;
+    chaine_init(&json);
+    int statut = 0;
+    EntetesReponse entetes = { NULL, NULL };
+    int code = api_gerer(&ctx, "GET", chemin, NULL, 0, &json, &statut, &entetes);
+    stockage_fermer(s);
+    cJSON *r = code == SM_OK && statut == 200 ? cJSON_ParseWithLength(json.donnees, json.taille) : NULL;
+    chaine_liberer(&json);
+    Arene *a = arene_creer(0);
+    if (r == NULL || a == NULL) {
+        fputs("Erreur : lecture de la base impossible.\n", erreurs);
+        cJSON_Delete(r);
+        arene_liberer(a);
+        return 1;
+    }
+    const cJSON *n = cJSON_GetObjectItemCaseSensitive(r, "nouveautes");
+    fprintf(sortie, "R\xC3\xA9sum\xC3\xA9 du %s : %.0f e-mail(s) re\xC3\xA7u(s)\n",
+            ecran(a, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "jour")), 0),
+            cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(r, "total")));
+    for (int c = 0; c < CAT_NB; c++) {
+        double v = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(n, categorie_nom((Categorie)c)));
+        if (v > 0)
+            fprintf(sortie, "  %s : %.0f\n", categorie_libelle((Categorie)c), v);
+    }
+    fprintf(sortie, "\xC3\x89" "ch\xC3\xA9" "ances des %d jours :\n", API_JOURS_ECHEANCES);
+    const cJSON *e = cJSON_GetObjectItemCaseSensitive(r, "echeances");
+    if (cJSON_GetArraySize(e) == 0)
+        fputs("  (aucune)\n", sortie);
+    const cJSON *x;
+    cJSON_ArrayForEach(x, e) {
+        int journee = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(x, "journee"));
+        char quand[17];
+        date_api(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(x, "debut")), journee, quand);
+        const char *lieu = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(x, "lieu"));
+        fprintf(sortie, "  - %s%s  %s  (%s, priorit\xC3\xA9 %s)%s%s\n", quand, journee ? " (journ\xC3\xA9" "e)" : "",
+                ecran(a, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(x, "titre")), 0),
+                ecran(a, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(x, "type")), 0),
+                ecran(a, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(x, "priorite")), 0),
+                lieu != NULL ? "  " : "", lieu != NULL ? ecran(a, lieu, 0) : "");
+    }
+    cJSON_Delete(r);
+    arene_liberer(a);
+    return 0;
+}
+
+#define RECLASSER_LOT 200
+
+/* Classe un e-mail jamais classé avec les règles actives. *statut reçoit le statut demandé. */
+static int reclasser_un(Stockage *s, const EmailNonClasse *x, const RegleClassement *regles, const int64_t *ids,
+                        size_t nb, unsigned char *declenchees, int64_t *utilisees, const char **statut)
+{
+    Email e;
+    memset(&e, 0, sizeof e);
+    e.de_adresse = x->expediteur;
+    e.de_nom = x->expediteur_nom;
+    e.domaine = x->domaine;
+    e.objet = x->objet;
+    Classification c;
+    /* Une quarantaine de l'intake d'avant 55fa4b0 a suspect = 0 : elle reste SUSPECT, jamais classée
+     * d'après son objet (stockage_classer lui garde le statut « quarantaine »). */
+    int suspect = x->suspect || strcmp(x->statut, "quarantaine") == 0;
+    int code = regles_classer_detail(&e, x->extrait, suspect, regles, nb, &c, declenchees);
+    if (code != SM_OK)
+        return code;
+    size_t k = 0;
+    for (size_t i = 0; i < nb; i++)
+        if (declenchees[i])
+            utilisees[k++] = ids[i];
+    /* F9, comme l'orchestrateur : suspect ou confiance trop basse → à vérifier. */
+    *statut = suspect || c.categorie == CAT_SUSPECT || !(c.confiance >= DECISION_SEUIL) ? "a_verifier" : "traite";
+    return stockage_classer(s, x->id, &c, *statut, utilisees, k);
+}
+
+/* E-mails enregistrés sans classement (avant la phase 3, ou classement perdu) : classificateur à
+ * règles sur l'objet, l'expéditeur et l'extrait enregistrés (le corps n'est plus là). */
+static int cmd_reclasser(const char *donnees, FILE *sortie, FILE *erreurs)
+{
+    Stockage *s = NULL;
+    if (ouvrir(donnees, &s, erreurs) != 0)
+        return 1;
+    ouvrir_journal(donnees);
+    Arene *a = arene_creer(0);
+    RegleStockee *rs = NULL;
+    size_t nb = 0;
+    int code = a ? stockage_lister_regles(s, 1, a, &rs, &nb) : SM_ERR_MEMOIRE;
+    RegleClassement *regles = code == SM_OK ? arene_alloc_tableau(a, nb + 1, sizeof *regles) : NULL;
+    int64_t *ids = regles ? arene_alloc_tableau(a, nb + 1, sizeof *ids) : NULL;
+    int64_t *utilisees = ids ? arene_alloc_tableau(a, nb + 1, sizeof *utilisees) : NULL;
+    unsigned char *declenchees = utilisees ? arene_alloc_tableau(a, nb + 1, 1) : NULL;
+    if (code == SM_OK && declenchees == NULL)
+        code = SM_ERR_MEMOIRE;
+    for (size_t i = 0; code == SM_OK && i < nb; i++) {
+        regles[i].champ = rs[i].champ;
+        regles[i].valeur = rs[i].valeur;
+        regles[i].categorie = rs[i].categorie;
+        ids[i] = rs[i].id;
+    }
+    size_t classes = 0, a_verifier = 0;
+    int64_t apres = 0;
+    while (code == SM_OK) {
+        Arene *lot = arene_creer(0);
+        EmailNonClasse *t = NULL;
+        size_t n = 0;
+        code = lot ? stockage_non_classes(s, apres, RECLASSER_LOT, lot, &t, &n) : SM_ERR_MEMOIRE;
+        for (size_t i = 0; code == SM_OK && i < n; i++) {
+            const char *statut = NULL;
+            code = reclasser_un(s, &t[i], regles, ids, nb, declenchees, utilisees, &statut);
+            if (code == SM_ERR_DOUBLON) {   /* classé entre-temps (une surveillance tourne) */
+                code = SM_OK;
+            } else if (code == SM_OK) {
+                classes++;
+                a_verifier += strcmp(statut, "a_verifier") == 0;
+            }
+            apres = t[i].id;
+        }
+        arene_liberer(lot);
+        if (n < RECLASSER_LOT)
+            break;
+    }
+    arene_liberer(a);
+    stockage_fermer(s);
+    if (code != SM_OK) {
+        fprintf(erreurs, "Erreur : reclassement interrompu (%s) ; %zu e-mail(s) d\xC3\xA9j\xC3\xA0 class\xC3\xA9(s).\n",
+                sm_code_texte(code), classes);
+        journal_fermer();
+        return 1;
+    }
+    if (classes == 0)
+        fputs("Aucun e-mail \xC3\xA0 classer.\n", sortie);
+    else
+        fprintf(sortie, "Reclassement : %zu e-mail(s) class\xC3\xA9(s), dont %zu \xC3\xA0 v\xC3\xA9rifier.\n", classes,
+                a_verifier);
+    journal_ecrire(J_INFO, "reclasser : %zu e-mail(s) class\xC3\xA9(s)", classes);
+    journal_fermer();
+    return 0;
+}
+
 /* Options de « surveiller » (surveiller = 1) et de « tableau ». */
 typedef struct {
     int conserver, sans_web, sans_ia, port, port_donne;
@@ -805,6 +1063,18 @@ int cli_executer(int argc, char **argv, FILE *sortie, FILE *erreurs)
     } else if (strcmp(commande, "afficher") == 0) {
         long long id = i + 1 == argc ? lire_entier(argv[i]) : -1;
         resultat = id > 0 ? cmd_afficher(donnees, id, sortie, erreurs) : usage(erreurs);
+    } else if (strcmp(commande, "exporter-ics") == 0) {
+        resultat = i + 1 == argc ? cmd_exporter_ics(donnees, argv[i], sortie, erreurs) : usage(erreurs);
+    } else if (strcmp(commande, "resume") == 0) {
+        int64_t minuit = 0;
+        if (i == argc)
+            resultat = cmd_resume(donnees, NULL, sortie, erreurs);
+        else if (i + 2 == argc && strcmp(argv[i], "--jour") == 0 && temps_jour_tunis(argv[i + 1], &minuit))
+            resultat = cmd_resume(donnees, argv[i + 1], sortie, erreurs);
+        else
+            resultat = usage(erreurs);
+    } else if (strcmp(commande, "reclasser") == 0) {
+        resultat = i == argc ? cmd_reclasser(donnees, sortie, erreurs) : usage(erreurs);
     } else {
         resultat = usage(erreurs);
     }

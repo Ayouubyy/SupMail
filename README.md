@@ -73,6 +73,9 @@ supmail [--donnees DOSSIER] <commande> [arguments]
 | `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut) : statut, pièces jointes, `SUSPECT` pour un e-mail signalé par le pare-feu, catégorie et confiance (ou « non classé »), nombre d'événements, `ignoré` ; la justification du classement suit sur une ligne en retrait. |
 | `afficher <id>` | Affiche un e-mail enregistré : statut, drapeau suspect, catégorie (confiance, source : `regle`, `ia` ou `utilisateur`), étiquettes, justification, événements (date, type, priorité, lieu, annulé ou retenu), pièces jointes (verdict, type réel, raison) et alertes. |
 | `analyser <fichier.eml>` | Analyse un fichier sans rien enregistrer (pratique pour comprendre la structure MIME). |
+| `exporter-ics <fichier>` | Écrit les événements actifs (ni annulés ni retenus) dans un calendrier `.ics` (RFC 5545) à importer dans Google Agenda, Outlook ou le calendrier du téléphone : heures en UTC, journées entières en dates, rappel la veille pour les examens et les devoirs. |
+| `resume [--jour AAAA-MM-JJ]` | Résumé du jour (aujourd'hui par défaut, heure de Tunis) : e-mails reçus ce jour-là par catégorie, puis examens et devoirs des 7 jours qui commencent ce jour-là, priorité haute d'abord. C'est le même résumé que la carte « Résumé du jour » du tableau de bord. |
+| `reclasser` | Classe avec les règles actives les e-mails enregistrés sans classement (avant la phase 3) : objet, expéditeur et extrait enregistrés (le corps n'est plus là). Un e-mail suspect ou peu sûr (confiance sous 0,6) passe « à vérifier ». Une seconde exécution ne trouve plus rien à faire. |
 
 **Port.** De 1024 à 65535 ; `--port 0` laisse le système choisir un port libre (l'adresse est
 affichée). Les ports privilégiés, dont 80, sont refusés (code 2). Un port déjà pris (un autre
@@ -85,6 +88,8 @@ Exemple :
 build/supmail.exe importer tests/fixtures
 build/supmail.exe lister
 build/supmail.exe afficher 4
+build/supmail.exe resume --jour 2026-12-03
+build/supmail.exe exporter-ics agenda.ics
 build/supmail.exe surveiller            # puis ouvrir http://127.0.0.1:8080/
 ```
 
@@ -94,7 +99,8 @@ Tout est dans un seul dossier : `--donnees`, sinon la variable `SUPMAIL_DONNEES`
 `%LOCALAPPDATA%\SupMail` (Windows) ou `~/.local/share/supmail` (Linux).
 
 ```
-depot/         dossier de dépôt (écrit par la macro et par « importer »)
+depot/         dossier de dépôt (écrit par la macro et par « importer ») ; voir le réglage
+               dossier_depot
 quarantaine/   fichiers refusés (illisibles, trop gros…) et copies nettoyées des e-mails mis en
                quarantaine par une couche de sécurité, jamais supprimés
 traites/       fichiers traités, seulement avec --conserver
@@ -109,7 +115,8 @@ rarement, puis immédiatement au redémarrage.
 Une base créée par la phase 1 est mise à jour à la première ouverture. Ses extraits, qui n'étaient
 ni nettoyés ni masqués, sont alors vidés (le reste de chaque e-mail est gardé, statut compris).
 Les e-mails enregistrés avant la phase 3 restent « non classés » : ils n'ont ni catégorie ni
-événement.
+événement ; `supmail reclasser` les classe ensuite avec les règles (sans événement : les pièces
+`.ics` ne sont plus là).
 
 ## Tableau de bord
 
@@ -191,6 +198,24 @@ deviennent actifs, comme s'ils arrivaient à ce moment ; quand il classe un e-ma
 | devoir | dans 3 jours au plus | dans 7 jours au plus | plus tard, ou terminé |
 | atelier, autre | — | dans 2 jours au plus | plus tard, ou terminé |
 
+**Règles apprises (F16).** Quand l'étudiant fait passer trois e-mails du même expéditeur (adresse,
+casse ignorée) à la même catégorie, une règle `expediteur → catégorie` est **proposée** (origine
+`apprise`, inactive) dans le tableau de bord : **Activer** la met en service, **Refuser** la
+supprime et s'en souvient (elle ne sera plus jamais proposée). Une correction défaite ensuite ne
+compte plus. Jamais vers SUSPECT, et les e-mails marqués suspects par le pare-feu ne comptent pas :
+leur adresse peut être usurpée. Les règles se gèrent aussi à la main (ajout, modification,
+activation, suppression) : une adresse ou un domaine (mis en minuscules), ou un mot-clé de 2 à 64
+caractères (12 mots au plus) ; la catégorie SUSPECT n'est jamais permise dans une règle (seule la
+sécurité la décide). Une adresse n'a qu'une règle d'expéditeur active : en activer ou en ajouter
+une désactive les autres de la même adresse. Le classement lit les règles actives à chaque e-mail :
+un changement vaut tout de suite.
+
+**Correction d'un événement.** Le titre, le début, la fin, la journée entière et le lieu d'un
+événement se corrigent (dates à un an au plus d'aujourd'hui, fin après le début, textes de 160
+caractères au plus, sans caractère de contrôle). L'événement corrigé prend la source
+`utilisateur` et sa priorité est recalculée ; une mise à jour ultérieure de l'invitation ne le
+remplace plus (elle est gardée annulée). Le journal note « événement N modifié », sans son contenu.
+
 **Doublons.** Un e-mail qui a le même Message-ID et la même empreinte (date, expéditeur, objet,
 noms et tailles des pièces) qu'un e-mail enregistré est un doublon si son contenu est aussi le
 même : texte, HTML, octets des pièces jointes et, pour l'`invitation.ics` que la macro régénère à
@@ -207,7 +232,8 @@ exigé sur toute requête `/api/`, GET compris ; Origin vérifié ; en-têtes Co
 tout JSON mal formé. Les requêtes SQL sont préparées, jamais assemblées avec du texte reçu.
 
 L'API JSON (`src/web/api.h`) est décrite dans
-[docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md).
+[docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md) et, pour la
+phase 5, dans [docs/superpowers/specs/2026-12-22-phase5-conception.md](docs/superpowers/specs/2026-12-22-phase5-conception.md).
 
 ## Sécurité
 
@@ -248,7 +274,8 @@ e-mail (`porte/debit`) est enregistrée, au plus une par minute. `importer` n'a 
 **Réglages.** Les domaines de confiance et les noms protégés sont dans la table `reglages` de la
 base, une entrée par ligne : `domaines_confiance` (`supcom.tn` par défaut) et `noms_proteges`
 (`SUP'COM`, `Scolarité`, `Scolarité SUP'COM`, `Direction SUP'COM`, `Administration SUP'COM`).
-`surveiller` et `importer` les lisent au démarrage ; la page de réglages viendra en phase 5.
+Les seuils de la porte et des archives se changent sur la page Réglages (voir
+[Réglages](#réglages)) ; `surveiller` les relit avant chaque passe.
 
 **Données personnelles.** Le journal et les détails d'alerte ne reprennent ni l'objet, ni le
 corps, ni les adresses, ni le nom des personnes (une alerte de domaine sosie cite le domaine). Le
@@ -259,6 +286,37 @@ expéditeur, nom de pièce) y reste sur une ligne, même s'il contient un saut d
 Les e-mails piégés (les sept du §13, plus un `.eml` joint en `application/octet-stream`) sont dans
 `tests/fixtures/pieges/` (voir [tests/fixtures/README.md](tests/fixtures/README.md)) ;
 `make pieges` les régénère.
+
+## Réglages
+
+Les réglages sont dans la table `reglages` de la base ; la page Réglages du tableau de bord les
+modifie par `POST /api/reglages`, qui valide chaque valeur avant d'écrire quoi que ce soit (une
+seule transaction). Chaque changement ajoute une ligne `réglage modifié : <clé>` à
+`journal/supmail.log`, jamais la valeur (un chemin peut contenir un nom).
+
+| Clé | Valeur | Défaut | Pris en compte |
+|---|---|---|---|
+| `dossier_depot` | chemin absolu (260 caractères au plus), sur le disque du dossier de données, hors du dossier de données lui-même, de `traites/`, `quarantaine/` et `journal/` | `<données>/depot` | au prochain démarrage de `surveiller` |
+| `modele_gguf` | chemin absolu d'un fichier `.gguf` | aucun | indicatif : SupMail ne lance aucun modèle |
+| `ia_active` | `true` ou `false` | `true` | lu par l'orchestrateur (phase 4) |
+| `ia_url` | `http://127.0.0.1:<port>` ou `http://localhost:<port>` seulement | `http://127.0.0.1:8081` | lu par l'orchestrateur (phase 4) |
+| `taille_email_max_mo` | entier, 1 à 100 (Mio) | 25 | avant la passe suivante |
+| `taille_pj_max_mo` | entier, 1 à 80 (Mio) | 20 | avant la passe suivante |
+| `nb_pj_max` | entier, 1 à 80 | 20 | avant la passe suivante |
+| `ratio_max` | entier, 10 à 400 (taux de compression d'une archive) | 100 | avant la passe suivante |
+| `debit_max` | entier, 1 à 200 (e-mails par minute) | 50 | avant la passe suivante |
+
+Le maximum de chaque seuil est quatre fois la valeur du cahier des charges, et le minimum n'est
+jamais zéro : la page ne peut pas couper une protection. Une valeur abîmée dans la base (modifiée à
+la main) vaut le défaut. Un chemin n'est pas vérifié sur le disque ; `surveiller` crée le dossier de
+dépôt réglé s'il manque et refuse de démarrer s'il est sur un autre disque que le dossier de données
+(les fichiers en partent par un simple renommage). La macro Outlook, elle, écrit toujours dans
+`<DOSSIER_DONNEES>\depot` (constante en tête de `capture/SupMailCapture.bas`) : un autre dossier
+de dépôt sert à recevoir des `.eml` d'une autre source, ou demande d'adapter la macro. `importer`
+garde `<données>/depot`. La limite de 25 Mio de la macro ne suit pas `taille_email_max_mo`.
+
+**Journal des alertes.** Toutes les alertes de sécurité, la plus récente d'abord, 50 par page
+(`GET /api/alertes`), avec l'objet de l'e-mail concerné (aucun pour une alerte de débit).
 
 ## IA locale
 
@@ -378,10 +436,11 @@ capture/      macro VBA et guide d'activation
 scripts/      installation, lancement et mesure du serveur d'IA local (PowerShell)
 src/util/     arène, tampons, SHA-256, UTF-8, dates, couche plateforme, journal
 src/mime/     en-têtes, RFC 2047/2231, base64, quoted-printable, jeux de caractères, arbre MIME, HTML → texte
-src/intake/   empreinte, traitement d'un fichier, copie en quarantaine, surveillance du dépôt, import
+src/intake/   empreinte, traitement d'un fichier, copie en quarantaine, surveillance du dépôt, import,
+              réglages (seuils relus avant chaque passe)
 src/security/ couches de sécurité : porte, pièces jointes et ZIP, extraction, expéditeur, masquage
 src/storage/  interface de stockage et implémentation SQLite
-src/agents/   catégories, règles de classement, invitations .ics, priorités, orchestrateur,
+src/agents/   catégories, règles de classement, invitations .ics, export .ics, priorités, orchestrateur,
               prompt et garde-fou de l'IA, agents IA (catégorie, événements, sentinelle, relecteur), décision,
               branchement des agents sur l'orchestrateur (agents_ia.c : client, cache, réglages ia_*)
 src/ai_client/ client HTTP du serveur d'IA local (llama-server)
@@ -393,7 +452,8 @@ docs/         cahier des charges, conception, plan
 ```
 
 Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md) ;
-phase 3 : [docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md).
+phase 3 : [docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md) ;
+phase 5 (côté serveur) : [docs/superpowers/specs/2026-12-22-phase5-conception.md](docs/superpowers/specs/2026-12-22-phase5-conception.md).
 
 ## Licence
 

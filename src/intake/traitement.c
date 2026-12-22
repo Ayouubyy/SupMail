@@ -22,8 +22,11 @@ void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stoc
     c->taille_max = SM_TAILLE_MAX_EMAIL;
     c->age_min_s = 2;
     c->arret = NULL;
+    c->dossier_depot = NULL;
     c->securite = NULL;
     c->agents = NULL;
+    c->avant_passe = NULL;
+    c->contexte_passe = NULL;
 }
 
 int intake_preparer_dossiers(const char *dossier_donnees)
@@ -40,9 +43,97 @@ int intake_preparer_dossiers(const char *dossier_donnees)
 }
 
 /* Chemin <dossier_donnees>/<sous>/<nom> (malloc). */
+char *intake_chemin_depot(const ContexteIntake *ctx)
+{
+    if (ctx->dossier_depot == NULL)
+        return pf_joindre(ctx->dossier_donnees, "depot");
+    size_t n = strlen(ctx->dossier_depot);
+    char *r = malloc(n + 1);
+    if (r != NULL)
+        memcpy(r, ctx->dossier_depot, n + 1);
+    return r;
+}
+
+#if defined(_WIN32)
+#define EST_SEPARATEUR(c) ((c) == '/' || (c) == '\\')
+#else
+#define EST_SEPARATEUR(c) ((c) == '/')
+#endif
+
+int intake_depot_hors_supmail(const char *dossier_donnees, const char *depot)
+{
+    static const char *const SOUS[] = { "", "traites", "quarantaine", "journal" };   /* "" : la racine */
+    enum { NB_SOUS = sizeof SOUS / sizeof SOUS[0] };
+    if (dossier_donnees == NULL || depot == NULL || depot[0] == '\0')
+        return SM_ERR_ARGUMENT;
+    /* Le système de fichiers compare (casse, liens, noms courts, « .. ») : un témoin posé dans
+     * chaque dossier de SupMail est cherché dans le dépôt et, sauf pour la racine, ses parents. */
+    unsigned graine = (unsigned)pf_aleatoire32();
+    char noms[NB_SOUS][40];
+    char *temoins[NB_SOUS] = { NULL };
+    int code = SM_OK;
+    for (size_t i = 0; i < NB_SOUS; i++) {
+        snprintf(noms[i], sizeof noms[i], ".temoin-%08x-%u.tmp", graine, (unsigned)i);
+        char *d = pf_joindre(dossier_donnees, SOUS[i]);
+        temoins[i] = d != NULL ? pf_joindre(d, noms[i]) : NULL;
+        free(d);
+        if (code == SM_OK)
+            code = temoins[i] == NULL ? SM_ERR_MEMOIRE : pf_ecrire_fichier(temoins[i], "", 0);
+    }
+    size_t n = strlen(depot);
+    char *prefixe = code == SM_OK ? malloc(n + 1) : NULL;
+    if (code == SM_OK && prefixe == NULL)
+        code = SM_ERR_MEMOIRE;
+    /* Le dépôt entier, puis chaque préfixe qui s'arrête avant un séparateur (ses parents). */
+    for (size_t fin = n; code == SM_OK && fin > 0; fin--) {
+        if (fin < n && !(EST_SEPARATEUR(depot[fin]) && !EST_SEPARATEUR(depot[fin - 1])))
+            continue;
+        memcpy(prefixe, depot, fin);
+        prefixe[fin] = '\0';
+        for (size_t i = fin == n ? 0 : 1; code == SM_OK && i < NB_SOUS; i++) {
+            char *t = pf_joindre(prefixe, noms[i]);
+            code = t == NULL ? SM_ERR_MEMOIRE : pf_existe(t) ? SM_ERR_ARGUMENT : SM_OK;
+            free(t);
+        }
+    }
+    free(prefixe);
+    for (size_t i = 0; i < NB_SOUS; i++) {
+        if (temoins[i] != NULL)
+            pf_supprimer(temoins[i]);
+        free(temoins[i]);
+    }
+    return code;
+}
+
+int intake_verifier_depot(const char *dossier_donnees, const char *depot)
+{
+    int interdit = intake_depot_hors_supmail(dossier_donnees, depot);
+    if (interdit != SM_OK)
+        return interdit == SM_ERR_ARGUMENT || interdit == SM_ERR_MEMOIRE ? interdit : SM_ERR_ES;
+    if (pf_creer_dossiers(depot) != SM_OK)
+        return SM_ERR_ES;
+    /* Sonde en .tmp : une passe ne la prendrait pas pour un e-mail. */
+    char nom[32];
+    snprintf(nom, sizeof nom, ".sonde-%08x.tmp", (unsigned)pf_aleatoire32());
+    char *q = pf_joindre(dossier_donnees, "quarantaine");
+    char *source = pf_joindre(depot, nom);
+    char *dest = q != NULL ? pf_joindre(q, nom) : NULL;
+    int code = source != NULL && dest != NULL ? pf_ecrire_fichier(source, "", 0) : SM_ERR_MEMOIRE;
+    if (code == SM_OK)
+        code = pf_renommer(source, dest);
+    if (source != NULL)
+        pf_supprimer(source);
+    if (dest != NULL)
+        pf_supprimer(dest);
+    free(dest);
+    free(source);
+    free(q);
+    return code == SM_OK || code == SM_ERR_MEMOIRE ? code : SM_ERR_ES;
+}
+
 static char *chemin(const ContexteIntake *ctx, const char *sous, const char *nom)
 {
-    char *d = pf_joindre(ctx->dossier_donnees, sous);
+    char *d = strcmp(sous, "depot") == 0 ? intake_chemin_depot(ctx) : pf_joindre(ctx->dossier_donnees, sous);
     char *r = d ? pf_joindre(d, nom) : NULL;
     free(d);
     return r;

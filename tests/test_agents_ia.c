@@ -152,7 +152,8 @@ static cJSON *api_lire(Banc *b, const char *chemin)
     Chaine c;
     chaine_init(&c);
     int statut = 0;
-    VERIFIER_EGAL_ENTIER(api_gerer(&b->api, "GET", chemin, "", 0, &c, &statut), SM_OK);
+    EntetesReponse en = { NULL, NULL };
+    VERIFIER_EGAL_ENTIER(api_gerer(&b->api, "GET", chemin, "", 0, &c, &statut, &en), SM_OK);
     VERIFIER_EGAL_ENTIER(statut, 200);
     VERIFIER(chaine_ajouter(&c, "", 1) == SM_OK);
     cJSON *j = cJSON_Parse(c.donnees != NULL ? c.donnees : "");
