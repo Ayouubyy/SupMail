@@ -76,3 +76,30 @@ void temps_local_court(int64_t utc, char sortie[17])
              tm_local.tm_mon + 1, tm_local.tm_mday, tm_local.tm_hour, tm_local.tm_min);
     snprintf(sortie, 17, "%.16s", tampon);
 }
+
+int64_t temps_minuit_tunis(int64_t utc)
+{
+    int64_t t = utc + TEMPS_DECALAGE_TUNIS;
+    int64_t jours = t >= 0 ? t / 86400 : -((-t + 86399) / 86400);
+    return jours * 86400 - TEMPS_DECALAGE_TUNIS;
+}
+
+int temps_jour_tunis(const char *s, int64_t *minuit)
+{
+    if (s == NULL)
+        return 0;
+    for (int i = 0; i < 10; i++) {
+        int tiret = i == 4 || i == 7;
+        if (tiret ? s[i] != '-' : (s[i] < '0' || s[i] > '9'))
+            return 0;
+    }
+    if (s[10] != '\0' || s[0] == '0')
+        return 0;
+    int annee = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
+    int mois = (s[5] - '0') * 10 + (s[6] - '0');
+    int jour = (s[8] - '0') * 10 + (s[9] - '0');
+    if (!temps_date_valide(annee, mois, jour))
+        return 0;
+    *minuit = temps_jours_depuis_epoque(annee, mois, jour) * 86400 - TEMPS_DECALAGE_TUNIS;
+    return 1;
+}
