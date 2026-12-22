@@ -2125,12 +2125,18 @@
     const s = { titre: $("f-titre").value, lieu: $("f-lieu").value, date: $("f-date").value.trim(),
       heure: journee ? "" : $("f-heure").value.trim(), dateFin: $("f-date-fin").value.trim(),
       heureFin: journee ? "" : $("f-heure-fin").value.trim() };
-    const t = erreurTexte(s.titre, "Le titre", true, TEXTE_MAX);
-    if (t) erreurs["f-titre"] = t;
-    else if (s.titre.trim() !== avant.titre.trim()) corps.titre = s.titre.trim();
-    const l = erreurTexte(s.lieu, "Le lieu", false, TEXTE_MAX);
-    if (l) erreurs["f-lieu"] = l;
-    else if (s.lieu.trim() !== avant.lieu.trim()) corps.lieu = s.lieu.trim() || null;
+    /* Titre et lieu contrôlés seulement s'ils changent : une invitation .ics peut en apporter de
+     * plus longs, qu'on garde en ne changeant que la date. */
+    if (s.titre.trim() !== avant.titre.trim()) {
+      const t = erreurTexte(s.titre, "Le titre", true, TEXTE_MAX);
+      if (t) erreurs["f-titre"] = t;
+      else corps.titre = s.titre.trim();
+    }
+    if (s.lieu.trim() !== avant.lieu.trim()) {
+      const l = erreurTexte(s.lieu, "Le lieu", false, TEXTE_MAX);
+      if (l) erreurs["f-lieu"] = l;
+      else corps.lieu = s.lieu.trim() || null;
+    }
     const change = s.date !== avant.date || journee !== avant.journee || s.dateFin !== avant.dateFin ||
       (!journee && (s.heure !== avant.heure || s.heureFin !== avant.heureFin));
     if (!change) return { erreurs, corps };

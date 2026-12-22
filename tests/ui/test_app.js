@@ -1225,6 +1225,30 @@ test("calendrier : contrôles avant envoi, message à côté du champ, focus sur
   assert.equal(p.doc.getElementById("f-titre"), null);
 });
 
+test("calendrier : un titre et un lieu de plus de 160 caractères (invitation .ics) n'empêchent pas de changer la date",
+  async () => {
+    const titre = "Atelier ".repeat(25).trim(), lieu = "Salle ".repeat(42).trim();
+    const p = await ouvrirCalendrier({
+      preparer: (api) => { Object.assign(api.evenements[0], { titre, lieu }); },
+    });
+    await ouvrirFiche(p, "c-12-2026-12-04");
+    exigerCle(p, "f-modifier").click();
+    saisir(parId(p, "f-date"), "2026-12-11");
+    parId(p, "f-enregistrer").click();
+    await attendre();
+    const r = requetes(p, "POST", "/api/evenement/12");
+    assert.equal(r.length, 1, "la date part seule");
+    assert.deepEqual(JSON.parse(r[0].corps),
+      { debut: "2026-12-11T09:00:00+01:00", fin: "2026-12-11T11:00:00+01:00", journee: false });
+    assert.equal(p.doc.getElementById("f-titre"), null, "formulaire refermé");
+    exigerCle(p, "f-modifier").click();
+    saisir(parId(p, "f-titre"), titre + " bis");
+    parId(p, "f-enregistrer").click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/evenement/12").length, 1, "un titre changé reste contrôlé");
+    assert.match(parId(p, "f-titre-erreur").textContent, /160/);
+  });
+
 test("calendrier : l'erreur du serveur s'affiche à côté du champ désigné, ou du formulaire", async () => {
   const p = await ouvrirCalendrier({
     preparer: (api) => {
