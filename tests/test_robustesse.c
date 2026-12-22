@@ -191,8 +191,17 @@ static void test_robustesse_garde_fou(void)
         if (t == NULL)
             return;
         memcpy(t, REPONSES_IA[r], n);
-        for (size_t lg = 0; lg < n; lg++)   /* chaque troncature, dans un tampon de taille exacte */
-            inattendus += !garder(t, lg);
+        /* Chaque troncature dans son propre tampon de taille exacte : rien de valide derrière lg,
+         * ASan et Valgrind voient toute lecture au-delà. */
+        for (size_t lg = 0; lg < n; lg++) {
+            char *prefixe = malloc(lg ? lg : 1);
+            VERIFIER(prefixe != NULL);
+            if (prefixe == NULL)
+                break;
+            memcpy(prefixe, REPONSES_IA[r], lg);
+            inattendus += !garder(prefixe, lg);
+            free(prefixe);
+        }
         for (long m = 0; m < mutations; m++) {
             memcpy(t, REPONSES_IA[r], n);
             unsigned k = 1 + aleatoire() % 8;
