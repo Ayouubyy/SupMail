@@ -214,10 +214,11 @@ static int lire_port(const char *s, int *port)
 
 /* Démarre le serveur web avec l'API au-dessus de s. Chaque échec de serveur_demarrer a son
  * message en français. 0 si démarré (*w), 1 sinon. */
-static int demarrer_web(Stockage *s, int port, ContexteApi *api, ServeurWeb **w, int surveillance,
-                        FILE *sortie, FILE *erreurs)
+static int demarrer_web(Stockage *s, const char *donnees, int port, ContexteApi *api, ServeurWeb **w,
+                        int surveillance, FILE *sortie, FILE *erreurs)
 {
     api_contexte_defaut(api, s);
+    api->dossier_donnees = donnees;   /* dossier_depot comparé aux dossiers de SupMail */
     int code = serveur_demarrer(w, port, api_gerer, api);
     if (code == SM_ERR_ES) {
         fprintf(erreurs, "Erreur : le port %d est d\xC3\xA9j\xC3\xA0 utilis\xC3\xA9 (un autre supmail ?) ou ne "
@@ -272,6 +273,11 @@ static int lire_depot_regle(Stockage *s, const char *donnees, Arene *a, const ch
     if (r.dossier_depot == NULL)
         return 0;
     code = intake_verifier_depot(donnees, r.dossier_depot);
+    if (code == SM_ERR_ARGUMENT) {
+        fputs("Erreur : le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9 est un dossier de SupMail (donn\xC3\xA9" "es, "
+              "traites, quarantaine ou journal) : choisissez-en un autre dans la page R\xC3\xA9glages.\n", erreurs);
+        return 1;
+    }
     if (code != SM_OK) {
         fprintf(erreurs, "Erreur : dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9 inutilisable (%s) : il doit pouvoir \xC3\xAAtre "
                          "cr\xC3\xA9\xC3\xA9 et se trouver sur le m\xC3\xAAme disque que le dossier de donn\xC3\xA9" "es.\n",
@@ -322,7 +328,7 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     code = echec ? SM_ERR_ARGUMENT : reglages_securite_ouvrir(&sv, s);
     if (!echec && code != SM_OK)
         erreur_reglages(erreurs, code);
-    if (code != SM_OK || (web && demarrer_web(s, port, &api, &w, 1, sortie, erreurs) != 0)) {
+    if (code != SM_OK || (web && demarrer_web(s, donnees, port, &api, &w, 1, sortie, erreurs) != 0)) {
         if (code == SM_OK)
             reglages_securite_fermer(&sv);
         arene_liberer(ar);
@@ -366,7 +372,7 @@ static int cmd_tableau(const char *donnees, int port, FILE *sortie, FILE *erreur
         return 1;
     ContexteApi api;
     ServeurWeb *w = NULL;
-    if (demarrer_web(s, port, &api, &w, 0, sortie, erreurs) != 0) {
+    if (demarrer_web(s, donnees, port, &api, &w, 0, sortie, erreurs) != 0) {
         stockage_fermer(s);
         return 1;
     }

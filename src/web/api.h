@@ -71,7 +71,9 @@
  *                                    "redemarrage_requis":["dossier_depot"]} (intake/reglages.h)
  *   POST /api/reglages              sous-ensemble des clés → {"ok":true,"reglages","redemarrage_requis"}
  *        (clés changées parmi celles lues au démarrage) ; tout est validé avant d'écrire (une
- *        transaction) ; une ligne « réglage modifié : <clé> » au journal par clé changée
+ *        transaction) ; une ligne « réglage modifié : <clé> » au journal par clé changée ;
+ *        dossier_depot dans un dossier de SupMail (données, traites, quarantaine, journal) → 400
+ *        quand dossier_donnees est connu
  *   GET  /api/alertes?page=N        {"page","pages","total","alertes":[Alerte+"id","email_id"|null,
  *                                    "objet"|null,"date"]} ; 50 par page, la plus récente d'abord
  * categorie, confirmer et ignorer passent le statut à "traite", SAUF pour un e-mail en
@@ -106,6 +108,8 @@
 typedef struct {
     Stockage *stockage;
     int64_t   maintenant;   /* secondes UTC ; 0 : pf_maintenant() à chaque requête (tests : fixe) */
+    const char *dossier_donnees;   /* NULL : dossier_depot n'est pas comparé aux dossiers de SupMail
+                                      (intake_depot_hors_supmail) */
 } ContexteApi;
 
 void api_contexte_defaut(ContexteApi *c, Stockage *s);

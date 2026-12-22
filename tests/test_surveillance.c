@@ -190,6 +190,46 @@ static void test_passe_depot_regle(void)
     banc_fermer(&b);
 }
 
+/* Revue p5-serveur : un dossier_depot qui est le dossier de données, ou traites/, quarantaine/,
+ * journal/ ou l'un de leurs sous-dossiers, est refusé (sinon chaque copie gardée serait relue,
+ * prise pour un doublon et supprimée) ; aucun fichier de traites/ n'est touché, rien n'est créé. */
+static void test_depot_dossier_supmail_refuse(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "depot_supmail_refuse");
+    char *traites = pf_joindre(b.dossier, "traites");
+    deposer_frais(traites, "01-texte-simple.eml", "a.eml");
+    static const char *const INTERDITS[] = { "", ".", "traites", "quarantaine", "journal", "traites/sous",
+                                             "journal/a/b", "depot/../traites",
+#if defined(_WIN32)
+                                             "TRAITES", "Quarantaine\\x",   /* casse ignorée par Windows */
+#endif
+    };
+    for (size_t i = 0; i < sizeof INTERDITS / sizeof INTERDITS[0]; i++) {
+        char *d = pf_joindre(b.dossier, INTERDITS[i]);
+        if (intake_verifier_depot(b.dossier, d) != SM_ERR_ARGUMENT)
+            printf("  d\xC3\xA9p\xC3\xB4t accept\xC3\xA9 : %s\n", INTERDITS[i]);
+        VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, d), SM_ERR_ARGUMENT);
+        free(d);
+    }
+    char *sous = pf_joindre(traites, "sous");
+    VERIFIER(!pf_existe(sous));
+    VERIFIER_EGAL_ENTIER(compter_dans(traites, ""), 1);   /* a.eml seul : témoins retirés */
+    VERIFIER_EGAL_ENTIER(compter_dans(b.dossier, ".tmp"), 0);
+    /* Le dépôt par défaut et un voisin dans le dossier de données restent permis. */
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, b.depot), SM_OK);
+    char *voisin = pf_joindre(b.dossier, "depot outlook");
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, voisin), SM_OK);
+    char *traites_bis = pf_joindre(b.dossier, "traites bis");
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, traites_bis), SM_OK);
+    VERIFIER_EGAL_ENTIER(compter_dans(traites, ""), 1);
+    free(traites_bis);
+    free(voisin);
+    free(sous);
+    free(traites);
+    banc_fermer(&b);
+}
+
 static void test_passe_reessai_progressif(void)
 {
     Banc b;
@@ -658,6 +698,7 @@ void suite_surveillance(void)
     LANCER(test_surveiller_avec_attente);
     LANCER(test_surveiller_avant_passe);
     LANCER(test_passe_depot_regle);
+    LANCER(test_depot_dossier_supmail_refuse);
     LANCER(test_passe_limite_debit);
     LANCER(test_passe_limite_debit_defaut);
     LANCER(test_passe_sans_limite_debit);

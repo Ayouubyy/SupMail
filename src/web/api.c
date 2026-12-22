@@ -6,6 +6,7 @@
 #include "agents/garde_fou.h"
 #include "agents/regles.h"
 #include "intake/reglages.h"
+#include "intake/traitement.h"
 #include "util/arene.h"
 #include "util/erreurs.h"
 #include "util/journal.h"
@@ -34,6 +35,7 @@ void api_contexte_defaut(ContexteApi *c, Stockage *s)
 {
     c->stockage = s;
     c->maintenant = 0;
+    c->dossier_donnees = NULL;
 }
 
 void api_date_iso(int64_t utc, char sortie[26])
@@ -1415,6 +1417,12 @@ static const char *lire_reglage(Requete *q, const cJSON *x, const Reglages *avan
         if (!cJSON_IsString(x) || x->valuestring == NULL || !reglages_chemin_valide(x->valuestring, modele))
             return modele ? "chemin absolu d'un fichier .gguf attendu (260 caract\xC3\xA8res au plus)"
                           : "chemin absolu attendu (260 caract\xC3\xA8res au plus, sans caract\xC3\xA8re de contr\xC3\xB4le)";
+        /* Le démarrage de « surveiller » refuse aussi (intake_verifier_depot) ; ici, seul un refus
+         * certain compte : un témoin qui n'a pas pu être écrit n'empêche pas d'enregistrer. */
+        if (!modele && q->ctx->dossier_donnees != NULL
+            && intake_depot_hors_supmail(q->ctx->dossier_donnees, x->valuestring) == SM_ERR_ARGUMENT)
+            return "dossier de SupMail refus\xC3\xA9 (donn\xC3\xA9" "es, traites, quarantaine ou journal) : ses fichiers "
+                   "y seraient relus et supprim\xC3\xA9s";
         *valeur = arene_strdup(q->a, x->valuestring);
         *change = actuel == NULL || strcmp(actuel, x->valuestring) != 0;
         return *valeur != NULL ? NULL : "m\xC3\xA9moire insuffisante";

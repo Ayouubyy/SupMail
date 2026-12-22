@@ -1232,6 +1232,29 @@ static void test_cli_surveiller_depot_regle(void)
     VERIFIER_EGAL_ENTIER(r.code, 1);
     VERIFIER(strncmp(r.erreurs, "Erreur : dossier de d\xC3\xA9p\xC3\xB4t", 24) == 0);
     liberer(&r);
+
+    /* Revue p5-serveur : traites/ comme dépôt est refusé avant toute passe (la copie gardée y
+     * serait prise pour un doublon et supprimée). */
+    char *traites = pf_joindre(d, "traites");
+    char *garde = pf_joindre(traites, "a.eml");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(traites), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(garde, "Subject: a\r\n\r\nx\r\n", 17), SM_OK);
+    s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "dossier_depot", traites), SM_OK);
+    stockage_fermer(s);
+    appels = 0;
+    cli_definir_crochet(arreter_tout_de_suite, &appels);
+    const char *argv_c[] = { "supmail", "--donnees", d, "surveiller", "--sans-web", "--conserver" };
+    r = lancer(6, argv_c);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER_EGAL_ENTIER(appels, 0);
+    VERIFIER(strstr(r.erreurs, "dossier de SupMail") != NULL);
+    VERIFIER(pf_existe(garde));
+    liberer(&r);
+    free(garde);
+    free(traites);
     free(fichier);
     free(bd);
     free(depot);

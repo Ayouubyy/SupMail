@@ -3,6 +3,7 @@
 #include "outils_test.h"
 #include "agents/categories.h"
 #include "agents/echeances.h"
+#include "intake/traitement.h"
 #include "storage/stockage.h"
 #include "util/arene.h"
 #include "util/chaine.h"
@@ -1404,6 +1405,41 @@ static void test_api_reglages(void)
     banc_fermer(&b);
 }
 
+/* Revue p5-serveur : dossier_depot ne peut pas être un dossier de SupMail (données, traites,
+ * quarantaine, journal) quand l'API connaît le dossier de données. */
+static void test_api_reglages_depot_supmail(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_depot_supmail");
+    char *donnees = mt_dossier_temp_absolu("api_depot_supmail_donnees");
+    VERIFIER_EGAL_ENTIER(intake_preparer_dossiers(donnees), SM_OK);
+    b.ctx.dossier_donnees = donnees;
+    static const char *const INTERDITS[] = { "", "traites", "quarantaine", "journal", "traites/x" };
+    for (size_t i = 0; i < sizeof INTERDITS / sizeof INTERDITS[0]; i++) {
+        char *d = pf_joindre(donnees, INTERDITS[i]);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "dossier_depot", d);
+        char *corps = cJSON_PrintUnformatted(o);
+        verifier_champ(&b, "POST", "/api/reglages", corps, "dossier_depot");
+        free(corps);
+        cJSON_Delete(o);
+        free(d);
+    }
+    char *permis = pf_joindre(donnees, "depot outlook");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "dossier_depot", permis);
+    char *corps = cJSON_PrintUnformatted(o);
+    Reponse r = appeler(&b, "POST", "/api/reglages", corps);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_TEXTE(texte(champ(r.json, "reglages"), "dossier_depot"), permis);
+    liberer(&r);
+    free(corps);
+    cJSON_Delete(o);
+    free(permis);
+    free(donnees);
+    banc_fermer(&b);
+}
+
 /* GET /api/alertes : journal des alertes, 50 par page, le plus récent d'abord. */
 static void test_api_alertes(void)
 {
@@ -1561,6 +1597,7 @@ void suite_api(void)
     LANCER(test_api_tableau_propositions);
     LANCER(test_api_regles);
     LANCER(test_api_reglages);
+    LANCER(test_api_reglages_depot_supmail);
     LANCER(test_api_alertes);
     LANCER(test_api_hasard_phase5);
 }

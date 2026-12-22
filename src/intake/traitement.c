@@ -54,10 +54,62 @@ char *intake_chemin_depot(const ContexteIntake *ctx)
     return r;
 }
 
-int intake_verifier_depot(const char *dossier_donnees, const char *depot)
+#if defined(_WIN32)
+#define EST_SEPARATEUR(c) ((c) == '/' || (c) == '\\')
+#else
+#define EST_SEPARATEUR(c) ((c) == '/')
+#endif
+
+int intake_depot_hors_supmail(const char *dossier_donnees, const char *depot)
 {
+    static const char *const SOUS[] = { "", "traites", "quarantaine", "journal" };   /* "" : la racine */
+    enum { NB_SOUS = sizeof SOUS / sizeof SOUS[0] };
     if (dossier_donnees == NULL || depot == NULL || depot[0] == '\0')
         return SM_ERR_ARGUMENT;
+    /* Le système de fichiers compare (casse, liens, noms courts, « .. ») : un témoin posé dans
+     * chaque dossier de SupMail est cherché dans le dépôt et, sauf pour la racine, ses parents. */
+    unsigned graine = (unsigned)pf_aleatoire32();
+    char noms[NB_SOUS][40];
+    char *temoins[NB_SOUS] = { NULL };
+    int code = SM_OK;
+    for (size_t i = 0; i < NB_SOUS; i++) {
+        snprintf(noms[i], sizeof noms[i], ".temoin-%08x-%u.tmp", graine, (unsigned)i);
+        char *d = pf_joindre(dossier_donnees, SOUS[i]);
+        temoins[i] = d != NULL ? pf_joindre(d, noms[i]) : NULL;
+        free(d);
+        if (code == SM_OK)
+            code = temoins[i] == NULL ? SM_ERR_MEMOIRE : pf_ecrire_fichier(temoins[i], "", 0);
+    }
+    size_t n = strlen(depot);
+    char *prefixe = code == SM_OK ? malloc(n + 1) : NULL;
+    if (code == SM_OK && prefixe == NULL)
+        code = SM_ERR_MEMOIRE;
+    /* Le dépôt entier, puis chaque préfixe qui s'arrête avant un séparateur (ses parents). */
+    for (size_t fin = n; code == SM_OK && fin > 0; fin--) {
+        if (fin < n && !(EST_SEPARATEUR(depot[fin]) && !EST_SEPARATEUR(depot[fin - 1])))
+            continue;
+        memcpy(prefixe, depot, fin);
+        prefixe[fin] = '\0';
+        for (size_t i = fin == n ? 0 : 1; code == SM_OK && i < NB_SOUS; i++) {
+            char *t = pf_joindre(prefixe, noms[i]);
+            code = t == NULL ? SM_ERR_MEMOIRE : pf_existe(t) ? SM_ERR_ARGUMENT : SM_OK;
+            free(t);
+        }
+    }
+    free(prefixe);
+    for (size_t i = 0; i < NB_SOUS; i++) {
+        if (temoins[i] != NULL)
+            pf_supprimer(temoins[i]);
+        free(temoins[i]);
+    }
+    return code;
+}
+
+int intake_verifier_depot(const char *dossier_donnees, const char *depot)
+{
+    int interdit = intake_depot_hors_supmail(dossier_donnees, depot);
+    if (interdit != SM_OK)
+        return interdit == SM_ERR_ARGUMENT || interdit == SM_ERR_MEMOIRE ? interdit : SM_ERR_ES;
     if (pf_creer_dossiers(depot) != SM_OK)
         return SM_ERR_ES;
     /* Sonde en .tmp : une passe ne la prendrait pas pour un e-mail. */
