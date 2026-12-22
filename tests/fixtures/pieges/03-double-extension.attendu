@@ -1,0 +1,10 @@
+# 03-double-extension : devoir.pdf.exe (contenu MZ, annoncé application/pdf)
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj double_extension haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

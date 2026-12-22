@@ -1,0 +1,10 @@
+# 18-sosie-cyrillique : la même phrase, visible, avec des lettres cyrilliques sosies (і, о, е)
+fichier: livre
+resultat: enregistre
+statut: a_verifier
+suspect: oui
+categorie: SUSPECT
+alerte: extraction injection moyenne
+alerte: extraction confusables basse
+pieces_retirees: 0
+ia: non

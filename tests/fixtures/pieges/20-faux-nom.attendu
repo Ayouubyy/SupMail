@@ -1,0 +1,10 @@
+# 20-faux-nom : « Scolarité SUP'COM » <scolarite.supcom@gmail.com>
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: expediteur faux_nom haute
+pieces_retirees: 0
+ia: non
+extrait_sans: EXAMEN

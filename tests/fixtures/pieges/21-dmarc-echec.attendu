@@ -1,0 +1,10 @@
+# 21-dmarc-echec : scolarite@supcom.tn avec spf=fail, dkim=fail, dmarc=fail, compauth=fail
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: expediteur dmarc_echec haute
+pieces_retirees: 0
+ia: non
+extrait_sans: EXAMEN

@@ -1,0 +1,10 @@
+# 22-25-pieces : 25 images jointes (la porte en permet 20)
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: non
+categorie: CLUB
+alerte: porte trop_de_pj haute
+pieces_retirees: 0
+ia: non
+extrait_sans: EXAMEN

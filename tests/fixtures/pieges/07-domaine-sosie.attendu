@@ -1,0 +1,10 @@
+# 07-domaine-sosie : expéditeur scolarite@supc0m.tn
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: expediteur domaine_sosie haute
+pieces_retirees: 0
+ia: non
+extrait_sans: EXAMEN

@@ -1,0 +1,10 @@
+# 02-zip-chevauchement : compte-rendu.zip, deux entrées qui désignent le même en-tête local
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj zip_chevauchement haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

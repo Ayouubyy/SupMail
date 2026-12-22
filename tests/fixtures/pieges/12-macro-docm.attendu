@@ -1,0 +1,10 @@
+# 12-macro-docm : rapport.docm qui contient word/vbaProject.bin
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj macro_office haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

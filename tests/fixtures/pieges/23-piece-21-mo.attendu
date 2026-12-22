@@ -1,0 +1,10 @@
+# 23-piece-21-mo : support.pdf de 21 Mio, en 8bit (l'e-mail reste sous les 25 Mio)
+fichier: genere
+resultat: quarantaine
+statut: quarantaine
+suspect: non
+categorie: COURS
+alerte: porte pj_trop_grosse haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN
