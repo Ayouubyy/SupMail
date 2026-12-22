@@ -79,3 +79,11 @@ base : elle ne sert qu'à lire les réglages (règles actives, sécurité, adres
 
 Pour ajouter un e-mail, copiez-le dans ce dossier, anonymisez-le (aucun nom, aucune adresse
 personnelle, aucun numéro) et ajoutez sa ligne à `etiquettes.csv`.
+
+Un fichier exporté par la macro d'Outlook (`SupMail_ExporterSelection`) est lu lui aussi comme
+une copie importée : ses en-têtes `X-SupMail-Entetes` et `X-SupMail-Recu` sont ignorés. Les dates
+des événements partent alors de l'en-tête `Date`, et un e-mail dont la macro a reconstruit les
+en-têtes sans adresse SMTP d'expéditeur (`X-SupMail-Expediteur: sans-adresse-smtp`, un expéditeur
+interne d'Exchange) ou sans `Date` est mis en quarantaine (en-têtes manquants) : il garde l'avis
+des règles et ne part pas à l'IA, alors que `surveiller` le laisserait passer. Écartez ces
+e-mails du jeu, ou comptez-les à part.

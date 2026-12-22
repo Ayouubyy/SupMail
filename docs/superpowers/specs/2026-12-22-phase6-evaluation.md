@@ -41,6 +41,14 @@ de sécurité de la base, et la date de réception de l'intake (`intake_date_rec
 pour cela). Rien n'est enregistré. Un fichier trop gros ou que l'analyse MIME refuse est compté
 SUSPECT, comme l'intake le met en quarantaine.
 
+Un fichier de la macro d'Outlook est donc évalué comme un import, pas comme `surveiller` le
+lirait dans `depot/` : `X-SupMail-Entetes` et `X-SupMail-Recu` sont ignorés, les dates partent
+de `Date`, et un e-mail aux en-têtes reconstruits sans adresse SMTP d'expéditeur
+(`X-SupMail-Expediteur: sans-adresse-smtp`) ou sans `Date` reçoit l'alerte haute
+`entetes_manquants` : quarantaine, avis des règles, pas d'IA. Choix gardé : un dossier de jeu
+vient de n'importe où, ses en-têtes `X-SupMail-*` ne sont pas crus. `tests/evaluation/LISEZMOI.md`
+conseille d'écarter ces e-mails du jeu ou de les compter à part.
+
 | Mode | Crochets | Ce qui est mesuré |
 |---|---|---|
 | Règles seules | `agents_ia_creer(..., sans_ia = 1)` : agents a, d, e, `.ics` et dates à règles | catégorie, dates, temps |
@@ -125,10 +133,12 @@ Les règles dépassent l'objectif de 65 % : elles n'ont pas été modifiées. Ce
 (les e-mails ont été écrits en connaissant les règles) ; il faudra le refaire sur les vrais
 e-mails.
 
-`supmail mesurer --sans-ia` : 0,4 à 0,7 ms en moyenne et moins de 2 ms au maximum sur
-`tests/evaluation`, `tests/fixtures` et les pièges de `tests/fixtures/pieges` ; pic de mémoire
-de `supmail` : environ 9 Mio. Les modes avec IA n'ont pas été mesurés ici (pas de modèle sur la
-machine de développement).
+`supmail mesurer --sans-ia` : 0,4 à 0,7 ms en moyenne et 1,6 à 3,8 ms au maximum sur
+`tests/evaluation`, `tests/fixtures` et les pièges de `tests/fixtures/pieges`, machine au repos ;
+pic de mémoire de `supmail` : environ 9 Mio. Sur la même machine chargée (d'autres compilations
+en parallèle), jusqu'à 25 ms en moyenne et 0,3 s au maximum : encore sous 0,5 s, mais les chiffres
+du rapport se prennent machine au repos. Les modes avec IA n'ont pas été mesurés ici (pas de
+modèle sur la machine de développement).
 
 ## 6. Tests
 

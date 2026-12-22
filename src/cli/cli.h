@@ -27,7 +27,7 @@
  *   mesurer [--sans-ia] <dossier>
  *                              temps par e-mail et pic de mémoire sur les .eml du dossier
  *
- * Port :1024 à 65535, ou 0 (port libre choisi par le système, l'adresse est affichée). Les ports
+ * Port : 1024 à 65535, ou 0 (port libre choisi par le système, l'adresse est affichée). Les ports
  * privilégiés (dont 80) sont refusés avant tout (code 2). Un port déjà pris, ou refusé par
  * serveur_demarrer, donne un message en français (code 1). Ctrl+C arrête proprement : le serveur
  * est fermé, la base et le verrou rendus.
