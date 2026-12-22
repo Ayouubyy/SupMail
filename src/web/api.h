@@ -38,6 +38,42 @@
  *   POST /api/email/<id>/ignorer    → {"ok":true,"email":EmailResume}
  *   POST /api/evenement/<id>/supprimer → {"ok":true}
  *   POST /api/visite                → {"ok":true,"derniere_visite":"…"}
+ *
+ * Phase 5 (champs ajoutés seulement ; une erreur de champ répond 400 {"erreur","champ"}, un
+ * doublon 409) :
+ *   Regle      = {"id","champ":"expediteur|domaine|mot_cle","valeur","categorie"|null,
+ *                 "origine":"defaut|manuelle|apprise","utilisations","active"} ; categorie null :
+ *                 domaine de l'école sans catégorie
+ *   GET  /api/evenements?debut=AAAA-MM-JJ&fin=AAAA-MM-JJ  {"evenements":[…]} : ceux qui
+ *        chevauchent [debut, fin) en jours de Tunis, annulés et retenus compris ; 62 jours au plus
+ *   POST /api/evenement/<id>        {"titre"?,"debut"?,"fin"?:ISO|null,"journee"?,"lieu"?:texte|null}
+ *        → {"ok":true,"evenement":…} ; dates garde_fou_date_iso à un an au plus de maintenant (une
+ *        date seule pour debut : journée entière ; pour fin : ce jour compris), fin après debut,
+ *        textes de 160 points de code au plus sans contrôle ni invisible (lieu vide : sans lieu) ;
+ *        source devient "utilisateur", priorité recalculée ; une mise à jour de l'invitation
+ *        ne remplace plus la correction
+ *   GET  /api/calendrier.ics        text/calendar, pièce jointe supmail.ics (export_ics.h)
+ *   GET  /api/resume?jour=AAAA-MM-JJ  {"jour","total","nouveautes":{11 noms},"echeances":[…]} :
+ *        e-mails reçus ce jour-là (Tunis, défaut : aujourd'hui) ; examens et devoirs actifs des
+ *        7 jours qui commencent ce jour-là, par priorité (vue à maintenant si c'est aujourd'hui,
+ *        sinon à minuit) puis début
+ *   GET  /api/tableau               + "regles_proposees":[Regle+"corrections"], "resume"
+ *   GET  /api/regles                {"regles":[…]} (sans les propositions)
+ *   POST /api/regles                {"champ","valeur","categorie"} → {"ok":true,"regle"} ; origine
+ *        manuelle ; valeur : adresse ou domaine (mis en minuscules), mot-clé de 2 à 64 points de
+ *        code (12 mots, 128 octets au plus : sinon le classificateur l'ignorerait) ; catégorie :
+ *        un nom de /api/categories sauf SUSPECT (R9), null pour un domaine seulement
+ *   POST /api/regle/<id>            {"valeur"?,"categorie"?,"active"?} → {"ok":true,"regle"}
+ *   POST /api/regle/<id>/supprimer  → {"ok":true}
+ *   POST /api/regle/<id>/activer    → {"ok":true,"regle"} (proposition acceptée)
+ *   POST /api/regle/<id>/refuser    → {"ok":true} ; 409 si ce n'est pas une proposition
+ *   GET  /api/reglages              {"reglages":{…},"limites":{clé:{"min","max"}},
+ *                                    "redemarrage_requis":["dossier_depot"]} (intake/reglages.h)
+ *   POST /api/reglages              sous-ensemble des clés → {"ok":true,"reglages","redemarrage_requis"}
+ *        (clés changées parmi celles lues au démarrage) ; tout est validé avant d'écrire (une
+ *        transaction) ; une ligne « réglage modifié : <clé> » au journal par clé changée
+ *   GET  /api/alertes?page=N        {"page","pages","total","alertes":[Alerte+"id","email_id"|null,
+ *                                    "objet"|null,"date"]} ; 50 par page, la plus récente d'abord
  * categorie, confirmer et ignorer passent le statut à "traite", SAUF pour un e-mail en
  * quarantaine : il reste "quarantaine" (le tableau de bord ne sort rien de quarantaine) ; la
  * catégorie change quand même, ignorer pose quand même "ignore". L'interface ne doit donc pas
@@ -61,6 +97,11 @@
 #define API_LISTE_MAX        50            /* « à vérifier » et « quarantaine » du tableau */
 #define API_HORIZON_A_FAIRE  (7 * 86400)   /* secondes */
 #define API_DECALAGE_TUNIS   3600          /* Africa/Tunis : UTC+1, sans heure d'été */
+#define API_PLAGE_JOURS_MAX  62            /* GET /api/evenements */
+#define API_JOURS_ECHEANCES  7             /* échéances du résumé du jour */
+#define API_TEXTE_POINTS_MAX 160           /* titre et lieu d'un événement, en points de code */
+#define API_REGLE_POINTS_MIN 2             /* mot-clé d'une règle */
+#define API_REGLE_POINTS_MAX 64
 
 typedef struct {
     Stockage *stockage;

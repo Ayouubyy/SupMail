@@ -732,7 +732,8 @@ static void test_api_evenement_supprimer(void)
 
     verifier_erreur(&b, "POST", "/api/evenement/999/supprimer", NULL, 404);
     verifier_erreur(&b, "POST", "/api/evenement/abc/supprimer", NULL, 400);
-    verifier_erreur(&b, "POST", "/api/evenement/1", NULL, 404);
+    /* Phase 5 : POST /api/evenement/<id> modifie l'événement ; sans corps : 400. */
+    verifier_erreur(&b, "POST", "/api/evenement/1", NULL, 400);
     verifier_erreur(&b, "POST", "/api/evenement/1/annuler", NULL, 404);
     verifier_erreur(&b, "GET", "/api/evenement/1/supprimer", NULL, 405);
     banc_fermer(&b);
@@ -867,6 +868,600 @@ static void test_api_erreurs(void)
     banc_fermer(&b);
 }
 
+/* ---- Phase 5 ---- */
+
+/* Erreur 400 avec le champ en cause. */
+static void verifier_champ(BancApi *b, const char *methode, const char *chemin, const char *corps,
+                           const char *champ_attendu)
+{
+    Reponse r = appeler(b, methode, chemin, corps);
+    if (r.statut != 400 || strcmp(texte(r.json, "champ"), champ_attendu) != 0)
+        printf("    %s %s %s -> %d %s\n", methode, chemin, corps != NULL ? corps : "", r.statut, r.texte);
+    VERIFIER_EGAL_ENTIER(r.statut, 400);
+    VERIFIER_EGAL_TEXTE(texte(r.json, "champ"), champ_attendu);
+    VERIFIER(texte(r.json, "erreur")[0] != '\0');
+    liberer(&r);
+}
+
+/* Minuit à Tunis du jour (année, mois, jour). */
+static int64_t minuit_tunis(int annee, int mois, int jour)
+{
+    return temps_jours_depuis_epoque(annee, mois, jour) * JOUR - 3600;
+}
+
+/* GET /api/evenements : chevauchement de [debut, fin) en jours de Tunis, annulés et retenus
+ * compris ; plage de 62 jours au plus. */
+static void test_api_evenements_plage(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_evenements_plage");
+    int64_t d3 = minuit_tunis(2026, 12, 3);
+    EnregistrementEvenement evts[4] = {
+        evt("a", "DS", EVT_EXAMEN, d3 + 9 * 3600, 7200),
+        evt("veille", "Veille", EVT_AUTRE, d3 - 3600, 3600),            /* finit à minuit : hors plage */
+        evt("chevauche", "Nuit", EVT_AUTRE, d3 - 3600, 7200),
+        evt("apres", "Apr\xC3\xA8s", EVT_DEVOIR, minuit_tunis(2026, 12, 10), 0),
+    };
+    Courriel c = { "a@x", "traite", CAT_EXAMEN, 0.9f, b.t0, 0, NULL, NULL, NULL, 0, evts, 4, NULL, NULL, 0 };
+    int64_t id = ajouter(&b, &c);
+    VERIFIER_EGAL_ENTIER(stockage_supprimer_evenement(b.s, id_evenement(&b, id, "a")), SM_OK);
+    Reponse r = appeler(&b, "GET", "/api/evenements?debut=2026-12-03&fin=2026-12-10", NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    const cJSON *l = champ(r.json, "evenements");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(l), 2);
+    if (cJSON_GetArraySize(l) == 2) {
+        VERIFIER_EGAL_TEXTE(texte(cJSON_GetArrayItem(l, 0), "titre"), "Nuit");
+        const cJSON *ds = cJSON_GetArrayItem(l, 1);
+        VERIFIER_EGAL_TEXTE(texte(ds, "titre"), "DS");
+        VERIFIER(vrai(ds, "annule"));
+        VERIFIER(faux(ds, "retenu"));
+        VERIFIER_EGAL_TEXTE(texte(ds, "debut"), "2026-12-03T09:00:00+01:00");
+        VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(ds), 12);   /* les champs du contrat, rien de plus */
+    }
+    liberer(&r);
+    r = appeler(&b, "GET", "/api/evenements?debut=2026-12-10&fin=2026-12-11", NULL);
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(champ(r.json, "evenements")), 1);
+    liberer(&r);
+    r = appeler(&b, "GET", "/api/evenements?debut=2026-12-01&fin=2027-02-01", NULL);   /* 62 jours */
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    liberer(&r);
+    verifier_champ(&b, "GET", "/api/evenements?debut=2026-12-01&fin=2027-02-02", NULL, "fin");
+    verifier_champ(&b, "GET", "/api/evenements?debut=2026-12-03&fin=2026-12-03", NULL, "fin");
+    verifier_champ(&b, "GET", "/api/evenements?debut=2026-12-04&fin=2026-12-03", NULL, "fin");
+    verifier_champ(&b, "GET", "/api/evenements?fin=2026-12-03", NULL, "debut");
+    verifier_champ(&b, "GET", "/api/evenements?debut=2026-12-03", NULL, "fin");
+    verifier_champ(&b, "GET", "/api/evenements?debut=2026-02-30&fin=2026-03-03", NULL, "debut");
+    verifier_champ(&b, "GET", "/api/evenements?debut=03/12/2026&fin=2026-12-10", NULL, "debut");
+    verifier_champ(&b, "GET", "/api/evenements?debut=2026-12-03&fin=%FF", NULL, "fin");
+    verifier_erreur(&b, "POST", "/api/evenements?debut=2026-12-03&fin=2026-12-10", NULL, 405);
+    banc_fermer(&b);
+}
+
+/* POST /api/evenement/<id> : modification partielle validée ; source « utilisateur », priorité
+ * recalculée ; une mise à jour ultérieure de l'invitation ne la remplace pas. */
+static void test_api_evenement_modifier(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_evenement_modifier");
+    EnregistrementEvenement evts[1] = { evt("ds", "DS Signal", EVT_EXAMEN, b.t0 + 20 * JOUR, 7200) };
+    evts[0].lieu = "Amphi A";
+    Courriel c = { "a@x", "traite", CAT_EXAMEN, 0.9f, b.t0, 0, NULL, NULL, NULL, 0, evts, 1, NULL, NULL, 0 };
+    int64_t id = ajouter(&b, &c);
+    int64_t id_evt = id_evenement(&b, id, "ds");
+    char chemin[64];
+    snprintf(chemin, sizeof chemin, "/api/evenement/%lld", (long long)id_evt);
+
+    Reponse r = appeler(&b, "POST", chemin, "{\"titre\":\"DS de traitement du signal\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(vrai(r.json, "ok"));
+    const cJSON *e = champ(r.json, "evenement");
+    VERIFIER_EGAL_TEXTE(texte(e, "titre"), "DS de traitement du signal");
+    VERIFIER_EGAL_TEXTE(texte(e, "lieu"), "Amphi A");
+    VERIFIER_EGAL_TEXTE(texte(e, "source"), "utilisateur");
+    VERIFIER_EGAL_TEXTE(texte(e, "priorite"), "basse");   /* dans 20 jours */
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(e), 12);
+    liberer(&r);
+
+    r = appeler(&b, "POST", chemin, "{\"debut\":\"2026-12-04T10:00:00+01:00\",\"fin\":\"2026-12-04T12:00\","
+                                    "\"lieu\":null}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    e = champ(r.json, "evenement");
+    VERIFIER_EGAL_TEXTE(texte(e, "debut"), "2026-12-04T10:00:00+01:00");
+    VERIFIER_EGAL_TEXTE(texte(e, "fin"), "2026-12-04T12:00:00+01:00");
+    VERIFIER(est_null(e, "lieu"));
+    VERIFIER(faux(e, "journee"));
+    VERIFIER_EGAL_TEXTE(texte(e, "priorite"), "haute");   /* recalculée : demain */
+    liberer(&r);
+
+    /* Journée entière : minuit à Tunis ; fin null : sans fin. */
+    r = appeler(&b, "POST", chemin, "{\"debut\":\"2026-12-05\",\"fin\":null,\"journee\":true}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    e = champ(r.json, "evenement");
+    VERIFIER(vrai(e, "journee"));
+    VERIFIER_EGAL_TEXTE(texte(e, "debut"), "2026-12-05T00:00:00+01:00");
+    VERIFIER(est_null(e, "fin"));
+    liberer(&r);
+
+    /* La mise à jour de l'invitation (même UID, même expéditeur) ne remplace pas la correction. */
+    EnregistrementEvenement maj[1] = { evt("ds", "DS (report)", EVT_EXAMEN, b.t0 + 30 * JOUR, 7200) };
+    maj[0].sequence = 3;
+    Courriel c2 = { "b@x", "traite", CAT_EXAMEN, 0.9f, b.t0, 0, NULL, NULL, NULL, 0, maj, 1, NULL, NULL, 0 };
+    int64_t id2 = ajouter(&b, &c2);
+    snprintf(chemin, sizeof chemin, "/api/email/%lld", (long long)id2);
+    r = appeler(&b, "GET", chemin, NULL);
+    VERIFIER(vrai(cJSON_GetArrayItem(champ(r.json, "evenements"), 0), "annule"));
+    liberer(&r);
+    snprintf(chemin, sizeof chemin, "/api/evenement/%lld", (long long)id_evt);
+
+    /* Erreurs : 400 avec le champ. */
+    char long_titre[400];
+    strcpy(long_titre, "{\"titre\":\"");
+    for (int i = 0; i < 161; i++)
+        strcat(long_titre, "\xC3\xA9");
+    strcat(long_titre, "\"}");
+    verifier_champ(&b, "POST", chemin, long_titre, "titre");
+    verifier_champ(&b, "POST", chemin, "{\"titre\":\"\"}", "titre");
+    verifier_champ(&b, "POST", chemin, "{\"titre\":\"a\\u0007b\"}", "titre");
+    verifier_champ(&b, "POST", chemin, "{\"titre\":\"a\\nb\"}", "titre");
+    verifier_champ(&b, "POST", chemin, "{\"titre\":12}", "titre");
+    verifier_champ(&b, "POST", chemin, "{\"titre\":null}", "titre");
+    verifier_champ(&b, "POST", chemin, "{\"lieu\":\"\\u202Eexe\"}", "lieu");
+    verifier_champ(&b, "POST", chemin, "{\"lieu\":3}", "lieu");
+    verifier_champ(&b, "POST", chemin, "{\"debut\":\"2026-02-30T10:00\"}", "debut");
+    verifier_champ(&b, "POST", chemin, "{\"debut\":\"demain\"}", "debut");
+    verifier_champ(&b, "POST", chemin, "{\"debut\":null}", "debut");
+    verifier_champ(&b, "POST", chemin, "{\"debut\":\"2028-01-10T10:00\"}", "debut");   /* plus d'un an */
+    verifier_champ(&b, "POST", chemin, "{\"debut\":\"2024-12-01T10:00\"}", "debut");
+    verifier_champ(&b, "POST", chemin, "{\"debut\":\"2026-12-10T10:00\",\"fin\":\"2026-12-10T09:00\"}", "fin");
+    verifier_champ(&b, "POST", chemin, "{\"debut\":\"2026-12-10T10:00\",\"fin\":\"2026-12-10T10:00\"}", "fin");
+    verifier_champ(&b, "POST", chemin, "{\"fin\":\"2028-01-10T10:00\"}", "fin");
+    verifier_champ(&b, "POST", chemin, "{\"journee\":1}", "journee");
+    verifier_champ(&b, "POST", chemin, "{\"type\":\"examen\"}", "type");   /* champ inconnu */
+    verifier_erreur(&b, "POST", chemin, "[1]", 400);
+    verifier_erreur(&b, "POST", chemin, "{\"titre\":\"x\"} x", 400);
+    verifier_erreur(&b, "POST", "/api/evenement/999", "{\"titre\":\"x\"}", 404);
+    verifier_erreur(&b, "POST", "/api/evenement/0", "{\"titre\":\"x\"}", 400);
+    verifier_erreur(&b, "GET", chemin, NULL, 405);
+    /* Rien n'a changé depuis la dernière modification réussie. */
+    FicheEvenement *f = NULL;
+    Arene *a = arene_creer(0);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_evenement(b.s, id_evt, a, &f), SM_OK);
+    if (f != NULL) {
+        VERIFIER_EGAL_TEXTE(f->titre, "DS de traitement du signal");
+        VERIFIER_EGAL_ENTIER(f->journee, 1);
+    }
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
+/* GET /api/calendrier.ics : text/calendar en pièce jointe, événements actifs seulement. */
+static void test_api_calendrier_ics(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_calendrier");
+    EnregistrementEvenement evts[2] = { evt("ds", "DS Signal", EVT_EXAMEN, b.t0 + JOUR, 7200),
+                                        evt("vieux", "Annul\xC3\xA9", EVT_AUTRE, b.t0 + JOUR, 0) };
+    Courriel c = { "a@x", "traite", CAT_EXAMEN, 0.9f, b.t0, 0, NULL, NULL, NULL, 0, evts, 2, NULL, NULL, 0 };
+    int64_t id = ajouter(&b, &c);
+    int64_t id_ds = id_evenement(&b, id, "ds"), id_vieux = id_evenement(&b, id, "vieux");
+    VERIFIER_EGAL_ENTIER(stockage_supprimer_evenement(b.s, id_vieux), SM_OK);
+    Reponse r = appeler(&b, "GET", "/api/calendrier.ics", NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(r.entetes.type != NULL && strcmp(r.entetes.type, "text/calendar; charset=utf-8") == 0);
+    VERIFIER(r.entetes.fichier != NULL && strcmp(r.entetes.fichier, "supmail.ics") == 0);
+    VERIFIER(strncmp(r.texte, "BEGIN:VCALENDAR\r\n", 17) == 0);
+    char uid[64];
+    snprintf(uid, sizeof uid, "\r\nUID:%lld@supmail.local\r\n", (long long)id_ds);
+    VERIFIER(strstr(r.texte, uid) != NULL);
+    snprintf(uid, sizeof uid, "\r\nUID:%lld@supmail.local\r\n", (long long)id_vieux);
+    VERIFIER(strstr(r.texte, uid) == NULL);
+    VERIFIER(strstr(r.texte, "TRIGGER:-P1D") != NULL);
+    liberer(&r);
+    verifier_erreur(&b, "POST", "/api/calendrier.ics", NULL, 405);
+    banc_fermer(&b);
+}
+
+/* GET /api/resume : e-mails reçus ce jour-là (Tunis) par catégorie, échéances des 7 jours. */
+static void test_api_resume(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_resume");
+    int64_t d3 = minuit_tunis(2026, 12, 3);
+    EnregistrementEvenement evts[4] = {
+        evt("tp", "Rendu TP", EVT_DEVOIR, d3 + 5 * JOUR, 0),
+        evt("ds", "DS", EVT_EXAMEN, d3 + 2 * JOUR, 7200),
+        evt("loin", "Final", EVT_EXAMEN, d3 + 7 * JOUR, 7200),          /* hors des 7 jours */
+        evt("atelier", "Atelier", EVT_ATELIER, d3 + JOUR, 3600),       /* ni examen ni devoir */
+    };
+    Courriel c1 = { "a@x", "traite", CAT_COURS, 0.9f, d3 + 60, 0, NULL, NULL, NULL, 0, evts, 4, NULL, NULL, 0 };
+    Courriel c2 = { "b@x", "traite", CAT_COURS, 0.9f, d3 + JOUR - 1, 0, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, 0 };
+    Courriel c3 = { "c@x", "traite", CAT_CLUB, 0.9f, d3 - 1, 0, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, 0 };
+    Courriel c4 = { "d@x", "traite", -1, 0, d3 + 3600, 0, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, 0 };
+    ajouter(&b, &c1);
+    ajouter(&b, &c2);
+    ajouter(&b, &c3);
+    ajouter(&b, &c4);
+    Reponse r = appeler(&b, "GET", "/api/resume?jour=2026-12-03", NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_TEXTE(texte(r.json, "jour"), "2026-12-03");
+    VERIFIER(nombre(r.json, "total") == 3);
+    const cJSON *n = champ(r.json, "nouveautes");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(n), 11);
+    VERIFIER(nombre(n, "COURS") == 2);
+    VERIFIER(nombre(n, "CLUB") == 0);
+    VERIFIER(nombre(n, "INCONNU") == 1);
+    const cJSON *e = champ(r.json, "echeances");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(e), 2);
+    if (cJSON_GetArraySize(e) == 2) {
+        VERIFIER_EGAL_TEXTE(texte(cJSON_GetArrayItem(e, 0), "titre"), "DS");         /* haute */
+        VERIFIER_EGAL_TEXTE(texte(cJSON_GetArrayItem(e, 1), "titre"), "Rendu TP");   /* normale */
+    }
+    liberer(&r);
+    /* Sans jour : aujourd'hui à Tunis (t0 = 2026-12-03 09:00 à Tunis). */
+    r = appeler(&b, "GET", "/api/resume", NULL);
+    VERIFIER_EGAL_TEXTE(texte(r.json, "jour"), "2026-12-03");
+    VERIFIER(nombre(r.json, "total") == 3);
+    liberer(&r);
+    r = appeler(&b, "GET", "/api/resume?jour=2026-12-02", NULL);
+    VERIFIER(nombre(r.json, "total") == 1);
+    VERIFIER(nombre(champ(r.json, "nouveautes"), "CLUB") == 1);
+    liberer(&r);
+    verifier_champ(&b, "GET", "/api/resume?jour=2026-13-01", NULL, "jour");
+    verifier_champ(&b, "GET", "/api/resume?jour=hier", NULL, "jour");
+    verifier_erreur(&b, "POST", "/api/resume", NULL, 405);
+    banc_fermer(&b);
+}
+
+/* F16 par l'API : trois corrections identiques font une proposition dans le tableau ; refusée,
+ * elle n'y revient pas ; le tableau porte aussi le résumé du jour. */
+static void test_api_tableau_propositions(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_propositions");
+    for (int i = 0; i < 3; i++) {
+        char mid[8], chemin[64];
+        snprintf(mid, sizeof mid, "m%d", i);
+        Courriel c = { mid, "a_verifier", CAT_COURS, 0.4f, b.t0 - i, 0, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, 0 };
+        int64_t id = ajouter(&b, &c);
+        snprintf(chemin, sizeof chemin, "/api/email/%lld/categorie", (long long)id);
+        Reponse r = appeler(&b, "POST", chemin, "{\"categorie\":\"CLUB\"}");
+        VERIFIER_EGAL_ENTIER(r.statut, 200);
+        liberer(&r);
+    }
+    Reponse r = appeler(&b, "GET", "/api/tableau", NULL);
+    const cJSON *p = champ(r.json, "regles_proposees");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(p), 1);
+    int64_t id_regle = 0;
+    if (cJSON_GetArraySize(p) == 1) {
+        const cJSON *x = cJSON_GetArrayItem(p, 0);
+        id_regle = (int64_t)nombre(x, "id");
+        VERIFIER_EGAL_TEXTE(texte(x, "champ"), "expediteur");
+        VERIFIER_EGAL_TEXTE(texte(x, "valeur"), "scolarite@supcom.tn");
+        VERIFIER_EGAL_TEXTE(texte(x, "categorie"), "CLUB");
+        VERIFIER_EGAL_TEXTE(texte(x, "origine"), "apprise");
+        VERIFIER(faux(x, "active"));
+        VERIFIER(nombre(x, "corrections") == 3);
+        VERIFIER(nombre(x, "utilisations") == 0);
+    }
+    const cJSON *res = champ(r.json, "resume");
+    VERIFIER_EGAL_TEXTE(texte(res, "jour"), "2026-12-03");
+    VERIFIER(nombre(res, "total") == 3);
+    VERIFIER(cJSON_IsArray(champ(res, "echeances")));
+    liberer(&r);
+    /* La proposition n'est pas dans la liste des règles. */
+    r = appeler(&b, "GET", "/api/regles", NULL);
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(champ(r.json, "regles")), 8);
+    liberer(&r);
+    char chemin[64];
+    snprintf(chemin, sizeof chemin, "/api/regle/%lld/refuser", (long long)id_regle);
+    r = appeler(&b, "POST", chemin, NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(vrai(r.json, "ok"));
+    liberer(&r);
+    verifier_erreur(&b, "POST", chemin, NULL, 404);
+    r = appeler(&b, "GET", "/api/tableau", NULL);
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(champ(r.json, "regles_proposees")), 0);
+    liberer(&r);
+    banc_fermer(&b);
+}
+
+/* Règles : liste, ajout validé (doublon : 409), modification, activation, suppression. */
+static void test_api_regles(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_regles");
+    Reponse r = appeler(&b, "GET", "/api/regles", NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    const cJSON *l = champ(r.json, "regles");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(l), 8);
+    const cJSON *dom = cJSON_GetArrayItem(l, 1);
+    VERIFIER_EGAL_TEXTE(texte(dom, "champ"), "domaine");
+    VERIFIER(est_null(dom, "categorie"));
+    VERIFIER_EGAL_TEXTE(texte(dom, "origine"), "defaut");
+    VERIFIER(vrai(dom, "active"));
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(dom), 7);
+    liberer(&r);
+
+    r = appeler(&b, "POST", "/api/regles", "{\"champ\":\"expediteur\",\"valeur\":\"BDE@SupCom.tn\",\"categorie\":\"CLUB\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(vrai(r.json, "ok"));
+    const cJSON *x = champ(r.json, "regle");
+    int64_t id = (int64_t)nombre(x, "id");
+    VERIFIER_EGAL_TEXTE(texte(x, "valeur"), "bde@supcom.tn");
+    VERIFIER_EGAL_TEXTE(texte(x, "origine"), "manuelle");
+    VERIFIER(vrai(x, "active"));
+    VERIFIER(nombre(x, "utilisations") == 0);
+    liberer(&r);
+    r = appeler(&b, "POST", "/api/regles", "{\"champ\":\"expediteur\",\"valeur\":\"bde@supcom.tn\",\"categorie\":\"CLUB\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 409);
+    VERIFIER(texte(r.json, "erreur")[0] != '\0');
+    liberer(&r);
+    r = appeler(&b, "POST", "/api/regles", "{\"champ\":\"domaine\",\"valeur\":\"Ieee.org\",\"categorie\":null}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_TEXTE(texte(champ(r.json, "regle"), "valeur"), "ieee.org");
+    VERIFIER(est_null(champ(r.json, "regle"), "categorie"));
+    liberer(&r);
+    r = appeler(&b, "POST", "/api/regles", "{\"champ\":\"mot_cle\",\"valeur\":\"Hackathon \xC3\xA9t\xC3\xA9\",\"categorie\":\"EVENEMENT\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    liberer(&r);
+
+    const char *R = "/api/regles";
+    verifier_champ(&b, "POST", R, "{\"champ\":\"objet\",\"valeur\":\"x\",\"categorie\":\"CLUB\"}", "champ");
+    verifier_champ(&b, "POST", R, "{\"valeur\":\"x\",\"categorie\":\"CLUB\"}", "champ");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"expediteur\",\"valeur\":\"pas une adresse\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"expediteur\",\"valeur\":\"a@@b.tn\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"expediteur\",\"valeur\":\"@b.tn\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"domaine\",\"valeur\":\"sans_point\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"domaine\",\"valeur\":\"a..tn\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"domaine\",\"valeur\":\".tn\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"x\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"   \",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"a\\u0000b\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":7,\"categorie\":\"CLUB\"}", "valeur");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"robot\",\"categorie\":null}", "categorie");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"robot\"}", "categorie");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"robot\",\"categorie\":\"INCONNU\"}", "categorie");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"robot\",\"categorie\":\"SUSPECT\"}", "categorie");
+    verifier_champ(&b, "POST", R, "{\"champ\":\"mot_cle\",\"valeur\":\"robot\",\"categorie\":\"CLUB\",\"x\":1}", "x");
+    verifier_erreur(&b, "POST", R, "", 400);
+
+    /* Modification partielle. */
+    char chemin[64];
+    snprintf(chemin, sizeof chemin, "/api/regle/%lld", (long long)id);
+    r = appeler(&b, "POST", chemin, "{\"active\":false}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(faux(champ(r.json, "regle"), "active"));
+    liberer(&r);
+    r = appeler(&b, "POST", chemin, "{\"valeur\":\"Club@SupCom.tn\",\"categorie\":\"EVENEMENT\",\"active\":true}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    x = champ(r.json, "regle");
+    VERIFIER_EGAL_TEXTE(texte(x, "valeur"), "club@supcom.tn");
+    VERIFIER_EGAL_TEXTE(texte(x, "categorie"), "EVENEMENT");
+    VERIFIER(vrai(x, "active"));
+    liberer(&r);
+    r = appeler(&b, "POST", "/api/regle/1", "{\"valeur\":\"club@supcom.tn\",\"categorie\":\"EVENEMENT\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 409);
+    liberer(&r);
+    verifier_champ(&b, "POST", chemin, "{\"valeur\":\"pas une adresse\"}", "valeur");
+    verifier_champ(&b, "POST", chemin, "{\"categorie\":null}", "categorie");   /* pas un domaine */
+    verifier_champ(&b, "POST", chemin, "{\"active\":\"oui\"}", "active");
+    verifier_champ(&b, "POST", chemin, "{\"champ\":\"domaine\"}", "champ");
+    r = appeler(&b, "POST", "/api/regle/2", "{\"categorie\":\"CLUB\"}");   /* domaine : catégorie permise */
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_TEXTE(texte(champ(r.json, "regle"), "origine"), "manuelle");
+    liberer(&r);
+    r = appeler(&b, "POST", "/api/regle/2", "{\"categorie\":null}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(est_null(champ(r.json, "regle"), "categorie"));
+    liberer(&r);
+
+    /* Activer, refuser (pas une proposition : 409), supprimer. */
+    snprintf(chemin, sizeof chemin, "/api/regle/%lld/activer", (long long)id);
+    r = appeler(&b, "POST", chemin, NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(vrai(champ(r.json, "regle"), "active"));
+    liberer(&r);
+    snprintf(chemin, sizeof chemin, "/api/regle/%lld/refuser", (long long)id);
+    r = appeler(&b, "POST", chemin, NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 409);
+    liberer(&r);
+    snprintf(chemin, sizeof chemin, "/api/regle/%lld/supprimer", (long long)id);
+    r = appeler(&b, "POST", chemin, NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(vrai(r.json, "ok"));
+    liberer(&r);
+    verifier_erreur(&b, "POST", chemin, NULL, 404);
+    verifier_erreur(&b, "POST", "/api/regle/999/activer", NULL, 404);
+    verifier_erreur(&b, "POST", "/api/regle/999", "{\"active\":true}", 404);
+    verifier_erreur(&b, "POST", "/api/regle/abc/activer", NULL, 400);
+    verifier_erreur(&b, "POST", "/api/regle/1/autre", NULL, 404);
+    verifier_erreur(&b, "GET", "/api/regle/1", NULL, 405);
+    verifier_erreur(&b, "GET", "/api/regle/1/activer", NULL, 405);
+    banc_fermer(&b);
+}
+
+/* Lit le journal ; renvoie son texte (à libérer). */
+static char *lire_journal(const char *chemin)
+{
+    unsigned char *o = NULL;
+    size_t n = 0;
+    if (pf_lire_fichier(chemin, 1 << 20, &o, &n) != SM_OK)
+        return calloc(1, 1);
+    char *t = malloc(n + 1);
+    memcpy(t, o, n);
+    t[n] = '\0';
+    free(o);
+    return t;
+}
+
+/* Réglages : lecture, bornes, écriture validée et atomique, ligne d'audit sans valeur. */
+static void test_api_reglages(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_reglages");
+    char *journal = pf_joindre(b.dossier, "supmail.log");
+    journal_ouvrir(journal);
+    Reponse r = appeler(&b, "GET", "/api/reglages", NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    const cJSON *g = champ(r.json, "reglages");
+    VERIFIER(est_null(g, "dossier_depot"));
+    VERIFIER(est_null(g, "modele_gguf"));
+    VERIFIER(vrai(g, "ia_active"));
+    VERIFIER_EGAL_TEXTE(texte(g, "ia_url"), "http://127.0.0.1:8081");
+    VERIFIER(nombre(g, "taille_email_max_mo") == 25);
+    VERIFIER(nombre(g, "taille_pj_max_mo") == 20);
+    VERIFIER(nombre(g, "nb_pj_max") == 20);
+    VERIFIER(nombre(g, "ratio_max") == 100);
+    VERIFIER(nombre(g, "debit_max") == 50);
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(g), 9);
+    const cJSON *lim = champ(r.json, "limites");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(lim), 5);
+    VERIFIER(nombre(champ(lim, "taille_email_max_mo"), "min") == 1);
+    VERIFIER(nombre(champ(lim, "taille_email_max_mo"), "max") == 100);
+    VERIFIER(nombre(champ(lim, "debit_max"), "max") == 200);
+    const cJSON *red = champ(r.json, "redemarrage_requis");
+    VERIFIER(cJSON_GetArraySize(red) == 1 && strcmp(cJSON_GetArrayItem(red, 0)->valuestring, "dossier_depot") == 0);
+    liberer(&r);
+
+    r = appeler(&b, "POST", "/api/reglages", "{\"ratio_max\":150,\"ia_active\":false,"
+                                             "\"ia_url\":\"http://localhost:9000\","
+                                             "\"dossier_depot\":\"C:\\\\Users\\\\secret\\\\depot\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(vrai(r.json, "ok"));
+    g = champ(r.json, "reglages");
+    VERIFIER(nombre(g, "ratio_max") == 150);
+    VERIFIER(faux(g, "ia_active"));
+    VERIFIER_EGAL_TEXTE(texte(g, "ia_url"), "http://localhost:9000");
+    VERIFIER_EGAL_TEXTE(texte(g, "dossier_depot"), "C:\\Users\\secret\\depot");
+    red = champ(r.json, "redemarrage_requis");
+    VERIFIER(cJSON_GetArraySize(red) == 1 && strcmp(cJSON_GetArrayItem(red, 0)->valuestring, "dossier_depot") == 0);
+    liberer(&r);
+    /* Rien à redémarrer pour un seuil ; une valeur inchangée n'est pas journalisée. */
+    r = appeler(&b, "POST", "/api/reglages", "{\"debit_max\":10,\"ratio_max\":150}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(champ(r.json, "redemarrage_requis")), 0);
+    liberer(&r);
+    r = appeler(&b, "POST", "/api/reglages", "{\"dossier_depot\":null}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(est_null(champ(r.json, "reglages"), "dossier_depot"));
+    liberer(&r);
+    char *v = NULL;
+    Arene *a = arene_creer(0);
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(b.s, "ratio_max", a, &v), SM_OK);
+    VERIFIER_EGAL_TEXTE(v, "150");
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(b.s, "ia_active", a, &v), SM_OK);
+    VERIFIER_EGAL_TEXTE(v, "0");
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(b.s, "dossier_depot", a, &v), SM_ERR_INTROUVABLE);
+
+    /* Erreurs : 400 avec le champ, et rien n'est écrit (même les clés valides de la requête). */
+    const char *R = "/api/reglages";
+    verifier_champ(&b, "POST", R, "{\"debit_max\":20,\"ratio_max\":401}", "ratio_max");
+    verifier_champ(&b, "POST", R, "{\"debit_max\":20,\"ratio_max\":9}", "ratio_max");
+    verifier_champ(&b, "POST", R, "{\"debit_max\":0}", "debit_max");
+    verifier_champ(&b, "POST", R, "{\"nb_pj_max\":2.5}", "nb_pj_max");
+    verifier_champ(&b, "POST", R, "{\"nb_pj_max\":\"3\"}", "nb_pj_max");
+    verifier_champ(&b, "POST", R, "{\"taille_email_max_mo\":1e30}", "taille_email_max_mo");
+    verifier_champ(&b, "POST", R, "{\"taille_pj_max_mo\":null}", "taille_pj_max_mo");
+    verifier_champ(&b, "POST", R, "{\"ia_active\":1}", "ia_active");
+    verifier_champ(&b, "POST", R, "{\"ia_url\":\"http://exemple.com:8081\"}", "ia_url");
+    verifier_champ(&b, "POST", R, "{\"ia_url\":\"https://127.0.0.1:8081\"}", "ia_url");
+    verifier_champ(&b, "POST", R, "{\"ia_url\":null}", "ia_url");
+    verifier_champ(&b, "POST", R, "{\"dossier_depot\":\"depot\"}", "dossier_depot");
+    verifier_champ(&b, "POST", R, "{\"dossier_depot\":\"C:\\\\a\\u0001b\"}", "dossier_depot");
+    verifier_champ(&b, "POST", R, "{\"dossier_depot\":5}", "dossier_depot");
+    verifier_champ(&b, "POST", R, "{\"modele_gguf\":\"C:\\\\modeles\\\\qwen.bin\"}", "modele_gguf");
+    verifier_champ(&b, "POST", R, "{\"domaines_confiance\":\"x.tn\"}", "domaines_confiance");
+    verifier_champ(&b, "POST", R, "{\"derniere_visite\":\"0\"}", "derniere_visite");
+    verifier_erreur(&b, "POST", R, "[]", 400);
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(b.s, "debit_max", a, &v), SM_OK);
+    VERIFIER_EGAL_TEXTE(v, "10");
+    r = appeler(&b, "POST", R, "{\"modele_gguf\":\"/opt/modeles/qwen2.5-3b.gguf\"}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_TEXTE(texte(champ(r.json, "reglages"), "modele_gguf"), "/opt/modeles/qwen2.5-3b.gguf");
+    liberer(&r);
+    r = appeler(&b, "POST", R, "{}");
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    liberer(&r);
+    arene_liberer(a);
+
+    /* Journal : une ligne par clé changée, le nom seulement. */
+    journal_fermer();
+    char *t = lire_journal(journal);
+    VERIFIER(strstr(t, "r\xC3\xA9glage modifi\xC3\xA9 : ratio_max") != NULL);
+    VERIFIER(strstr(t, "r\xC3\xA9glage modifi\xC3\xA9 : dossier_depot") != NULL);
+    VERIFIER(strstr(t, "r\xC3\xA9glage modifi\xC3\xA9 : modele_gguf") != NULL);
+    VERIFIER(strstr(t, "secret") == NULL);
+    VERIFIER(strstr(t, "qwen") == NULL);
+    VERIFIER(strstr(t, "localhost:9000") == NULL);
+    size_t ratio = 0;
+    for (const char *p = t; (p = strstr(p, ": ratio_max")) != NULL; p++)
+        ratio++;
+    VERIFIER_EGAL_ENTIER(ratio, 1);
+    free(t);
+    free(journal);
+    verifier_erreur(&b, "PUT", R, "{}", 405);
+    banc_fermer(&b);
+}
+
+/* GET /api/alertes : journal des alertes, 50 par page, le plus récent d'abord. */
+static void test_api_alertes(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_alertes");
+    Alerte al[30];
+    for (int i = 0; i < 30; i++) {
+        al[i].couche = "pj";
+        al[i].regle = "double_extension";
+        al[i].gravite = "haute";
+        al[i].detail = "piece";
+    }
+    Courriel c1 = { "a@x", "quarantaine", CAT_SUSPECT, 1.0f, b.t0, 1, NULL, NULL, al, 30, NULL, 0, NULL, NULL, 0 };
+    int64_t id1 = ajouter(&b, &c1);
+    const Alerte debit = { "porte", "debit", "moyenne", "limite atteinte" };
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_alerte(b.s, &debit), SM_OK);
+    Courriel c2 = { "b@x", "a_verifier", CAT_COURS, 0.5f, b.t0, 0, NULL, NULL, al, 30, NULL, 0, NULL, NULL, 0 };
+    int64_t id2 = ajouter(&b, &c2);
+    Reponse r = appeler(&b, "GET", "/api/alertes", NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER(nombre(r.json, "page") == 1);
+    VERIFIER(nombre(r.json, "pages") == 2);
+    VERIFIER(nombre(r.json, "total") == 61);
+    const cJSON *l = champ(r.json, "alertes");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(l), 50);
+    const cJSON *x = cJSON_GetArrayItem(l, 0);
+    VERIFIER(nombre(x, "email_id") == (double)id2);
+    VERIFIER_EGAL_TEXTE(texte(x, "objet"), "Convocation au DS");
+    VERIFIER_EGAL_TEXTE(texte(x, "couche"), "pj");
+    VERIFIER_EGAL_TEXTE(texte(x, "regle"), "double_extension");
+    VERIFIER_EGAL_TEXTE(texte(x, "gravite"), "haute");
+    VERIFIER_EGAL_TEXTE(texte(x, "detail"), "piece");
+    VERIFIER(strlen(texte(x, "date")) == 25);
+    VERIFIER(nombre(x, "id") > nombre(cJSON_GetArrayItem(l, 1), "id"));
+    x = cJSON_GetArrayItem(l, 30);   /* après les 30 alertes du second e-mail : la limite de débit */
+    VERIFIER(est_null(x, "email_id"));
+    VERIFIER(est_null(x, "objet"));
+    VERIFIER_EGAL_TEXTE(texte(x, "regle"), "debit");
+    VERIFIER_EGAL_TEXTE(texte(x, "detail"), "limite atteinte");
+    liberer(&r);
+    r = appeler(&b, "GET", "/api/alertes?page=2", NULL);
+    l = champ(r.json, "alertes");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(l), 11);
+    if (cJSON_GetArraySize(l) == 11) {
+        VERIFIER(nombre(cJSON_GetArrayItem(l, 0), "email_id") == (double)id1);
+        VERIFIER(nombre(cJSON_GetArrayItem(l, 10), "email_id") == (double)id1);
+    }
+    liberer(&r);
+    r = appeler(&b, "GET", "/api/alertes?page=3", NULL);
+    VERIFIER_EGAL_ENTIER(r.statut, 200);
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(champ(r.json, "alertes")), 0);
+    liberer(&r);
+    verifier_erreur(&b, "GET", "/api/alertes?page=0", NULL, 400);
+    verifier_erreur(&b, "GET", "/api/alertes?page=abc", NULL, 400);
+    verifier_erreur(&b, "POST", "/api/alertes", NULL, 405);
+    banc_fermer(&b);
+}
+
 /* Entrées hostiles : chemins et corps tirés au hasard (graine fixe), jamais de plantage, toujours
  * du JSON avec un statut connu. */
 static void test_api_hasard(void)
@@ -901,6 +1496,48 @@ static void test_api_hasard(void)
     banc_fermer(&b);
 }
 
+/* Entrées hostiles sur les routes de la phase 5 : chemins et corps JSON presque valides tirés au
+ * hasard (graine fixe) ; jamais de plantage, toujours du JSON (ou le .ics) avec un statut connu. */
+static void test_api_hasard_phase5(void)
+{
+    BancApi b;
+    banc_ouvrir(&b, "api_hasard5");
+    EnregistrementEvenement evts[1] = { evt("ds", "DS", EVT_EXAMEN, b.t0 + JOUR, 7200) };
+    Courriel c = { "a@x", "a_verifier", CAT_COURS, 0.4f, b.t0, 0, NULL, NULL, NULL, 0, evts, 1, NULL, NULL, 0 };
+    ajouter(&b, &c);
+    static const char *const BASES[] = { "/api/evenement/1", "/api/evenements?debut=2026-12-0", "/api/resume?jour=",
+                                         "/api/regle/", "/api/regles", "/api/reglages", "/api/alertes?page=",
+                                         "/api/calendrier.ics" };
+    static const char *const CORPS[] = { "{\"titre\":\"", "{\"debut\":\"2026-12-1", "{\"lieu\":", "{\"champ\":\"mot_cle\",\"valeur\":\"",
+                                         "{\"valeur\":\"a@", "{\"ratio_max\":", "{\"dossier_depot\":\"C:\\\\", "{\"ia_url\":\"http://localhost:" };
+    static const char ALPHABET[] = "0123456789/?&=%{}[]\":,azAZ_-.+ \\";
+    const size_t NB_BASES = sizeof BASES / sizeof BASES[0], NB_CORPS = sizeof CORPS / sizeof CORPS[0];
+    unsigned graine = 54321;
+    for (int i = 0; i < 400; i++) {
+        char chemin[96], corps[96];
+        graine = graine * 1103515245u + 12345u;
+        snprintf(chemin, sizeof chemin, "%s", BASES[(graine >> 16) % NB_BASES]);
+        graine = graine * 1103515245u + 12345u;
+        snprintf(corps, sizeof corps, "%s", CORPS[(graine >> 16) % NB_CORPS]);
+        size_t lg = strlen(chemin), nc = strlen(corps);
+        for (int k = 0; k < 4 && lg + 1 < sizeof chemin; k++) {
+            graine = graine * 1103515245u + 12345u;
+            chemin[lg++] = ALPHABET[(graine >> 16) % (sizeof ALPHABET - 1)];
+        }
+        chemin[lg] = '\0';
+        for (int k = 0; k < 12 && nc + 1 < sizeof corps; k++) {
+            graine = graine * 1103515245u + 12345u;
+            corps[nc++] = ALPHABET[(graine >> 16) % (sizeof ALPHABET - 1)];
+        }
+        if (graine & 2)
+            corps[nc++] = '}';
+        Reponse r = appeler_n(&b, (graine & 1) ? "POST" : "GET", chemin, corps, nc);
+        VERIFIER(r.statut == 200 || r.statut == 400 || r.statut == 404 || r.statut == 405 || r.statut == 409);
+        liberer(&r);
+    }
+    banc_fermer(&b);
+}
+
 void suite_api(void)
 {
     LANCER(test_api_date_iso);
@@ -917,4 +1554,13 @@ void suite_api(void)
     LANCER(test_api_visite);
     LANCER(test_api_erreurs);
     LANCER(test_api_hasard);
+    LANCER(test_api_evenements_plage);
+    LANCER(test_api_evenement_modifier);
+    LANCER(test_api_calendrier_ics);
+    LANCER(test_api_resume);
+    LANCER(test_api_tableau_propositions);
+    LANCER(test_api_regles);
+    LANCER(test_api_reglages);
+    LANCER(test_api_alertes);
+    LANCER(test_api_hasard_phase5);
 }
