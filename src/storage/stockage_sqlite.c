@@ -772,8 +772,10 @@ static int enregistrer_evenements(sqlite3 *bd, int64_t id_email, const Enregistr
         if (!retenir)
             code = appliquer_mise_a_jour(bd, id_email, expediteur, ev->uid, ev->source, ev->exception,
                                          ev->occurrence, ev->sequence, maintenant, &perime);
+        /* Annulé dès l'enregistrement : pas retenu, donc jamais réactivé. */
         if (code == SM_OK)
-            code = inserer_evenement(bd, id_email, ev, perime, retenir, maintenant);
+            code = inserer_evenement(bd, id_email, ev, perime || ev->annule, retenir && !ev->annule,
+                                     maintenant);
     }
     /* Les annulations d'un e-mail dont les événements sont retenus ne sont ni appliquées ni
      * gardées. */

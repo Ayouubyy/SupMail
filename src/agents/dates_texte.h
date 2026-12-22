@@ -28,7 +28,20 @@
  *     « salles B12, B13 et B14 » ;
  *   - formulaire d'annonce : après une ligne « Date : 15/12/2026 », les lignes « Heure : 10h00 »
  *     et « Lieu : Amphi A » (dans les deux lignes suivantes, sans ligne vide) donnent l'heure et
- *     le lieu qui manquent.
+ *     le lieu qui manquent ;
+ *   - reports (phase 4) : « L'examen du 16 décembre est reporté au 18 » donne le 16 avec
+ *     reportee = 1 et le 18 actif. Mots : reporté, repoussé, décalé, déplacé, reprogrammé,
+ *     avancé, report (pas après « se », « en » ni une apostrophe : « se déplace », « en
+ *     avance »). L'ancienne date est la date lue juste avant le mot, dans la même phrase, quand
+ *     une nouvelle date suit le mot dans cette phrase ; « au 18 » (« au vendredi 18 », sans mois)
+ *     prend le mois de l'ancienne date, ou le suivant (le précédent pour « avancé », le plus
+ *     proche pour « décalé ») ; « reporté du 16 au 18 décembre » donne deux dates, pas une
+ *     plage ; « le 18 décembre au lieu du 16 décembre » marque le 16. Sans nouvelle date
+ *     (« reporté à une date ultérieure »), rien n'est marqué. Une ancienne date qui répète une
+ *     date déjà lue (autre rendez-vous possible) n'est pas marquée ; une date marquée n'est
+ *     complétée par aucune répétition. Limites : seule la dernière date avant le mot est marquée
+ *     (« les DS du 14 et du 16 sont reportés au 18 » laisse le 14) ; un report écrit avant les
+ *     deux dates (« Report : le DS du 16 aura lieu le 18 ») ou dans un autre e-mail n'est pas vu.
  *
  * Message cité (réponse, transfert) : ses en-têtes ne sont pas des événements. Sont sautés les
  * lignes qui commencent par « > », la ligne « Le … a écrit : » / « On … wrote: » (même coupée en
@@ -67,6 +80,8 @@ typedef struct {
                               vide s'il n'en reste rien d'utile (« Rappel : ») : l'appelant
                               prend alors l'objet de l'e-mail */
     size_t  pos;           /* position (octets) du début de la date dans le texte */
+    int     reportee;      /* 1 : ancienne date d'un report (voir plus haut) ; l'appelant ne la garde
+                              pas active */
 } DateTexte;
 
 /*

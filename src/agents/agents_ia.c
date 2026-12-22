@@ -237,6 +237,7 @@ static int crochet_evenements(void *contexte, Arene *a, const EntreeAgents *en,
         t[i].journee = ev->journee;
         t[i].type = ev->type;
         t[i].source = "texte";
+        t[i].annule = ev->reportee;
     }
     *evts = t;
     *nb = r->nb;

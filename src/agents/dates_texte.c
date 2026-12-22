@@ -314,6 +314,8 @@ typedef struct {
     size_t  debut, fin;  /* étendue dans le texte */
     Jeton   dernier;     /* dernier jeton de la date */
     int     faible;      /* « 3/4 » ou « de demain » : gardée seulement si une heure suit */
+    int     ancienne;    /* le 16 de « reporté du 16 au 18 décembre » (le 18 est lu ensuite) */
+    int     au_lieu;     /* après « au lieu » : « le 18 décembre au lieu du 16 décembre » */
 } DateLue;
 
 /* Mots qui annoncent une date numérique sans article : « avant 5/12 ». */
@@ -471,6 +473,105 @@ static int plage(const Jma *a, const Jma *b, int64_t aujourdhui, DateLue *r)
     return 1;
 }
 
+/* ---- Reports : « L'examen du 16 décembre est reporté au 18 » ---- */
+
+/* Sens de la nouvelle date : plus tard, plus tôt (« avancé »), au plus près (« décalé »). */
+enum { REPORT_AUCUN, REPORT_APRES, REPORT_AVANT, REPORT_PROCHE };
+
+static const char *const REPORTS_APRES[] = {
+    "report", "reports", "reporte", "reportee", "reportes", "reportees", "repousse", "repoussee",
+    "repousses", "repoussees", NULL,
+};
+static const char *const REPORTS_AVANT[] = { "avance", "avancee", "avances", "avancees", NULL };
+static const char *const REPORTS_PROCHE[] = {
+    "decale", "decalee", "decales", "decalees", "deplace", "deplacee", "deplaces", "deplacees",
+    "reprogramme", "reprogrammee", "reprogrammes", "reprogrammees", NULL,
+};
+
+/* j est-il un mot de report ? Pas après « se », « en » ni une apostrophe (« l'équipe se
+ * déplace », « en avance », « à l'avance »). */
+static int sens_report(const Jeton *j, const Jeton *prec)
+{
+    if (est_mot(prec, "se") || est_mot(prec, "en") || est_apostrophe(prec))
+        return REPORT_AUCUN;
+    return est_mot_de(j, REPORTS_APRES) ? REPORT_APRES : est_mot_de(j, REPORTS_AVANT) ? REPORT_AVANT
+         : est_mot_de(j, REPORTS_PROCHE) ? REPORT_PROCHE : REPORT_AUCUN;
+}
+
+/* Jour du mois (0 ou 13 : débordement sur l'année voisine) ; -1 s'il n'existe pas. */
+static int64_t jour_du_mois(int annee, int mois, int jour)
+{
+    if (mois < 1) {
+        mois = 12;
+        annee--;
+    } else if (mois > 12) {
+        mois = 1;
+        annee++;
+    }
+    if (annee < ANNEE_MIN || annee > ANNEE_MAX || !temps_date_valide(annee, mois, jour))
+        return -1;
+    return temps_jours_depuis_epoque(annee, mois, jour);
+}
+
+/* Nouvelle date d'un report écrite sans mois (« reporté au 18 ») : dans le mois de l'ancienne
+ * date (le jour ancien) ou le suivant pour un report, ou le précédent pour « avancé », ou la plus
+ * proche des deux ; -1 si ce jour n'existe pas (« du 30 novembre reporté au 31 »). */
+static int64_t jour_du_report(int64_t ancien, int jour, int sens)
+{
+    int annee = annee_du_jour(ancien), mois = 12;
+    while (mois > 1 && temps_jours_depuis_epoque(annee, mois, 1) > ancien)
+        mois--;
+    int64_t quantieme = ancien - temps_jours_depuis_epoque(annee, mois, 1) + 1;
+    int64_t apres = jour_du_mois(annee, jour >= quantieme ? mois : mois + 1, jour);
+    int64_t avant = jour_du_mois(annee, jour <= quantieme ? mois : mois - 1, jour);
+    if (sens == REPORT_APRES)
+        return apres;
+    if (sens == REPORT_AVANT || apres < 0 || (avant >= 0 && ancien - avant < apres - ancien))
+        return avant;
+    return apres;
+}
+
+/* Mots après un jour seul qui n'en font pas une date : « reporté au 18 heures ». */
+static const char *const UNITES[] = {
+    "h", "heure", "heures", "min", "minute", "minutes", "jour", "jours", "semaine", "semaines",
+    "mois", "an", "ans", NULL,
+};
+
+/* « au 18 », « au vendredi 18 », « au 1er » juste après un mot de report (prec[0]) : le jour seul
+ * de la nouvelle date. *sens : celui du report ; *dernier : dernier jeton lu. Pas « au 2e
+ * semestre », « au 18 heures ». */
+static int lire_jour_reporte(const Texte *x, const Jeton *j, const Jeton prec[2], int *jour,
+                             int *sens, Jeton *dernier)
+{
+    *sens = sens_report(&prec[0], &prec[1]);
+    if (*sens == REPORT_AUCUN || !est_mot(j, "au"))
+        return 0;
+    Jeton d = *j, c, k;
+    int js, abrege;
+    suivant(x, &d, &c);
+    if (chercher(JOURS, &c, &js, &abrege)) {
+        d = c;
+        suivant(x, &d, &c);
+        if (abrege)
+            point_abreviation(x, &d, &c);
+    }
+    if (c.type != J_NOMBRE || c.chiffres > 2 || c.valeur < 1 || c.valeur > 31)
+        return 0;
+    *dernier = c;
+    suivant(x, &c, &k);
+    if (c.valeur == 1 && est_mot(&k, "er") && !k.blanc) {
+        *dernier = k;
+        suivant(x, dernier, &k);
+    }
+    if (k.type == J_NOMBRE || est_mot_de(&k, UNITES))
+        return 0;
+    if (!k.blanc && k.type != J_FIN && !est_signe(&k, ',') && !est_signe(&k, '.') && !est_signe(&k, ';')
+        && !est_signe(&k, '!') && !est_signe(&k, '?') && !est_signe(&k, ')'))
+        return 0;
+    *jour = (int)c.valeur;
+    return 1;
+}
+
 /* Mots devant « de demain » qui en font une date : « à partir de demain », « à compter de
  * demain », « le TP de demain », « l'examen de demain ». */
 static const char *const AVANT_DE_DEMAIN[] = {
@@ -526,6 +627,7 @@ static int lire_date(const Texte *x, const Jeton *j, const Jeton prec[2], int64_
     memset(r, 0, sizeof *r);
     r->jour_fin = -1;
     r->debut = j->debut;
+    r->au_lieu = est_mot(&prec[0], "lieu") && est_mot(&prec[1], "au");
     if (lire_relatif(x, j, prec, aujourdhui, r))
         return 1;
 
@@ -585,17 +687,18 @@ static int lire_date(const Texte *x, const Jeton *j, const Jeton prec[2], int64_
 
     if (du && c.type == J_NOMBRE) {
         /* « du 3 au 5 décembre », « du 28 novembre au 3 décembre », « du 3/12 au 5/12 » */
-        Jeton au;
+        Jeton au, fin_a;   /* fin_a : dernier jeton du premier jour */
         if (forme != 0) {
+            fin_a = fin1;
             suivant(x, &fin1, &au);
         } else {
             memset(&a, 0, sizeof a);
             a.jour = c.chiffres <= 2 ? (int)c.valeur : 0;
-            Jeton t = c;
-            suivant(x, &t, &au);
+            fin_a = c;
+            suivant(x, &fin_a, &au);
             if (a.jour == 1 && est_mot(&au, "er") && !au.blanc) {
-                t = au;
-                suivant(x, &t, &au);
+                fin_a = au;
+                suivant(x, &fin_a, &au);
             }
         }
         if (a.jour >= 1 && a.jour <= 31 && est_mot(&au, "au")) {
@@ -608,6 +711,15 @@ static int lire_date(const Texte *x, const Jeton *j, const Jeton prec[2], int64_
                     point_abreviation(x, &s, &e);
             }
             if (lire_jma(x, &e, &b, &fin2) && plage(&a, &b, aujourdhui, r)) {
+                if (sens_report(&prec[0], &prec[1]) != REPORT_AUCUN) {
+                    /* « reporté du 16 au 18 décembre » : le 16, ancienne date ; « au 18 décembre »
+                       est lu ensuite comme une date. */
+                    r->jour_fin = -1;
+                    r->ancienne = 1;
+                    r->dernier = fin_a;
+                    r->fin = fin_a.fin;
+                    return 1;
+                }
                 r->dernier = fin2;
                 r->fin = fin2.fin;
                 return 1;
@@ -1075,8 +1187,11 @@ static size_t expression(const Texte *x, const Jeton *j, const Jeton prec[2], in
     DateLue d;
     Horaire h;
     size_t f;
+    int jour, sens;
     if (lire_date(x, j, prec, aujourdhui, &d))
         return heure_apres(x, &d.dernier, &h) ? h.fin : d.fin;
+    if (lire_jour_reporte(x, j, prec, &jour, &sens, &d.dernier))   /* « reporté au 18 » */
+        return heure_apres(x, &d.dernier, &h) ? h.fin : d.dernier.fin;
     if (lire_horaire(x, j, &h))
         return h.fin;
     if (lire_lieu(x, j, &f))
@@ -1333,7 +1448,54 @@ typedef struct {
     DateTexte   *out;
     size_t      *nb;
     int          completions;   /* répétitions déjà examinées pour compléter lieu et titre */
+    size_t       occ;           /* entrée de la dernière date lue (SIZE_MAX : aucune) */
+    size_t       occ_pos, occ_fin;   /* étendue de cette date dans le texte (heure comprise) */
+    int64_t      occ_jour;      /* son jour à Tunis */
 } Sortie;
+
+/* [a, b) tient-il dans une phrase (et dans FENETRE octets) ? */
+static int meme_phrase(const Texte *x, size_t a, size_t b)
+{
+    if (b < a || b - a > FENETRE)
+        return 0;
+    for (size_t i = a; i < b; i++)
+        if (fin_de_phrase(x, i))
+            return 0;
+    return 1;
+}
+
+/* Un mot de report dans [a, b) (b - a ≤ FENETRE) ? */
+static int report_entre(const Texte *x, size_t a, size_t b)
+{
+    Jeton prec, j;
+    memset(&prec, 0, sizeof prec);
+    lire(x, a, &j);
+    while (j.type != J_FIN && j.fin <= b) {
+        if (sens_report(&j, &prec) != REPORT_AUCUN)
+            return 1;
+        prec = j;
+        lire(x, j.fin, &j);
+    }
+    return 0;
+}
+
+/* « reporté au 18 » : la nouvelle date d'un report, écrite sans mois, après une date de la même
+ * phrase (la dernière lue) dont elle prend le mois. */
+static int date_reportee(const Sortie *s, const Jeton *j, const Jeton prec[2], DateLue *r)
+{
+    int jour, sens;
+    Jeton dernier;
+    if (s->occ >= *s->nb || !lire_jour_reporte(s->x, j, prec, &jour, &sens, &dernier)
+        || !meme_phrase(s->x, s->occ_fin, j->debut))
+        return 0;
+    memset(r, 0, sizeof *r);
+    r->jour = jour_du_report(s->occ_jour, jour, sens);
+    r->jour_fin = -1;
+    r->debut = j->debut;
+    r->fin = dernier.fin;
+    r->dernier = dernier;
+    return r->jour >= 0;
+}
 
 /* Champs « Heure : … » et « Lieu : … » des deux lignes qui suivent une ligne « Date : … »
  * (formulaire d'annonce : « Date : 15/12/2026\nHeure : 10h00\nLieu : Amphi A »), sans ligne vide.
@@ -1384,19 +1546,6 @@ static void emettre(Sortie *s, const DateLue *d, const Horaire *h, const Etendue
         e.debut = minuit;
     }
     e.pos = d->debut;
-
-    /* Une date répétée complète la première ; au-delà de quelques répétitions, rien à gagner. */
-    DateTexte *deja = NULL;
-    for (size_t i = 0; i < *s->nb && deja == NULL; i++)
-        if (s->out[i].debut == e.debut && s->out[i].fin == e.fin
-            && s->out[i].heure_connue == e.heure_connue)
-            deja = &s->out[i];
-    if (deja != NULL) {
-        if ((deja->lieu[0] != '\0' && deja->titre[0] != '\0') || s->completions >= COMPLETIONS_MAX)
-            return;
-        s->completions++;
-    }
-
     size_t a = d->debut, b = d->fin;
     if (h != NULL) {
         if (h->debut < a)
@@ -1404,6 +1553,36 @@ static void emettre(Sortie *s, const DateLue *d, const Horaire *h, const Etendue
         if (h->fin > b)
             b = h->fin;
     }
+    /* Ancienne date d'un report : le 16 de « reporté du 16 au 18 », ou de « le 18 au lieu du 16 »
+       (la nouvelle date est la précédente, dans la même phrase). */
+    int precedente = s->occ < *s->nb && meme_phrase(s->x, s->occ_fin, a);
+    e.reportee = d->ancienne || (d->au_lieu && precedente);
+
+    /* Une date répétée complète la première ; au-delà de quelques répétitions, rien à gagner. Une
+       date reportée ne se confond avec aucune autre : la même date, ailleurs, peut être un autre
+       rendez-vous, qui reste actif. */
+    DateTexte *deja = NULL;
+    for (size_t i = 0; i < *s->nb && deja == NULL && !e.reportee; i++)
+        if (!s->out[i].reportee && s->out[i].debut == e.debut && s->out[i].fin == e.fin
+            && s->out[i].heure_connue == e.heure_connue)
+            deja = &s->out[i];
+    size_t indice = deja != NULL ? (size_t)(deja - s->out) : *s->nb;
+    /* « L'examen du 16 décembre est reporté au 18 » : la date lue juste avant, dans la même phrase
+       et avant un mot de report, devient l'ancienne date ; seulement si elle a créé son entrée (une
+       répétition d'une date antérieure servirait aussi à un autre rendez-vous). */
+    if (precedente && !e.reportee && indice != s->occ && s->out[s->occ].pos == s->occ_pos
+        && report_entre(s->x, s->occ_fin, a))
+        s->out[s->occ].reportee = 1;
+    s->occ = indice;
+    s->occ_pos = d->debut;
+    s->occ_fin = b;
+    s->occ_jour = d->jour;
+    if (deja != NULL) {
+        if ((deja->lieu[0] != '\0' && deja->titre[0] != '\0') || s->completions >= COMPLETIONS_MAX)
+            return;
+        s->completions++;
+    }
+
     size_t pd = debut_phrase(s->x, a), pf = fin_phrase(s->x, b);
     /* Le lieu peut se trouver entre la date et son heure : on le cherche dès la fin de la date. */
     Etendue lieu;
@@ -1433,7 +1612,7 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
         return SM_ERR_ARGUMENT;
 
     Texte x = { texte, strlen(texte) };
-    Sortie s = { &x, (maintenant + DECALAGE_TUNIS) / 86400, out, nb, 0 };
+    Sortie s = { &x, (maintenant + DECALAGE_TUNIS) / 86400, out, nb, 0, SIZE_MAX, 0, 0, 0 };
     Jeton prec[2], j;
     size_t examinee = 0, saut, ligne = 0;   /* ligne : premier jeton de la ligne courante */
     int attente = 0;   /* un saut de ligne a été lu dans des blancs coupés par une BARRIERE */
@@ -1455,7 +1634,7 @@ int dates_texte_extraire(const char *texte, int64_t maintenant, DateTexte *out, 
         DateLue d;
         Horaire h, h2;
         const Jeton *dernier = NULL;   /* dernier jeton de l'expression retenue */
-        if (lire_date(&x, &j, prec, s.aujourdhui, &d)) {
+        if (lire_date(&x, &j, prec, s.aujourdhui, &d) || date_reportee(&s, &j, prec, &d)) {
             int heure = heure_apres(&x, &d.dernier, &h);
             if (heure || !d.faible) {
                 /* « Date : 15/12/2026 » en tête de ligne : « Heure : » et « Lieu : » peuvent suivre

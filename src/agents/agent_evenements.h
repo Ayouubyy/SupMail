@@ -60,6 +60,8 @@ typedef struct {
     TypeEvenement type;
     int           par_regles;  /* 1 : trouvé par l'extracteur à règles */
     int           par_ia;      /* 1 : trouvé ou complété par l'IA */
+    int           reportee;    /* 1 : ancienne date d'un report (DateTexte.reportee) : enregistrée
+                                  annulée */
 } EvenementTexte;
 
 typedef struct {

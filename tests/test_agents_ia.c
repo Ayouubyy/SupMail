@@ -617,6 +617,46 @@ static void test_agents_ia_annulation_texte(void)
     banc_fermer(&b);
 }
 
+/* « annule » de l'événement de l'e-mail qui commence par debut ; -1 s'il n'y en a pas. */
+static int annule_de(Banc *b, int64_t id, const char *debut)
+{
+    cJSON *j = api_email(b, id);
+    int annule = -1;
+    const cJSON *ev;
+    cJSON_ArrayForEach(ev, cJSON_GetObjectItemCaseSensitive(j, "evenements"))
+        if (strncmp(texte(ev, "debut"), debut, strlen(debut)) == 0)
+            annule = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ev, "annule"));
+    cJSON_Delete(j);
+    return annule;
+}
+
+/* Phase 4 : « L'examen du 16 décembre est reporté au 18 » gardait les deux dates actives. Le 16
+ * est enregistré annulé, le 18 actif ; « À faire » ne montre que le 18, même si l'étudiant classe
+ * l'e-mail SUSPECT puis le reclasse (le 16 ne revient jamais). */
+static void test_agents_ia_report_texte(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "agia_report_texte", 1);
+    int64_t id = deposer_courriel(&b, "a.eml", ENTETES_DS "Message-ID: <report1@supcom.tn>\r\n",
+                                  "L'examen de traitement du signal du 16 d\xC3\xA9" "cembre est report\xC3\xA9"
+                                  " au 18.");
+    VERIFIER_EGAL_ENTIER(nb_evenements(&b, id), 2);
+    VERIFIER_EGAL_ENTIER(annule_de(&b, id, "2026-12-16"), 1);
+    VERIFIER_EGAL_ENTIER(annule_de(&b, id, "2026-12-18"), 0);
+    b.api.maintenant = utc(2026, 12, 14, 0, 0);
+    cJSON *j = api_lire(&b, "/api/tableau");
+    const cJSON *a_faire = cJSON_GetObjectItemCaseSensitive(j, "a_faire");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(a_faire), 1);
+    VERIFIER(strncmp(texte(cJSON_GetArrayItem(a_faire, 0), "debut"), "2026-12-18", 10) == 0);
+    cJSON_Delete(j);
+
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(b.s, id, CAT_SUSPECT), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(b.s, id, CAT_EXAMEN), SM_OK);
+    VERIFIER_EGAL_ENTIER(annule_de(&b, id, "2026-12-16"), 1);
+    VERIFIER_EGAL_ENTIER(annule_de(&b, id, "2026-12-18"), 0);
+    banc_fermer(&b);
+}
+
 /* Revue p4-integ : le titre et le lieu d'une date du texte viennent du texte masqué (§7.5),
  * comme l'extrait : ni adresse ni téléphone en clair dans la table evenements. */
 static void test_agents_ia_evenement_masque(void)
@@ -817,6 +857,7 @@ void suite_agents_ia(void)
     LANCER(test_agents_ia_ics_et_texte);
     LANCER(test_agents_ia_annulation_ics);
     LANCER(test_agents_ia_annulation_texte);
+    LANCER(test_agents_ia_report_texte);
     LANCER(test_agents_ia_evenement_masque);
     LANCER(test_agents_ia_reception_hors_bornes);
     LANCER(test_agents_ia_sentinelle);

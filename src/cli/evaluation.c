@@ -289,8 +289,9 @@ static size_t retrouver(const Etiquette *e, const EnregistrementEvenement *ev, s
     for (size_t k = 0; k < e->nb_attendus; k++) {
         const DateAttendue *d = &e->attendus[k];
         for (size_t j = 0; j < nb; j++) {
-            int ok = d->journee ? temps_minuit_tunis(ev[j].debut) == d->debut
-                                : ev[j].debut / 60 == d->debut / 60;
+            int ok = !ev[j].annule   /* ancienne date d'un report : pas un rendez-vous */
+                  && (d->journee ? temps_minuit_tunis(ev[j].debut) == d->debut
+                                 : ev[j].debut / 60 == d->debut / 60);
             if (ok && !pris[j]) {
                 pris[j] = 1;
                 n++;

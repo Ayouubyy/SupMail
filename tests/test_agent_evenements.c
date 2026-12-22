@@ -166,6 +166,28 @@ static void test_agent_evenements_ia_ajoute(void)
     banc_ia_fermer(&b);
 }
 
+/* Report (phase 4) : l'ancienne date reste marquée même quand l'IA la rend aussi (et la
+ * complète d'une heure) ; la nouvelle reste active. */
+static void test_agent_evenements_report(void)
+{
+    BancIa b;
+    if (!banc_ia_ouvrir(&b, BANC_IA_DELAI))
+        return;
+    PromptEntree e = entree("Examen", "L'examen du 16 d\xC3\xA9" "cembre est report\xC3\xA9 au 18.");
+    banc_ia_repondre(&b, "{\"evenements\":[{\"titre\":\"Examen\",\"debut\":\"2026-12-16T09:00\"},"
+                         "{\"titre\":\"Examen\",\"debut\":\"2026-12-18\"}]}");
+    ResultatEvenements r;
+    VERIFIER_EGAL_ENTIER(agent_evenements(&b.ctx, b.a, &e, envoi(), 0, NULL, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb, 2);
+    if (r.nb == 2) {
+        VERIFIER_EGAL_ENTIER(r.evenements[0].debut, jour(2026, 12, 16) + 8 * 3600);
+        VERIFIER_EGAL_ENTIER(r.evenements[0].reportee, 1);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].debut, jour(2026, 12, 18) - 3600);
+        VERIFIER_EGAL_ENTIER(r.evenements[1].reportee, 0);
+    }
+    banc_ia_fermer(&b);
+}
+
 /* L'IA contredit une date des règles pour la même phrase : son événement est écarté. */
 static void test_agent_evenements_contradiction(void)
 {
@@ -555,6 +577,7 @@ void suite_agent_evenements(void)
     LANCER(test_agent_evenements_s13_avec_ia);
     LANCER(test_agent_evenements_ia_complete);
     LANCER(test_agent_evenements_ia_ajoute);
+    LANCER(test_agent_evenements_report);
     LANCER(test_agent_evenements_contradiction);
     LANCER(test_agent_evenements_contradiction_reformulee);
     LANCER(test_agent_evenements_meme_jour);
