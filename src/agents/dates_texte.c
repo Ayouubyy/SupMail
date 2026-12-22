@@ -498,6 +498,25 @@ static int sens_report(const Jeton *j, const Jeton *prec)
          : est_mot_de(j, REPORTS_PROCHE) ? REPORT_PROCHE : REPORT_AUCUN;
 }
 
+/* Un mot de report n'est un report que comme verbe (« est reporté », « a été avancé », « sera de
+ * nouveau décalé ») ou nom (« report du », « report au ») ; pas « le groupe avancé », « horaires
+ * décalés ». */
+static const char *const AUXILIAIRES[] = {
+    "est", "sont", "sera", "seront", "serait", "seraient", "ete", "etait", "etaient", "etre", "soit",
+    "soient", "fut", NULL,
+};
+static const char *const NOMS_REPORT[] = { "report", "reports", NULL };
+/* Négations (« n'est pas reporté », « sans report », « aucun report ») ; « n' » à part. */
+static const char *const NEGATIONS[] = { "ne", "pas", "sans", "aucun", "aucune", "non", "jamais", NULL };
+/* Mots qui ouvrent une autre proposition : « …, mais le TP est reporté ». */
+static const char *const RUPTURES[] = { "mais", "tandis", "cependant", "toutefois", NULL };
+/* Après une virgule, « et » ou « ou » : un autre sujet (« …, et les soutenances auront lieu »). */
+static const char *const SUJETS[] = {
+    "le", "la", "les", "l", "un", "une", "des", "ce", "cet", "cette", "ces", "c", "celle", "celui",
+    "celles", "ceux", "son", "sa", "ses", "leur", "leurs", "notre", "nos", "votre", "vos", "mon", "ma",
+    "mes", "il", "elle", "ils", "elles", "on", "nous", "vous", "je", "j", "et", "ou", NULL,
+};
+
 /* Jour du mois (0 ou 13 : débordement sur l'année voisine) ; -1 s'il n'existe pas. */
 static int64_t jour_du_mois(int annee, int mois, int jour)
 {
@@ -711,9 +730,12 @@ static int lire_date(const Texte *x, const Jeton *j, const Jeton prec[2], int64_
                     point_abreviation(x, &s, &e);
             }
             if (lire_jma(x, &e, &b, &fin2) && plage(&a, &b, aujourdhui, r)) {
-                if (sens_report(&prec[0], &prec[1]) != REPORT_AUCUN) {
-                    /* « reporté du 16 au 18 décembre » : le 16, ancienne date ; « au 18 décembre »
-                       est lu ensuite comme une date. */
+                int sens = sens_report(&prec[0], &prec[1]);
+                if ((sens == REPORT_APRES || sens == REPORT_PROCHE) && r->jour_fin > r->jour
+                    && (est_mot_de(&prec[1], AUXILIAIRES) || est_mot_de(&prec[0], NOMS_REPORT))) {
+                    /* « est reporté du 16 au 18 décembre », « report du 16 au 18 » : le 16, ancienne
+                       date ; « au 18 décembre » est lu ensuite comme une date. « avancé du 14 au
+                       18 » irait à rebours, « niveau avancé du 14 au 18 » est une plage. */
                     r->jour_fin = -1;
                     r->ancienne = 1;
                     r->dernier = fin_a;
@@ -1464,29 +1486,47 @@ static int meme_phrase(const Texte *x, size_t a, size_t b)
     return 1;
 }
 
-/* Un mot de report dans [a, b) (b - a ≤ FENETRE) ? */
+/* [a, b) (b - a ≤ FENETRE), entre une date et la suivante, en fait-il un report de la première ?
+ * Il y faut un mot de report employé comme verbe (un auxiliaire au plus deux mots avant lui) ou
+ * suivi de « au » (« DS du 16 reporté au 18 », « report au 18 »), ou le nom suivi de « du » ; et
+ * aucune négation (« n'est pas reporté », « sans report ») ni autre proposition (« mais », « tandis
+ * que », une virgule, « et » ou « ou » suivis d'un sujet : « …, et les soutenances »). Dans le
+ * doute, rien : mieux vaut l'ancienne date en trop que la nouvelle perdue. */
 static int report_entre(const Texte *x, size_t a, size_t b)
 {
-    Jeton prec, j;
+    Jeton prec, j, k;
+    int trouve = 0, depuis_aux = 3;   /* mots lus depuis le dernier auxiliaire (3 : trop loin) */
     memset(&prec, 0, sizeof prec);
     lire(x, a, &j);
     while (j.type != J_FIN && j.fin <= b) {
-        if (sens_report(&j, &prec) != REPORT_AUCUN)
-            return 1;
+        if (est_mot_de(&j, NEGATIONS) || (est_apostrophe(&j) && est_mot(&prec, "n"))
+            || est_mot_de(&j, RUPTURES)
+            || ((est_signe(&prec, ',') || est_mot(&prec, "et") || est_mot(&prec, "ou"))
+                && est_mot_de(&j, SUJETS)))
+            return 0;
+        if (!trouve && sens_report(&j, &prec) != REPORT_AUCUN) {
+            lire(x, j.fin, &k);
+            trouve = depuis_aux < 3 || est_mot(&k, "au") || (est_mot_de(&j, NOMS_REPORT) && est_mot(&k, "du"));
+        }
+        if (est_mot_de(&j, AUXILIAIRES))
+            depuis_aux = 0;
+        else if (j.type == J_MOT && depuis_aux < 3)
+            depuis_aux++;
         prec = j;
         lire(x, j.fin, &j);
     }
-    return 0;
+    return trouve;
 }
 
 /* « reporté au 18 » : la nouvelle date d'un report, écrite sans mois, après une date de la même
- * phrase (la dernière lue) dont elle prend le mois. */
+ * phrase (la dernière lue) dont elle prend le mois ; pas « n'est pas reporté au 18 »
+ * (report_entre). */
 static int date_reportee(const Sortie *s, const Jeton *j, const Jeton prec[2], DateLue *r)
 {
     int jour, sens;
     Jeton dernier;
     if (s->occ >= *s->nb || !lire_jour_reporte(s->x, j, prec, &jour, &sens, &dernier)
-        || !meme_phrase(s->x, s->occ_fin, j->debut))
+        || !meme_phrase(s->x, s->occ_fin, j->debut) || !report_entre(s->x, s->occ_fin, j->debut))
         return 0;
     memset(r, 0, sizeof *r);
     r->jour = jour_du_report(s->occ_jour, jour, sens);

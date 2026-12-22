@@ -530,6 +530,59 @@ static void test_dates_texte_reports(void)
         VERIFIER(d[i].reportee == 1 && d[i + 1].reportee == 0);
 }
 
+/* Le texte donne une seule plage [debut, fin), non reportée. */
+static void une_plage(int ligne, const char *texte, int64_t debut, int64_t fin)
+{
+    DateTexte d[NB_MAX];
+    size_t nb = extraire(ligne, texte, NOV25, d, NB_MAX);
+    mt_egal_entier((long long)nb, 1, texte, "nombre de dates", __FILE__, ligne);
+    if (nb != 1)
+        return;
+    mt_egal_entier(d[0].debut, debut, texte, "debut", __FILE__, ligne);
+    mt_egal_entier(d[0].fin, fin, texte, "fin", __FILE__, ligne);
+    mt_egal_entier(d[0].reportee, 0, texte, "reportee", __FILE__, ligne);
+}
+#define UNE_PLAGE(...) une_plage(__LINE__, __VA_ARGS__)
+
+/* Revue p7-coeur : un mot de report nié, d'une autre proposition ou adjectif ne fait pas d'une date
+   active une ancienne date (annulée, invisible dans « À faire »). */
+static void test_dates_texte_reports_douteux(void)
+{
+    SANS_REPORT("Contrairement à ce qui a été annoncé, l'examen du 16 décembre n'est pas reporté au "
+                "18 décembre.", 2);
+    SANS_REPORT("L'examen du 16 décembre ne sera pas reporté malgré la grève du 15 décembre.", 2);
+    SANS_REPORT("L'examen du 16 décembre n'est pas reporté au 18.", 1);
+    SANS_REPORT("La remise des rapports est fixée au 14 décembre, sans report possible, et les "
+                "soutenances auront lieu le 18 décembre.", 2);
+    SANS_REPORT("Le DS du 16 décembre est maintenu, mais le TP est reporté au 18 décembre.", 2);
+    SANS_REPORT("Le DS du 16 décembre est maintenu et le TP est reporté au 18 décembre.", 2);
+    SANS_REPORT("Séance du 14 décembre pour le groupe avancé, séance du 16 décembre pour les "
+                "débutants.", 2);
+    SANS_REPORT("La séance du 14 décembre est pour le groupe avancé, celle du 16 décembre pour les "
+                "débutants.", 2);
+
+    /* « avancé », « décalés » adjectifs devant « du X au Y » : la plage reste entière. */
+    UNE_PLAGE("Formation Python niveau avancé du 14 au 18 décembre en salle B12.", minuit(2026, 12, 14),
+              minuit(2026, 12, 19));
+    UNE_PLAGE("Semaine des examens avancée du 4 au 8 janvier, salle B12.", minuit(2027, 1, 4),
+              minuit(2027, 1, 9));
+    UNE_PLAGE("Bibliothèque : horaires décalés du 14 au 18 décembre.", minuit(2026, 12, 14),
+              minuit(2026, 12, 19));
+    UNE_PLAGE("L'examen n'est pas reporté du 16 au 18 décembre.", minuit(2026, 12, 16),
+              minuit(2026, 12, 19));
+    /* « avancé du 14 au 18 » irait à rebours : jamais un report. */
+    UNE_PLAGE("Le stage est avancé du 14 au 18 décembre.", minuit(2026, 12, 14), minuit(2026, 12, 19));
+
+    /* Les reports écrits comme un verbe ou un nom restent vus. */
+    REPORT("DS du 16 décembre reporté au 18 décembre.", minuit(2026, 12, 16), minuit(2026, 12, 18));
+    REPORT("Report du 16 au 18 décembre pour le DS.", minuit(2026, 12, 16), minuit(2026, 12, 18));
+    REPORT("La séance est décalée du 14 au 16 décembre.", minuit(2026, 12, 14), minuit(2026, 12, 16));
+    REPORT("Le DS du 16 décembre, prévu en amphi A, est reporté au 18 décembre.", minuit(2026, 12, 16),
+           minuit(2026, 12, 18));
+    REPORT("Le DS du 16 décembre sera de nouveau reporté au 18 décembre.", minuit(2026, 12, 16),
+           minuit(2026, 12, 18));
+}
+
 static void test_dates_texte_plusieurs(void)
 {
     const char *t = "DS le 3 décembre à 9h en amphi A. TP le 4 décembre à 14h, salle B12.\n"
@@ -970,6 +1023,7 @@ void suite_dates_texte(void)
     LANCER(test_dates_texte_titres);
     LANCER(test_dates_texte_plage_jours);
     LANCER(test_dates_texte_reports);
+    LANCER(test_dates_texte_reports_douteux);
     LANCER(test_dates_texte_plusieurs);
     LANCER(test_dates_texte_citations);
     LANCER(test_dates_texte_faux_positifs);
