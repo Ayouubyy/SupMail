@@ -1427,6 +1427,286 @@ test("tableau : proposition en erreur, message et boutons rendus", async () => {
   assert.equal(exigerCle(p, "p-31-activer").getAttribute("aria-disabled"), null);
 });
 
+/* ---- Réglages ---- */
+
+test("vues : Calendrier et Réglages dans la navigation, chacune à son adresse", async () => {
+  const p = await ouvrirEtAttendre();
+  assert.equal(parId(p, "lien-calendrier").getAttribute("href"), "#calendrier");
+  assert.equal(parId(p, "lien-reglages").getAttribute("href"), "#reglages");
+  for (const [hash, vue, lien, titre] of [["#calendrier", "vue-calendrier", "lien-calendrier", /^Calendrier/],
+    ["#reglages", "vue-reglages", "lien-reglages", /^Réglages/]]) {
+    p.location.hash = hash;
+    evenement(p.fenetre, "hashchange");
+    await attendre();
+    assert.equal(parId(p, vue).hidden, false, vue);
+    for (const autre of ["vue-tableau", "vue-emails", "vue-calendrier", "vue-reglages"]) {
+      if (autre !== vue) assert.equal(parId(p, autre).hidden, true, autre);
+    }
+    assert.equal(parId(p, lien).getAttribute("aria-current"), "page");
+    assert.equal(parId(p, "lien-tableau").getAttribute("aria-current"), null);
+    assert.match(p.doc.title, titre);
+  }
+});
+
+function ouvrirReglages(reglages) {
+  return ouvrirEtAttendre(Object.assign({ hash: "#reglages" }, reglages || {}));
+}
+
+const SEUILS = ["taille_email_max_mo", "taille_pj_max_mo", "nb_pj_max", "ratio_max", "debit_max"];
+
+test("réglages : chemins, IA, cinq seuils avec leurs limites, note « prochain démarrage »", async () => {
+  const p = await ouvrirReglages();
+  assert.equal(requetes(p, "GET", "/api/reglages").length, 1);
+  assert.equal(requetes(p, "GET", "/api/regles").length, 1);
+  assert.equal(requetes(p, "GET", "/api/alertes?page=1").length, 1);
+  assert.equal(parId(p, "r-dossier_depot").value, "C:\\SupMail\\depot");
+  assert.equal(parId(p, "r-modele_gguf").value, "");
+  assert.equal(parId(p, "r-ia_active").checked, true);
+  assert.equal(parId(p, "r-taille_email_max_mo").value, "25");
+  assert.equal(parId(p, "r-taille_email_max_mo").getAttribute("min"), "1");
+  assert.equal(parId(p, "r-taille_email_max_mo").getAttribute("max"), "100");
+  assert.match(parId(p, "r-taille_email_max_mo-aide").textContent, /entre 1 et 100/);
+  assert.match(parId(p, "r-ratio_max-aide").textContent, /entre 10 et 400/);
+  for (const cle of ["dossier_depot", "modele_gguf", "ia_active"].concat(SEUILS)) {
+    assert.ok(p.doc.trouver((n) => n.tagName === "LABEL" && n.getAttribute("for") === "r-" + cle), "étiquette " + cle);
+  }
+  const note = parId(p, "r-dossier_depot-note");
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /prendra effet au prochain démarrage/);
+  assert.equal(parId(p, "r-modele_gguf-note").hidden, true);
+  verifierAdresses(p);
+});
+
+test("réglages : limites et chemins vérifiés avant l'envoi ; seuls les réglages changés partent", async () => {
+  const p = await ouvrirReglages();
+  const email = parId(p, "r-taille_email_max_mo");
+  const enregistrer = parId(p, "r-enregistrer");
+  for (const v of ["101", "0", "2.5", "abc", "", "-3"]) {
+    saisir(email, v);
+    enregistrer.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/reglages").length, 0, "« " + v + " » refusé");
+    assert.match(parId(p, "r-taille_email_max_mo-erreur").textContent, /entre 1 et 100/, v);
+    assert.equal(email.getAttribute("aria-invalid"), "true");
+    exigerFocus(p, email);
+  }
+  saisir(email, "30");
+  const modele = parId(p, "r-modele_gguf");
+  for (const [v, m] of [["modeles/qwen.gguf", /absolu/], ["C:\\" + "a".repeat(260), /260/], ["C:\\a\u0001b", /caractère/]]) {
+    saisir(modele, v);
+    enregistrer.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/reglages").length, 0, v);
+    assert.match(parId(p, "r-modele_gguf-erreur").textContent, m, v);
+    exigerFocus(p, modele);
+  }
+  saisir(modele, "D:\\IA\\qwen2.5-3b-instruct-q4_k_m.gguf");
+  parId(p, "r-ia_active").click();
+  enregistrer.click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/reglages");
+  assert.equal(r.length, 1);
+  assert.deepEqual(JSON.parse(r[0].corps),
+    { modele_gguf: "D:\\IA\\qwen2.5-3b-instruct-q4_k_m.gguf", ia_active: false, taille_email_max_mo: 30 });
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(email.getAttribute("aria-invalid"), null);
+  assert.equal(parId(p, "r-taille_email_max_mo-erreur").textContent, "");
+  assert.equal(parId(p, "r-modele_gguf-note").hidden, false);
+  assert.match(parId(p, "annonce").textContent, /Réglages enregistrés/);
+  enregistrer.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/reglages").length, 1, "rien de changé, rien d'envoyé");
+  assert.match(parId(p, "annonce").textContent, /Aucun changement/);
+});
+
+test("réglages : chemin vidé envoyé comme null ; erreur du serveur à côté du champ", async () => {
+  const p = await ouvrirReglages({
+    preparer: (api) => {
+      api.erreurs["POST /api/reglages"] = [400, { erreur: "Seuil refusé par le serveur.", champ: "debit_max" }];
+    },
+  });
+  saisir(parId(p, "r-debit_max"), "60");
+  saisir(parId(p, "r-dossier_depot"), "");
+  parId(p, "r-enregistrer").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/reglages")[0].corps), { dossier_depot: null, debit_max: 60 });
+  assert.match(parId(p, "r-debit_max-erreur").textContent, /Seuil refusé par le serveur/);
+  exigerFocus(p, parId(p, "r-debit_max"));
+  p.api.erreurs["POST /api/reglages"] = [500, { erreur: "Base de données indisponible." }];
+  parId(p, "r-enregistrer").click();
+  await attendre();
+  assert.match(parId(p, "reglages-erreur").textContent, /Base de données indisponible/);
+});
+
+test("réglages : réglages indisponibles, le formulaire ne s'envoie pas", async () => {
+  const p = await ouvrirReglages({ preparer: (api) => { api.erreurs["GET /api/reglages"] = [500, { erreur: "Panne." }]; } });
+  assert.match(parId(p, "reglages-erreur").textContent, /Panne/);
+  parId(p, "r-enregistrer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/reglages").length, 0);
+});
+
+test("réglages : tableau des règles (condition, valeur, catégorie, origine, utilisations, état)", async () => {
+  const p = await ouvrirReglages();
+  const r1 = exigerCle(p, "g-1").textContent;
+  for (const m of [/Expéditeur/, /scolarite@supcom\.tn/, /Administration/, /Par défaut/, /12/]) assert.match(r1, m);
+  assert.equal(exigerCle(p, "g-1-active").checked, true);
+  const r3 = exigerCle(p, "g-3").textContent;
+  assert.match(r3, /Mot-clé/);
+  assert.match(r3, /<script>alert\(1\)<\/script>\[U\+202E\]/);
+  assert.match(r3, /Manuelle/);
+  assert.ok(!r3.includes("\u202E"));
+  assert.equal(exigerCle(p, "g-3-active").checked, false);
+  assert.ok(!p.doc.creations.includes("SCRIPT"));
+});
+
+test("réglages : ajouter une règle (contrôles, doublon 409, succès)", async () => {
+  const p = await ouvrirReglages();
+  const champ = parId(p, "nr-champ"), valeur = parId(p, "nr-valeur"), cat = parId(p, "nr-categorie");
+  const ajouter = parId(p, "nr-ajouter");
+  for (const [c, v, m] of [["mot_cle", "a", /2 à 64/], ["mot_cle", "x".repeat(65), /2 à 64/],
+    ["expediteur", "pas une adresse", /adresse/], ["domaine", "supcom", /domaine/]]) {
+    choisir(champ, c);
+    saisir(valeur, v);
+    choisir(cat, "CLUB");
+    ajouter.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/regles").length, 0, c + " « " + v + " »");
+    assert.match(parId(p, "nr-valeur-erreur").textContent, m, v);
+    exigerFocus(p, valeur);
+  }
+  choisir(champ, "domaine");
+  saisir(valeur, "SUPCOM.tn");
+  ajouter.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regles").length, 1);
+  assert.match(parId(p, "nr-valeur-erreur").textContent, /existe déjà/);
+  exigerFocus(p, valeur);
+  saisir(valeur, "ieee.org");
+  choisir(cat, "");
+  ajouter.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regles").length, 1);
+  assert.match(parId(p, "nr-categorie-erreur").textContent, /catégorie/i);
+  choisir(cat, "CLUB");
+  ajouter.click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/regles");
+  assert.equal(r.length, 2);
+  assert.deepEqual(JSON.parse(r[1].corps), { champ: "domaine", valeur: "ieee.org", categorie: "CLUB" });
+  assert.match(exigerCle(p, "g-40").textContent, /ieee\.org/);
+  assert.match(exigerCle(p, "g-40").textContent, /Manuelle/);
+  assert.equal(valeur.value, "", "formulaire vidé");
+  assert.match(parId(p, "annonce").textContent, /Règle ajoutée/);
+});
+
+test("réglages : modifier, désactiver et supprimer une règle", async () => {
+  const p = await ouvrirReglages();
+  exigerCle(p, "g-2-modifier").click();
+  const v = exigerCle(p, "g-2-valeur");
+  exigerFocus(p, v);
+  assert.equal(v.value, "supcom.tn");
+  saisir(v, "supcom");
+  exigerCle(p, "g-2-enregistrer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/2").length, 0);
+  assert.match(parId(p, "g-2-erreur").textContent, /domaine/);
+  exigerFocus(p, exigerCle(p, "g-2-valeur"));
+  saisir(exigerCle(p, "g-2-valeur"), "supcom.tn");
+  choisir(exigerCle(p, "g-2-categorie"), "ADMINISTRATION");
+  evenement(exigerCle(p, "g-2-valeur"), "keydown", { key: "Enter" });
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/2")[0].corps), { categorie: "ADMINISTRATION" });
+  assert.match(exigerCle(p, "g-2").textContent, /Administration/);
+  assert.equal(parCle(p, "g-2-valeur"), null, "édition refermée");
+  exigerFocus(p, exigerCle(p, "g-2-modifier"));
+  exigerCle(p, "g-1-modifier").click();
+  evenement(exigerCle(p, "g-1-valeur"), "keydown", { key: "Escape" });
+  assert.equal(parCle(p, "g-1-valeur"), null, "Échap annule");
+  exigerFocus(p, exigerCle(p, "g-1-modifier"));
+  const active = exigerCle(p, "g-1-active");
+  active.click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/1")[0].corps), { active: false });
+  assert.equal(exigerCle(p, "g-1-active").checked, false);
+  exigerFocus(p, exigerCle(p, "g-1-active"));
+  const s = exigerCle(p, "g-3-supprimer");
+  s.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/3/supprimer").length, 0);
+  s.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/3/supprimer").length, 1);
+  assert.equal(parCle(p, "g-3"), null);
+  assert.match(parId(p, "annonce").textContent, /Règle supprimée/);
+});
+
+test("réglages : activer une règle échoue, la case revient à son état", async () => {
+  const p = await ouvrirReglages({ preparer: (api) => { api.erreurs["POST /api/regle/3"] = [500, { erreur: "Panne." }]; } });
+  exigerCle(p, "g-3-active").click();
+  await attendre();
+  assert.equal(exigerCle(p, "g-3-active").checked, false);
+  assert.match(parId(p, "annonce").textContent, /Panne/);
+});
+
+test("réglages : journal des alertes, 50 par page, lecture seule, lien vers l'e-mail", async () => {
+  const p = await ouvrirReglages();
+  const liste = parId(p, "alertes-liste");
+  assert.equal(liste.children.length, 50);
+  assert.match(parId(p, "alertes-page").textContent, /Page 1 sur 2/);
+  assert.match(parId(p, "alertes-resume").textContent, /60\u00a0alertes/);
+  const a = exigerCle(p, "a-999").textContent;
+  assert.match(a, /Bombe de décompression : archive ZIP 1 pour 1/);
+  assert.match(a, /Élevée/);
+  assert.match(a, /Pièces jointes/);
+  assert.match(a, /<img src=x onerror=alert\(1\)>\[U\+202E\]/);
+  assert.ok(!a.includes("\u202E"));
+  assert.match(exigerCle(p, "a-998").textContent, /regle_future/);
+  assert.match(exigerCle(p, "a-995").textContent, /Trop d'e-mails en une minute/);
+  assert.equal(parCle(p, "a-995-email"), null, "alerte sans e-mail : pas de lien");
+  exigerCle(p, "a-999-email").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/email/5").length, 1);
+  parId(p, "detail-fermer").click();
+  exigerFocus(p, exigerCle(p, "a-999-email"));
+  assert.equal(parId(p, "alertes-precedente").disabled, true);
+  parId(p, "alertes-suivante").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/alertes?page=2").length, 1);
+  assert.equal(liste.children.length, 10);
+  assert.equal(parId(p, "alertes-suivante").disabled, true);
+  assert.equal(requetes(p, "POST").length, 0, "lecture seule");
+});
+
+test("identifiants (phase 5) : seuls des entiers positifs entrent dans les adresses", async () => {
+  const p = await ouvrirEtAttendre({
+    hash: "#calendrier",
+    preparer: (api) => {
+      api.evenements.push({ id: "12/../x", email_id: "5?x", titre: "Piège", debut: "2026-12-09T09:00:00+01:00",
+        fin: null, journee: false, lieu: null, type: "examen", priorite: "basse", source: "ics", annule: false,
+        retenu: false });
+      api.regles.push({ id: -1, champ: "domaine", valeur: "piege.tn", categorie: "CLUB", origine: "manuelle",
+        utilisations: 0, active: true });
+      api.tableau.regles_proposees.push({ id: "31/../32", champ: "expediteur", valeur: "a@b.tn", categorie: "CLUB",
+        corrections: 3 });
+      api.alertes[0].email_id = "5/x";
+    },
+  });
+  p.location.hash = "#reglages";
+  evenement(p.fenetre, "hashchange");
+  await attendre();
+  assert.match(parId(p, "cal-grille").textContent, /Piège/);
+  assert.match(parId(p, "regles-liste").textContent, /piege\.tn/);
+  for (const b of p.doc.getElementsByTagName("button")) {
+    if (!b.disabled && b.getAttribute("id") !== "actualiser") {
+      b.click();
+      b.click();
+    }
+  }
+  await attendre();
+  verifierAdresses(p);
+});
+
 /* ---- Lancement ---- */
 
 (async () => {

@@ -1539,6 +1539,7 @@ input[type="checkbox"] {
 
 .cal-evts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.1875rem;
 }
 
@@ -1594,9 +1595,6 @@ input[type="checkbox"] {
 }
 
 .evt-etat {
-  padding: 0 0.3125rem;
-  border-radius: 3px;
-  background: var(--surface);
   color: var(--texte-2);
   font-size: 0.6875rem;
   font-weight: 650;
@@ -1622,7 +1620,6 @@ input[type="checkbox"] {
 }
 
 .evt.evt-retenu .evt-etat {
-  background: var(--alerte-doux);
   color: var(--alerte);
 }
 
@@ -1790,6 +1787,262 @@ input[type="checkbox"] {
 .cal-formulaire {
   padding-top: 0.875rem;
   border-top: 1px solid var(--bord);
+}
+
+/* ---- Réglages ---- */
+
+.vue-reglages {
+  display: grid;
+  gap: 1rem;
+  max-width: 72rem;
+}
+
+.vue-reglages > h1 {
+  font-size: 1.25rem;
+}
+
+.reglages-formulaire {
+  gap: 1.5rem;
+  padding: 1rem;
+}
+
+.groupe-champs {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.groupe-champs legend {
+  margin-bottom: 0.625rem;
+  padding: 0;
+  font-size: 0.9375rem;
+  font-weight: 680;
+}
+
+.groupe-champs > .champ {
+  max-width: 40rem;
+}
+
+.groupe-seuils {
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 1rem 1.25rem;
+}
+
+.groupe-seuils > .aide-champ {
+  grid-column: 1 / -1;
+  margin-top: -0.375rem;
+}
+
+.groupe-seuils input {
+  max-width: 10rem;
+}
+
+.champ-chemin {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 0.875rem !important;
+}
+
+.aide-champ {
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+.aide-champ:empty {
+  display: none;
+}
+
+.note-champ {
+  color: var(--alerte);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.champ-case .aide-champ,
+.champ-case .note-champ {
+  flex: 1 0 100%;
+}
+
+.reglages-formulaire > .actions,
+.nouvelle-regle > .actions {
+  margin-top: 0;
+}
+
+/* Règles : un tableau sur grand écran, une fiche par règle sur petit écran. */
+.table-regles-cadre {
+  overflow-x: auto;
+}
+
+.table-regles {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.table-regles th {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--bord);
+  color: var(--texte-2);
+  font-size: 0.75rem;
+  font-weight: 620;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table-regles td {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--bord);
+  vertical-align: middle;
+}
+
+.table-regles td.vide {
+  color: var(--texte-2);
+}
+
+.regle-valeur {
+  min-width: 10rem;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.regle-champ,
+.regle-origine {
+  color: var(--texte-2);
+  white-space: nowrap;
+}
+
+.regle-nombre {
+  font-variant-numeric: tabular-nums;
+}
+
+.regle-boutons {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  margin-top: 0;
+}
+
+.table-regles tr.en-edition td {
+  background: var(--surface-2);
+}
+
+.en-edition input[type="text"],
+.en-edition select {
+  min-width: 10rem;
+}
+
+.nouvelle-regle {
+  padding: 1rem;
+  background: var(--surface-2);
+  border-radius: 0 0 var(--rayon) var(--rayon);
+}
+
+.nouvelle-regle h3 {
+  font-size: 0.9375rem;
+  font-weight: 680;
+}
+
+.nouvelle-regle .rangee {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  align-items: start;
+}
+
+.nouvelle-regle select {
+  width: 100%;
+  min-height: 2.25rem;
+}
+
+@media (max-width: 48rem) {
+  .table-regles thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table-regles,
+  .table-regles tbody,
+  .table-regles tr {
+    display: block;
+  }
+
+  .table-regles tr {
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--bord);
+  }
+
+  .table-regles td {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+    gap: 0.75rem;
+    min-width: 0;
+    padding: 0.1875rem 0;
+    border: 0;
+  }
+
+  .table-regles td[data-entete]::before {
+    content: attr(data-entete);
+    color: var(--texte-2);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .table-regles td.regle-actions,
+  .table-regles td.vide {
+    display: block;
+    padding-top: 0.375rem;
+  }
+
+  .regle-boutons {
+    justify-content: flex-start;
+  }
+
+  .regle-champ,
+  .regle-origine {
+    white-space: normal;
+  }
+}
+
+/* Journal des alertes. */
+.alerte {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.alerte-tete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.625rem;
+}
+
+.alerte-raison {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.alerte-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.875rem;
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+.alerte-objet {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.alerte-meta .bouton {
+  margin-left: auto;
 }
 
 /* ---- Annonces (résultat des actions) ---- */

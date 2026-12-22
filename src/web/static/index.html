@@ -17,6 +17,7 @@
     <a id="lien-tableau" href="#tableau" aria-current="page">Tableau de bord</a>
     <a id="lien-emails" href="#emails">Tous les e-mails</a>
     <a id="lien-calendrier" href="#calendrier">Calendrier</a>
+    <a id="lien-reglages" href="#reglages">Réglages</a>
   </nav>
   <div class="etat-maj">
     <span id="maj" class="maj">Chargement…</span>
@@ -137,6 +138,97 @@
         <div id="cal-fiche-contenu" class="cal-fiche-contenu"></div>
       </section>
     </div>
+  </div>
+  <div id="vue-reglages" class="vue-reglages" hidden>
+    <h1 id="titre-reglages" tabindex="-1">Réglages</h1>
+    <section class="bloc" aria-labelledby="titre-fonctionnement">
+      <div class="bloc-tete">
+        <h2 id="titre-fonctionnement" tabindex="-1">Fonctionnement</h2>
+        <p class="bloc-note">Dossier surveillé, modèle d'IA et seuils des contrôles de sécurité.</p>
+      </div>
+      <form id="reglages-formulaire" class="formulaire reglages-formulaire" novalidate aria-labelledby="titre-fonctionnement">
+        <fieldset id="reglages-fichiers" class="groupe-champs">
+          <legend>Fichiers</legend>
+        </fieldset>
+        <fieldset id="reglages-ia" class="groupe-champs">
+          <legend>Intelligence artificielle</legend>
+        </fieldset>
+        <fieldset id="reglages-seuils" class="groupe-champs groupe-seuils">
+          <legend>Seuils de sécurité</legend>
+          <p class="aide-champ">Au-delà, l'e-mail est mis en quarantaine ; l'original reste dans Outlook.</p>
+        </fieldset>
+        <p id="reglages-erreur" class="erreur-formulaire"></p>
+        <div class="actions">
+          <button id="r-enregistrer" class="bouton principal" type="submit" data-entite="reglages">Enregistrer</button>
+        </div>
+      </form>
+    </section>
+    <section class="bloc" aria-labelledby="titre-regles">
+      <div class="bloc-tete">
+        <h2 id="titre-regles" tabindex="-1">Règles de classement</h2>
+        <p class="bloc-note">Appliquées avant l'IA : la première règle active qui correspond donne la catégorie.</p>
+      </div>
+      <div class="table-regles-cadre">
+        <table class="table-regles">
+          <caption class="visuellement-cache">Règles de classement</caption>
+          <thead>
+            <tr>
+              <th scope="col">Condition</th>
+              <th scope="col">Valeur</th>
+              <th scope="col">Catégorie</th>
+              <th scope="col">Origine</th>
+              <th scope="col">Utilisations</th>
+              <th scope="col">Active</th>
+              <th scope="col"><span class="visuellement-cache">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="regles-liste"></tbody>
+        </table>
+      </div>
+      <form id="nouvelle-regle" class="formulaire nouvelle-regle" novalidate aria-labelledby="titre-nouvelle-regle">
+        <h3 id="titre-nouvelle-regle">Ajouter une règle</h3>
+        <div class="rangee">
+          <div class="champ">
+            <label for="nr-champ">Condition</label>
+            <select id="nr-champ" aria-describedby="nr-champ-erreur">
+              <option value="expediteur" selected>Expéditeur</option>
+              <option value="domaine">Domaine</option>
+              <option value="mot_cle">Mot-clé</option>
+            </select>
+            <p id="nr-champ-erreur" class="erreur-champ"></p>
+          </div>
+          <div class="champ">
+            <label for="nr-valeur">Valeur</label>
+            <input id="nr-valeur" type="text" spellcheck="false" autocomplete="off" aria-describedby="nr-valeur-erreur">
+            <p id="nr-valeur-erreur" class="erreur-champ"></p>
+          </div>
+          <div class="champ">
+            <label for="nr-categorie">Catégorie</label>
+            <select id="nr-categorie" aria-describedby="nr-categorie-erreur">
+              <option value="" selected>Choisir…</option>
+            </select>
+            <p id="nr-categorie-erreur" class="erreur-champ"></p>
+          </div>
+        </div>
+        <p id="nr-erreur" class="erreur-formulaire"></p>
+        <div class="actions">
+          <button id="nr-ajouter" class="bouton principal" type="submit" data-entite="nouvelle-regle">Ajouter</button>
+        </div>
+      </form>
+    </section>
+    <section class="bloc" aria-labelledby="titre-alertes">
+      <div class="bloc-tete">
+        <h2 id="titre-alertes" tabindex="-1">Journal des alertes</h2>
+        <span id="alertes-resume" class="bloc-portee"></span>
+        <p class="bloc-note">Alertes des contrôles de sécurité, des plus récentes aux plus anciennes. Lecture seule.</p>
+      </div>
+      <ul id="alertes-liste" class="liste liste-alertes"></ul>
+      <nav class="pagination" aria-label="Pages du journal">
+        <button id="alertes-precedente" class="bouton" type="button">Précédente</button>
+        <span id="alertes-page" class="page-etat"></span>
+        <button id="alertes-suivante" class="bouton" type="button">Suivante</button>
+      </nav>
+    </section>
   </div>
 </main>
 <aside id="detail" class="detail" aria-labelledby="detail-titre" hidden>

@@ -137,6 +137,9 @@
     /* Calendrier : mode, jour de référence (jours depuis 1970 à Tunis), période affichée, fiche. */
     cal: { mode: "mois", jour: null, periode: null, evenements: [], numero: 0, chargee: false, fiche: null,
       origine: null, edition: false },
+    /* Réglages : valeurs du serveur (null tant qu'elles ne sont pas lues), règles, journal. */
+    reglages: { chargee: false, valeurs: null, limites: {}, numero: 0, regles: [], reglesAJour: false,
+      numeroRegles: 0, edition: null, alertes: { page: 1, pages: 1, numero: 0 } },
   };
 
   /* ---- Outils ---- */
@@ -1167,6 +1170,7 @@
           t.regles_proposees = tableau(t.regles_proposees).filter((x) => !objet(x) || x.id !== r.id);
           dessinerPropositions(t);
         }
+        etat.reglages.reglesAJour = false;            /* la liste des réglages est à relire */
         annoncer(action === "activer"
           ? "Règle activée : " + (ligne(r.valeur) || "(vide)") + " → " + libelleCategorie(r.categorie) + "."
           : "Règle refusée : elle ne sera plus proposée.");
@@ -1285,6 +1289,8 @@
       /* Liste intégrée : la même que celle du serveur. */
     }
     remplirFiltreCategories();
+    remplirCategoriesRegle();
+    if (etat.reglages.reglesAJour) dessinerRegles();
   }
 
   function remplirFiltreCategories() {
@@ -1305,6 +1311,7 @@
   function actualiser(auto) {
     if (etat.vue === "emails" && !auto) chargerListe();
     if (etat.vue === "calendrier" && !auto && !etat.cal.edition) chargerCalendrier();
+    if (etat.vue === "reglages" && !auto) chargerReglages();
     return chargerTableau(auto);
   }
 
@@ -1553,9 +1560,8 @@
 
   /* Boutons de page après un chargement. Celui qui a le focus et ne sert plus (première ou
    * dernière page atteinte) le cède d'abord à la première ligne : désactivé, il le perdrait. */
-  function finirPagination(liste) {
-    const l = etat.liste;
-    const boutons = [[$("page-precedente"), l.page <= 1], [$("page-suivante"), l.page >= l.pages]];
+  function finirPagination(liste, l = etat.liste, ids = ["page-precedente", "page-suivante"]) {
+    const boutons = [[$(ids[0]), l.page <= 1], [$(ids[1]), l.page >= l.pages]];
     occuper(boutons.map((b) => b[0]), false);
     const actif = document.activeElement;
     if (boutons.some(([b, inutile]) => inutile && b === actif)) {
@@ -2236,9 +2242,584 @@
     }
   }
 
+  /* ---- Réglages ---- */
+
+  /* Champs du formulaire : chemins (absolus, 260 caractères au plus), IA, seuils de sécurité
+   * (entiers dans les limites que donne le serveur). */
+  const REGLAGES = [
+    { cle: "dossier_depot", groupe: "reglages-fichiers", type: "chemin", libelle: "Dossier de dépôt des e-mails",
+      aide: "Chemin absolu du dossier où Outlook enregistre les e-mails (.eml)." },
+    { cle: "modele_gguf", groupe: "reglages-fichiers", type: "chemin", libelle: "Modèle d'IA local (.gguf)",
+      aide: "Chemin absolu du fichier .gguf ; vide : pas de modèle local." },
+    { cle: "ia_active", groupe: "reglages-ia", type: "case",
+      libelle: "Classer avec l'IA les e-mails que les règles ne savent pas classer" },
+    { cle: "taille_email_max_mo", groupe: "reglages-seuils", type: "nombre", libelle: "Taille d'un e-mail (Mo)" },
+    { cle: "taille_pj_max_mo", groupe: "reglages-seuils", type: "nombre", libelle: "Taille d'une pièce jointe (Mo)" },
+    { cle: "nb_pj_max", groupe: "reglages-seuils", type: "nombre", libelle: "Pièces jointes par e-mail" },
+    { cle: "ratio_max", groupe: "reglages-seuils", type: "nombre", libelle: "Taux de compression d'une archive" },
+    { cle: "debit_max", groupe: "reglages-seuils", type: "nombre", libelle: "E-mails par minute" },
+  ];
+  const IDS_REGLAGES = REGLAGES.map((d) => "r-" + d.cle);
+  const CHEMIN_MAX = 260;
+  const CHEMIN_ABSOLU = /^([A-Za-z]:[\\/]|[\\/])/;
+
+  function construireReglages() {
+    for (const d of REGLAGES) {
+      const id = "r-" + d.cle;
+      const bloc = el("div", d.type === "case" ? "champ-case" : "champ");
+      const etiquette = el("label", null, d.libelle);
+      etiquette.htmlFor = id;
+      const i = el("input");
+      i.id = id;
+      if (d.type === "case") {
+        i.type = "checkbox";
+        bloc.appendChild(i);
+        bloc.appendChild(etiquette);
+      } else {
+        i.type = d.type === "nombre" ? "number" : "text";
+        if (d.type === "nombre") {
+          i.setAttribute("step", "1");
+          i.setAttribute("inputmode", "numeric");
+        } else {
+          i.setAttribute("spellcheck", "false");
+          i.setAttribute("autocomplete", "off");
+          i.classList.add("champ-chemin");
+        }
+        bloc.appendChild(etiquette);
+        bloc.appendChild(i);
+      }
+      const aide = el("p", "aide-champ", d.aide || "");
+      aide.id = id + "-aide";
+      const note = el("p", "note-champ", "Modifié : prendra effet au prochain démarrage de SupMail.");
+      note.id = id + "-note";
+      note.hidden = true;
+      const erreur = el("p", "erreur-champ");
+      erreur.id = id + "-erreur";
+      for (const p of [aide, note, erreur]) bloc.appendChild(p);
+      i.setAttribute("aria-describedby", aide.id + " " + note.id + " " + erreur.id);
+      $(d.groupe).appendChild(bloc);
+    }
+  }
+
+  function limite(cle) {
+    const l = etat.reglages.limites[cle];
+    return objet(l) && Number.isSafeInteger(l.min) && Number.isSafeInteger(l.max) && l.min <= l.max ? l : null;
+  }
+
+  /* Valeurs, limites et notes « prochain démarrage » renvoyées par le serveur. */
+  function appliquerReglages(r, limites, redemarrage) {
+    const g = etat.reglages;
+    if (objet(limites)) g.limites = limites;
+    const v = {};
+    for (const d of REGLAGES) {
+      const x = r[d.cle];
+      if (d.type === "case") v[d.cle] = x === true;
+      else if (d.type === "nombre") v[d.cle] = Number.isSafeInteger(x) ? String(x) : "";
+      else v[d.cle] = typeof x === "string" ? ligne(x) : "";
+    }
+    g.valeurs = v;
+    const attente = tableau(redemarrage);
+    for (const d of REGLAGES) {
+      const i = $("r-" + d.cle);
+      if (d.type === "case") i.checked = v[d.cle];
+      else i.value = v[d.cle];
+      $("r-" + d.cle + "-note").hidden = !attente.includes(d.cle);
+      const l = d.type === "nombre" ? limite(d.cle) : null;
+      if (l) {
+        i.setAttribute("min", String(l.min));
+        i.setAttribute("max", String(l.max));
+        $("r-" + d.cle + "-aide").textContent = "Nombre entier, entre " + l.min + " et " + l.max + ".";
+      }
+    }
+  }
+
+  function chargerReglages() {
+    etat.reglages.chargee = true;
+    chargerValeursReglages();
+    chargerRegles();
+    chargerAlertes(1);
+  }
+
+  async function chargerValeursReglages() {
+    const g = etat.reglages;
+    const numero = ++g.numero;
+    try {
+      const r = await api("GET", "/api/reglages");
+      if (numero !== g.numero) return;
+      if (!objet(r.reglages)) throw new ErreurApi("format", 200, MESSAGES.format);
+      masquerBandeau();
+      marquerErreurs(IDS_REGLAGES, {});
+      $("reglages-erreur").textContent = "";
+      appliquerReglages(r.reglages, r.limites, r.redemarrage_requis);
+    } catch (e) {
+      if (numero !== g.numero) return;
+      signalerConnexion(e);
+      $("reglages-erreur").textContent = "Les réglages n'ont pas pu être chargés : " + messageErreur(e);
+    }
+  }
+
+  function erreurChemin(v) {
+    if (!v) return null;
+    const t = erreurTexte(v, "Le chemin", false, CHEMIN_MAX);
+    if (t) return t;
+    return CHEMIN_ABSOLU.test(v) ? null : "Le chemin doit être absolu (par exemple C:\\SupMail\\depot).";
+  }
+
+  /* Contrôles du serveur refaits avant l'envoi ; seuls les réglages changés partent. */
+  function verifierReglages() {
+    const g = etat.reglages, erreurs = {}, corps = {};
+    for (const d of REGLAGES) {
+      const id = "r-" + d.cle, i = $(id);
+      if (d.type === "case") {
+        if (i.checked !== g.valeurs[d.cle]) corps[d.cle] = i.checked;
+        continue;
+      }
+      const v = i.value.trim();
+      if (d.type === "chemin") {
+        const m = erreurChemin(v);
+        if (m) erreurs[id] = m;
+        else if (v !== g.valeurs[d.cle]) corps[d.cle] = v || null;
+        continue;
+      }
+      const l = limite(d.cle);
+      const n = /^\d{1,9}$/.test(v) ? Number(v) : NaN;
+      if (!Number.isSafeInteger(n) || (l ? n < l.min || n > l.max : n < 1)) {
+        erreurs[id] = l ? "Nombre entier attendu, entre " + l.min + " et " + l.max + "." : "Nombre entier attendu.";
+      } else if (String(n) !== g.valeurs[d.cle]) {
+        corps[d.cle] = n;
+      }
+    }
+    return { erreurs, corps };
+  }
+
+  function enregistrerReglages() {
+    const g = etat.reglages, zone = $("reglages-erreur");
+    if (entitesOccupees.has("reglages")) return;
+    if (!g.valeurs) {
+      zone.textContent = "Réglages indisponibles : actualisez pour les relire avant de les modifier.";
+      return;
+    }
+    const { erreurs, corps } = verifierReglages();
+    marquerErreurs(IDS_REGLAGES, erreurs);
+    zone.textContent = "";
+    const premier = IDS_REGLAGES.find((id) => erreurs[id]);
+    if (premier) {
+      $(premier).focus();
+      return;
+    }
+    if (!Object.keys(corps).length) {
+      annoncer("Aucun changement à enregistrer.");
+      return;
+    }
+    enAction("reglages", async () => {
+      try {
+        const r = await api("POST", "/api/reglages", corps);
+        if (!objet(r.reglages)) throw new ErreurApi("format", 200, MESSAGES.format);
+        appliquerReglages(r.reglages, null, r.redemarrage_requis);
+        annoncer("Réglages enregistrés.");
+      } catch (e) {
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+        const id = e instanceof ErreurApi && e.genre === "http" && IDS_REGLAGES.includes("r-" + e.champ)
+          ? "r-" + e.champ : null;
+        marquerErreurs(IDS_REGLAGES, id ? { [id]: e.message } : {});
+        zone.textContent = id ? "" : messageErreur(e);
+        if (id) $(id).focus();
+      }
+    });
+  }
+
+  /* ---- Règles de classement ---- */
+
+  const ORIGINES_REGLE = { defaut: "Par défaut", manuelle: "Manuelle", apprise: "Apprise" };
+
+  function remplirCategoriesRegle() {
+    const select = $("nr-categorie");
+    const valeur = select.value;
+    vider(select);
+    const vide = el("option", null, "Choisir…");
+    vide.value = "";
+    select.appendChild(vide);
+    for (const c of etat.categories) {
+      const o = el("option", null, c.libelle);
+      o.value = c.nom;
+      select.appendChild(o);
+    }
+    select.value = etat.categories.some((c) => c.nom === valeur) ? valeur : "";
+  }
+
+  /* Valeur d'une règle (contrat : 2 à 64 caractères ; adresse, domaine ou mot-clé). */
+  function erreurValeurRegle(champ, v) {
+    const n = longueur(v);
+    if (n < 2 || n > 64 || CONTROLES.test(v)) return "La valeur doit faire de 2 à 64 caractères, sans caractère de contrôle.";
+    if (champ === "expediteur" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(v)) {
+      return "Une adresse e-mail est attendue (par exemple scolarite@supcom.tn).";
+    }
+    if (champ === "domaine" && !/^[^@\s.]+(\.[^@\s.]+)+$/u.test(v)) {
+      return "Un nom de domaine est attendu (par exemple supcom.tn).";
+    }
+    return null;
+  }
+
+  async function chargerRegles() {
+    const g = etat.reglages;
+    const numero = ++g.numeroRegles;
+    const corps = $("regles-liste");
+    corps.setAttribute("aria-busy", "true");
+    try {
+      const r = await api("GET", "/api/regles");
+      if (numero !== g.numeroRegles) return;
+      masquerBandeau();
+      g.regles = tableau(r.regles).filter(objet);
+      g.reglesAJour = true;
+      dessinerRegles();
+    } catch (e) {
+      if (numero !== g.numeroRegles) return;
+      signalerConnexion(e);
+      delete etat.empreintes.regles;
+      vider(corps);
+      corps.removeAttribute("aria-busy");
+      corps.appendChild(ligneMessage("Les règles n'ont pas pu être chargées : " + messageErreur(e)));
+    }
+  }
+
+  function ligneMessage(message) {
+    const tr = el("tr");
+    const td = el("td", "vide", message);
+    td.setAttribute("colspan", "7");
+    tr.appendChild(td);
+    return tr;
+  }
+
+  function dessinerRegles() {
+    const g = etat.reglages;
+    redessiner($("regles-liste"), "regles", { l: g.regles, e: g.edition, c: etat.categories }, (corps) => {
+      if (!g.regles.length) corps.appendChild(ligneMessage("Aucune règle."));
+      for (const r of g.regles) corps.appendChild(ligneRegle(r));
+    }, "titre-regles");
+  }
+
+  function cellule(tr, classe, contenu, entete) {
+    const td = el("td", classe);
+    if (entete) td.setAttribute("data-entete", entete);
+    if (typeof contenu === "string") td.textContent = contenu;
+    else if (contenu) td.appendChild(contenu);
+    tr.appendChild(td);
+    return td;
+  }
+
+  function ligneRegle(r) {
+    const valide = idValide(r.id);
+    const base = "g-" + (valide ? r.id : "x");
+    const entite = "regle-" + r.id;
+    const edition = valide && etat.reglages.edition === r.id;
+    const tr = el("tr", edition ? "en-edition" : null);
+    if (valide) cle(tr, base);
+    const valeur = ligne(r.valeur) || "(vide)";
+    cellule(tr, "regle-champ", libelleChampRegle(r.champ), "Condition");
+    if (edition) {
+      const td = cellule(tr, "regle-valeur", null, "Valeur");
+      const l = el("label", "visuellement-cache", "Valeur de la règle");
+      l.htmlFor = base + "-valeur";
+      td.appendChild(l);
+      const v = controleDe(cle(el("input"), base + "-valeur"), entite);
+      v.id = base + "-valeur";
+      v.type = "text";
+      v.value = ligne(r.valeur);
+      v.setAttribute("aria-describedby", base + "-erreur");
+      v.setAttribute("spellcheck", "false");
+      v.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          enregistrerRegle(r);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          fermerEditionRegle(r);
+        }
+      });
+      td.appendChild(v);
+      const erreur = el("p", "erreur-champ");
+      erreur.id = base + "-erreur";
+      td.appendChild(erreur);
+      const tdc = cellule(tr, "regle-categorie", null, "Catégorie");
+      const lc = el("label", "visuellement-cache", "Catégorie de la règle");
+      lc.htmlFor = base + "-categorie";
+      tdc.appendChild(lc);
+      const sel = controleDe(cle(el("select"), base + "-categorie"), entite);
+      sel.id = base + "-categorie";
+      if (!etat.categories.some((c) => c.nom === r.categorie)) {
+        const o = el("option", null, "Choisir…");
+        o.value = "";
+        sel.appendChild(o);
+      }
+      for (const c of etat.categories) {
+        const o = el("option", null, c.libelle);
+        o.value = c.nom;
+        sel.appendChild(o);
+      }
+      sel.value = etat.categories.some((c) => c.nom === r.categorie) ? r.categorie : "";
+      sel.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          fermerEditionRegle(r);
+        }
+      });
+      tdc.appendChild(sel);
+    } else {
+      cellule(tr, "regle-valeur", null, "Valeur").appendChild(el("span", "regle-texte", valeur)).dir = "auto";
+      cellule(tr, "regle-categorie", r.categorie ? puceCategorie(r.categorie) : "Aucune", "Catégorie");
+    }
+    cellule(tr, "regle-origine", Object.prototype.hasOwnProperty.call(ORIGINES_REGLE, r.origine)
+      ? ORIGINES_REGLE[r.origine] : "Inconnue", "Origine");
+    cellule(tr, "regle-nombre", String(entierPositif(r.utilisations) ? r.utilisations : 0), "Utilisations");
+    const tdActive = cellule(tr, "regle-active", null, "Active");
+    const actions = cellule(tr, "regle-actions", null);
+    if (!valide) return tr;
+    const caseActive = controleDe(cle(el("input"), base + "-active"), entite);
+    caseActive.id = base + "-active";
+    caseActive.type = "checkbox";
+    caseActive.checked = r.active === true;
+    const lc = el("label", "visuellement-cache", "Règle active : " + valeur);
+    lc.htmlFor = caseActive.id;
+    caseActive.addEventListener("click", (e) => { if (occupe(caseActive)) e.preventDefault(); });
+    caseActive.addEventListener("change", () => basculerRegle(r, caseActive));
+    tdActive.appendChild(caseActive);
+    tdActive.appendChild(lc);
+    const groupe = el("div", "actions regle-boutons");
+    if (edition) {
+      groupe.appendChild(controleDe(bouton("Enregistrer", "principal", base + "-enregistrer", () => enregistrerRegle(r)),
+        entite));
+      groupe.appendChild(controleDe(bouton("Annuler", "discret", base + "-annuler", () => fermerEditionRegle(r)), entite));
+    } else {
+      const m = controleDe(bouton("Modifier", "", base + "-modifier", () => ouvrirEditionRegle(r)), entite);
+      m.setAttribute("aria-label", "Modifier la règle « " + valeur + " »");
+      groupe.appendChild(m);
+      groupe.appendChild(boutonSupprimer("la règle « " + valeur + " »", base + "-supprimer", entite,
+        () => supprimerRegle(r)));
+    }
+    actions.appendChild(groupe);
+    return tr;
+  }
+
+  function ouvrirEditionRegle(r) {
+    etat.reglages.edition = r.id;
+    dessinerRegles();
+    $("g-" + r.id + "-valeur").focus();
+  }
+
+  function fermerEditionRegle(r) {
+    etat.reglages.edition = null;
+    dessinerRegles();
+    const m = parCle($("regles-liste"), "g-" + r.id + "-modifier");
+    if (m) m.focus();
+  }
+
+  function remplacerRegle(nouvelle) {
+    const g = etat.reglages;
+    g.regles = g.regles.map((x) => (x.id === nouvelle.id ? nouvelle : x));
+  }
+
+  function regleRendue(r, id) {
+    if (!objet(r.regle) || r.regle.id !== id) throw new ErreurApi("format", 200, MESSAGES.format);
+    return r.regle;
+  }
+
+  function enregistrerRegle(r) {
+    const base = "g-" + r.id;
+    const v = $(base + "-valeur"), sel = $(base + "-categorie"), zone = $(base + "-erreur");
+    if (!v || !sel || entitesOccupees.has("regle-" + r.id)) return;
+    const valeur = v.value.trim(), categorie = sel.value;
+    const m = erreurValeurRegle(r.champ, valeur) || (categorie ? null : "Choisissez une catégorie.");
+    zone.textContent = m || "";
+    if (m) {
+      const champ = categorie ? v : sel;
+      champ.setAttribute("aria-invalid", "true");
+      champ.focus();
+      return;
+    }
+    const corps = {};
+    if (valeur !== ligne(r.valeur)) corps.valeur = valeur;
+    if (categorie !== r.categorie) corps.categorie = categorie;
+    if (!Object.keys(corps).length) {
+      fermerEditionRegle(r);
+      annoncer("Aucune modification.");
+      return;
+    }
+    enAction("regle-" + r.id, async () => {
+      try {
+        const nouvelle = regleRendue(await api("POST", adresseId("/api/regle/", r.id), corps), r.id);
+        remplacerRegle(nouvelle);
+        fermerEditionRegle(nouvelle);
+        annoncer("Règle modifiée : " + (ligne(nouvelle.valeur) || "(vide)") + " → " +
+          libelleCategorie(nouvelle.categorie) + ".");
+      } catch (e) {
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+        const z = $(base + "-erreur");
+        if (!z) return;
+        z.textContent = messageErreur(e);
+        const champ = e instanceof ErreurApi && e.champ === "categorie" ? $(base + "-categorie") : $(base + "-valeur");
+        champ.setAttribute("aria-invalid", "true");
+        champ.focus();
+      }
+    });
+  }
+
+  function basculerRegle(r, caseActive) {
+    const voulu = caseActive.checked;
+    if (etat.arrete) {
+      caseActive.checked = !voulu;
+      return;
+    }
+    enAction("regle-" + r.id, async () => {
+      try {
+        const nouvelle = regleRendue(await api("POST", adresseId("/api/regle/", r.id), { active: voulu }), r.id);
+        remplacerRegle(nouvelle);
+        dessinerRegles();
+        annoncer((nouvelle.active === true ? "Règle activée : " : "Règle désactivée : ") +
+          (ligne(nouvelle.valeur) || "(vide)") + ".");
+      } catch (e) {
+        caseActive.checked = !voulu;
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+      }
+    });
+  }
+
+  function supprimerRegle(r) {
+    enAction("regle-" + r.id, async () => {
+      try {
+        await api("POST", adresseId("/api/regle/", r.id, "/supprimer"));
+        const g = etat.reglages;
+        g.regles = g.regles.filter((x) => x.id !== r.id);
+        if (g.edition === r.id) g.edition = null;
+        dessinerRegles();
+        annoncer("Règle supprimée : " + (ligne(r.valeur) || "(vide)") + ".");
+      } catch (e) {
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+      }
+    });
+  }
+
+  const CHAMPS_NOUVELLE_REGLE = ["nr-champ", "nr-valeur", "nr-categorie"];
+
+  function ajouterRegle() {
+    if (entitesOccupees.has("nouvelle-regle")) return;
+    const champ = $("nr-champ").value, valeur = $("nr-valeur").value.trim(), categorie = $("nr-categorie").value;
+    const erreurs = {};
+    const m = erreurValeurRegle(champ, valeur);
+    if (m) erreurs["nr-valeur"] = m;
+    if (!categorie) erreurs["nr-categorie"] = "Choisissez une catégorie.";
+    marquerErreurs(CHAMPS_NOUVELLE_REGLE, erreurs);
+    $("nr-erreur").textContent = "";
+    const premier = CHAMPS_NOUVELLE_REGLE.find((id) => erreurs[id]);
+    if (premier) {
+      $(premier).focus();
+      return;
+    }
+    enAction("nouvelle-regle", async () => {
+      try {
+        const r = await api("POST", "/api/regles", { champ, valeur, categorie });
+        if (!objet(r.regle) || !idValide(r.regle.id)) throw new ErreurApi("format", 200, MESSAGES.format);
+        const g = etat.reglages;
+        g.regles = g.regles.filter((x) => x.id !== r.regle.id).concat([r.regle]);
+        dessinerRegles();
+        $("nr-valeur").value = "";
+        annoncer("Règle ajoutée : " + (ligne(r.regle.valeur) || "(vide)") + " → " + libelleCategorie(r.regle.categorie) + ".");
+      } catch (e) {
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+        const champServeur = e instanceof ErreurApi && e.genre === "http"
+          ? (e.champ || (e.statut === 409 ? "valeur" : null)) : null;
+        const id = CHAMPS_NOUVELLE_REGLE.includes("nr-" + champServeur) ? "nr-" + champServeur : null;
+        marquerErreurs(CHAMPS_NOUVELLE_REGLE, id ? { [id]: e.message } : {});
+        $("nr-erreur").textContent = id ? "" : messageErreur(e);
+        if (id) $(id).focus();
+      }
+    });
+  }
+
+  /* ---- Journal des alertes (lecture seule) ---- */
+
+  const COUCHES = {
+    porte: "Porte d'entrée", pj: "Pièces jointes", extraction: "Extraction du texte", expediteur: "Expéditeur",
+    masquage: "Masquage des données", sentinelle: "Contrôle de l'IA", garde_fou: "Garde-fou de l'IA",
+  };
+
+  async function chargerAlertes(page) {
+    const a = etat.reglages.alertes;
+    const numero = ++a.numero;
+    const voulue = Number.isSafeInteger(page) && page > 0 ? page : 1;
+    const liste = $("alertes-liste");
+    chargement(liste, 3);
+    $("alertes-page").textContent = "";
+    occuper([$("alertes-precedente"), $("alertes-suivante")], true);
+    try {
+      const r = await api("GET", "/api/alertes?page=" + voulue);
+      if (numero !== a.numero) return;
+      masquerBandeau();
+      const alertes = tableau(r.alertes).filter(objet);
+      a.pages = Number.isSafeInteger(r.pages) && r.pages > 0 ? r.pages : 1;
+      a.page = Math.min(Number.isSafeInteger(r.page) && r.page > 0 ? r.page : voulue, a.pages);
+      const total = entierPositif(r.total) ? r.total : alertes.length;
+      vider(liste);
+      liste.removeAttribute("aria-busy");
+      if (!alertes.length) etatVide(liste, "Aucune alerte de sécurité enregistrée.");
+      for (const x of alertes) liste.appendChild(ligneAlerte(x));
+      $("alertes-resume").textContent = total > 0 ? pluriel(total, "alerte", "alertes") : "";
+      $("alertes-page").textContent = "Page " + a.page + " sur " + a.pages;
+    } catch (e) {
+      if (numero !== a.numero) return;
+      signalerConnexion(e);
+      vider(liste);
+      liste.removeAttribute("aria-busy");
+      etatVide(liste, "Le journal n'a pas pu être chargé : " + messageErreur(e));
+      $("alertes-resume").textContent = "";
+    }
+    finirPagination(liste, a, ["alertes-precedente", "alertes-suivante"]);
+  }
+
+  function changerPageAlertes(ecart, b) {
+    if (occupe(b)) return;
+    const a = etat.reglages.alertes;
+    const page = a.page + ecart;
+    if (page >= 1 && page <= a.pages) chargerAlertes(page);
+  }
+
+  function ligneAlerte(x) {
+    const base = "a-" + (idValide(x.id) ? x.id : "x");
+    const li = cle(el("li", "alerte"), base);
+    const g = Object.prototype.hasOwnProperty.call(GRAVITES, x.gravite) ? x.gravite : null;
+    const tete = el("div", "alerte-tete");
+    tete.appendChild(el("span", "gravite gravite-" + (g || "inconnue"), g ? GRAVITES[g] : "Inconnue"));
+    tete.appendChild(el("span", "alerte-raison", raisonAlerte(x)));
+    li.appendChild(tete);
+    const meta = el("div", "alerte-meta");
+    const d = lireDate(x.date);
+    if (d) meta.appendChild(elementDate(x.date, "date", dateLongue));
+    const couche = typeof x.couche === "string" ? x.couche : "";
+    if (couche) {
+      meta.appendChild(el("span", "alerte-couche",
+        Object.prototype.hasOwnProperty.call(COUCHES, couche) ? COUCHES[couche] : ligne(couche)));
+    }
+    const objetTexte = ligne(x.objet);
+    if (objetTexte) {
+      const o = el("span", "alerte-objet", objetTexte);
+      o.dir = "auto";
+      meta.appendChild(o);
+    }
+    if (idValide(x.email_id)) {
+      const b = bouton("Ouvrir l'e-mail", "discret", base + "-email", () => ouvrirDetail(x.email_id, b));
+      meta.appendChild(b);
+    }
+    li.appendChild(meta);
+    return li;
+  }
+
   /* ---- Vues ---- */
 
-  const VUES = { tableau: "Tableau de bord", emails: "Tous les e-mails", calendrier: "Calendrier" };
+  const VUES = { tableau: "Tableau de bord", emails: "Tous les e-mails", calendrier: "Calendrier", reglages: "Réglages" };
 
   function vueDemandee() {
     const h = window.location.hash;
@@ -2259,6 +2840,10 @@
     document.title = VUES[vue] + " – SupMail";
     if (vue === "emails" && !etat.liste.chargee) chargerListe();
     if (vue === "calendrier" && !etat.cal.chargee) chargerCalendrier();
+    if (vue === "reglages") {
+      if (!etat.reglages.chargee) chargerReglages();
+      else if (!etat.reglages.reglesAJour) chargerRegles();
+    }
     if (vue === "tableau") enregistrerVisite();
   }
 
@@ -2303,12 +2888,24 @@
         else fermerFiche();
       }
     });
+    construireReglages();
+    $("reglages-formulaire").addEventListener("submit", (e) => {
+      e.preventDefault();
+      enregistrerReglages();
+    });
+    $("nouvelle-regle").addEventListener("submit", (e) => {
+      e.preventDefault();
+      ajouterRegle();
+    });
+    $("alertes-precedente").addEventListener("click", () => changerPageAlertes(-1, $("alertes-precedente")));
+    $("alertes-suivante").addEventListener("click", () => changerPageAlertes(1, $("alertes-suivante")));
     window.addEventListener("hashchange", afficherVue);
     document.addEventListener("visibilitychange", surVisibilite);
     for (const id of ["a-faire-liste", "a-verifier-liste", "quarantaine-liste"]) chargement($(id), 3);
     $("nouveautes-liste").setAttribute("aria-busy", "true");
     afficherVue();
     remplirFiltreCategories();
+    remplirCategoriesRegle();
     chargerCategories().then(() => chargerTableau(false));
     etat.minuterie = setInterval(() => chargerTableau(true), ACTUALISATION_MS);
   }
