@@ -951,6 +951,31 @@ test("focus : Fermer le détail rend le focus à la ligne de la liste, même red
   assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-101-objet");
 });
 
+/* ---- Actions en cours sur plusieurs lignes ---- */
+
+test("actions : deux lignes en cours, la première réponse ne réactive pas la seconde", async () => {
+  const p = await ouvrirEtAttendre();
+  p.api.retenir = true;
+  exigerCle(p, "v-5-confirmer").click();
+  exigerCle(p, "v-6-ignorer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", /\/api\/email\//).length, 2);
+  p.api.libererUne();
+  await attendre();
+  assert.equal(parCle(p, "v-5"), null, "première réponse appliquée");
+  for (const c of ["v-6-confirmer", "v-6-categorie", "v-6-ignorer"]) {
+    assert.equal(exigerCle(p, c).getAttribute("aria-disabled"), "true", c + " encore occupé");
+  }
+  exigerCle(p, "v-6-ignorer").click();
+  exigerCle(p, "v-6-confirmer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/6/ignorer").length, 1, "pas de double POST");
+  assert.equal(requetes(p, "POST", "/api/email/6/confirmer").length, 0);
+  p.api.liberer();
+  await attendre();
+  assert.match(parId(p, "a-verifier-liste").textContent, /Rien à vérifier/);
+});
+
 /* ---- Lancement ---- */
 
 (async () => {

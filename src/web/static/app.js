@@ -633,6 +633,43 @@
     return c.getAttribute("aria-disabled") === "true";
   }
 
+  /*
+   * Actions par objet (« email-5 », « evt-12 », « regle-3 ») : une seule requête à la fois par
+   * objet. Ses contrôles portent data-entite ; ceux qu'un redessin crée pendant la requête naissent
+   * occupés, et tous sont rendus à la réponse. Ainsi la réponse d'une ligne ne réactive jamais les
+   * contrôles neufs d'une autre ligne dont la requête court encore (pas de double POST).
+   */
+  const entitesOccupees = new Set();
+
+  function controleDe(c, entite) {
+    c.setAttribute("data-entite", entite);
+    if (entitesOccupees.has(entite)) occuper([c], true);
+    return c;
+  }
+
+  function controlesDe(entite) {
+    const l = [];
+    parcourir(document.body, (n) => {
+      if (n.getAttribute("data-entite") === entite) l.push(n);
+      return false;
+    });
+    return l;
+  }
+
+  async function enAction(entite, f) {
+    if (entitesOccupees.has(entite) || etat.arrete) return;
+    entitesOccupees.add(entite);
+    occuper(controlesDe(entite), true);
+    etat.actions++;
+    try {
+      await f();
+    } finally {
+      entitesOccupees.delete(entite);
+      occuper(controlesDe(entite), false);
+      etat.actions--;
+    }
+  }
+
   /* Titre de la vue affichée : point de chute du focus quand son élément disparaît. */
   function titreVue() {
     return $(etat.vue === "emails" ? "titre-emails" : "titre-tableau");
@@ -725,9 +762,9 @@
     return b;
   }
 
-  /* Bouton Supprimer d'un événement : un premier clic l'arme, un second supprime. */
-  function boutonSupprimer(evt, cleBouton, surConfirme) {
-    const b = bouton("Supprimer", "discret", cleBouton, () => {
+  /* Bouton Supprimer (événement, règle) : un premier clic l'arme, un second supprime. */
+  function boutonSupprimer(nom, cleBouton, entite, surConfirme) {
+    const b = controleDe(bouton("Supprimer", "discret", cleBouton, () => {
       if (!arme) {
         arme = true;
         b.textContent = "Confirmer la suppression";
@@ -736,8 +773,8 @@
         return;
       }
       desarmer();
-      surConfirme(b);
-    });
+      surConfirme();
+    }), entite);
     let arme = false, minuterie = null;
     function desarmer() {
       arme = false;
@@ -747,8 +784,13 @@
       b.classList.remove("arme");
     }
     b.addEventListener("blur", () => { if (arme) desarmer(); });
-    b.setAttribute("aria-label", "Supprimer l'événement « " + ligne(evt.titre) + " »");
+    b.setAttribute("aria-label", "Supprimer " + nom);
     return b;
+  }
+
+  function boutonSupprimerEvenement(evt, cleBouton) {
+    return boutonSupprimer("l'événement « " + (ligne(evt.titre) || "sans titre") + " »", cleBouton,
+      "evt-" + evt.id, () => supprimerEvenement(evt));
   }
 
   /* ---- Actions ---- */
@@ -793,62 +835,66 @@
     return ligne(email.objet) || "(sans objet)";
   }
 
-  /* POST d'une action sur un e-mail ; les contrôles sont occupés pendant la requête. Après la
+  /* POST d'une action sur un e-mail ; ses contrôles sont occupés pendant la requête. Après la
    * réponse, les listes redessinées rendent le focus au contrôle de même clé ou à la ligne voisine. */
-  async function agir(email, action, corps, controles, message) {
-    if (!idValide(email.id) || etat.arrete) return;
-    occuper(controles, true);
-    etat.actions++;
-    try {
-      const r = await api("POST", adresseId("/api/email/", email.id, "/" + action), corps);
-      const nouveau = objet(r.email) && r.email.id === email.id ? r.email : null;
-      appliquerEmail(email, nouveau);
-      annoncer(message(nouveau || email));
-    } catch (e) {
-      for (const c of controles) if (c.tagName === "SELECT") c.value = "";
-      signalerConnexion(e);
-      annoncer(messageErreur(e), true);
-    } finally {
-      occuper(controles, false);
-      etat.actions--;
-    }
+  function agir(email, action, corps, message) {
+    if (!idValide(email.id)) return Promise.resolve();
+    const entite = "email-" + email.id;
+    return enAction(entite, async () => {
+      try {
+        const r = await api("POST", adresseId("/api/email/", email.id, "/" + action), corps);
+        const nouveau = objet(r.email) && r.email.id === email.id ? r.email : null;
+        appliquerEmail(email, nouveau);
+        annoncer(message(nouveau || email));
+      } catch (e) {
+        for (const c of controlesDe(entite)) if (c.tagName === "SELECT") c.value = "";
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+      }
+    });
   }
 
-  function changerCategorie(email, categorie, controles) {
-    return agir(email, "categorie", { categorie }, controles,
+  function changerCategorie(email, categorie) {
+    return agir(email, "categorie", { categorie },
       (n) => "Classé en " + libelleCategorie(n.categorie || categorie) + " : " + intitule(email) + ".");
   }
 
-  function confirmer(email, controles) {
-    return agir(email, "confirmer", {}, controles, () => "Confirmé : " + intitule(email) + ".");
+  function confirmer(email) {
+    return agir(email, "confirmer", {}, () => "Confirmé : " + intitule(email) + ".");
   }
 
-  function ignorer(email, controles) {
-    return agir(email, "ignorer", {}, controles, () => "Ignoré : " + intitule(email) + ".");
+  function ignorer(email) {
+    return agir(email, "ignorer", {}, () => "Ignoré : " + intitule(email) + ".");
   }
 
-  async function supprimerEvenement(evt, controle) {
-    if (!idValide(evt.id) || etat.arrete) return;
-    occuper([controle], true);
-    etat.actions++;
-    try {
-      await api("POST", adresseId("/api/evenement/", evt.id, "/supprimer"));
-      if (etat.tableau) {
-        etat.tableau.a_faire = tableau(etat.tableau.a_faire).filter((e) => !objet(e) || e.id !== evt.id);
-        dessinerTableau(etat.tableau);
+  function supprimerEvenement(evt) {
+    if (!idValide(evt.id)) return Promise.resolve();
+    return enAction("evt-" + evt.id, async () => {
+      try {
+        await api("POST", adresseId("/api/evenement/", evt.id, "/supprimer"));
+        appliquerEvenement(Object.assign({}, evt, { annule: true, retenu: false }));
+        annoncer("Événement supprimé : " + (ligne(evt.titre) || "sans titre") + ".");
+      } catch (e) {
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
       }
-      const d = etat.detail.donnees;
-      if (d) {
-        for (const e of tableau(d.evenements)) if (objet(e) && e.id === evt.id) e.annule = true;
-        dessinerDetail(d);
-      }
-      annoncer("Événement supprimé : " + (ligne(evt.titre) || "sans titre") + ".");
-    } catch (e) {
-      signalerConnexion(e);
-      annoncer(messageErreur(e), true);
-    } finally {
-      occuper([controle], false);
-      etat.actions--;
+    });
+  }
+
+  /* Reporte un événement modifié ou supprimé partout où il est affiché : À faire (un événement
+   * annulé en sort), fiche de l'e-mail. */
+  function appliquerEvenement(evt) {
+    const actif = evt.annule !== true;
+    if (etat.tableau) {
+      const t = etat.tableau;
+      t.a_faire = tableau(t.a_faire).map((e) => (objet(e) && e.id === evt.id ? evt : e))
+        .filter((e) => !objet(e) || e.id !== evt.id || actif);
+      dessinerTableau(t);
+    }
+    const d = etat.detail.donnees;
+    if (d) {
+      d.evenements = tableau(d.evenements).map((e) => (objet(e) && e.id === evt.id ? evt : e));
+      dessinerDetail(d);
     }
   }
 
@@ -949,16 +995,16 @@
     const groupe = el("div", "actions");
     groupe.setAttribute("role", "group");
     groupe.setAttribute("aria-labelledby", idTitre);
-    const controles = [];
-    const ok = bouton("Confirmer", "principal", base + "-confirmer", () => confirmer(email, controles));
+    const entite = "email-" + email.id;
+    const ok = controleDe(bouton("Confirmer", "principal", base + "-confirmer", () => confirmer(email)), entite);
     ok.setAttribute("aria-describedby", idTitre);
     const idSelect = base + "-categorie";
     const etiquette = el("label", "visuellement-cache", "Changer la catégorie");
     etiquette.htmlFor = idSelect;
-    const select = listeCategories(email, idSelect, idSelect, (valeur) => changerCategorie(email, valeur, controles));
-    const non = bouton("Ignorer", "discret", base + "-ignorer", () => ignorer(email, controles));
+    const select = controleDe(listeCategories(email, idSelect, idSelect,
+      (valeur) => changerCategorie(email, valeur)), entite);
+    const non = controleDe(bouton("Ignorer", "discret", base + "-ignorer", () => ignorer(email)), entite);
     non.setAttribute("aria-describedby", idTitre);
-    controles.push(ok, select, non);
     groupe.appendChild(ok);
     groupe.appendChild(etiquette);
     groupe.appendChild(select);
@@ -995,7 +1041,7 @@
     li.appendChild(corps);
     if (valide) {
       const actions = el("div", "evenement-actions");
-      actions.appendChild(boutonSupprimer(evt, base + "-supprimer", (b) => supprimerEvenement(evt, b)));
+      actions.appendChild(boutonSupprimerEvenement(evt, base + "-supprimer"));
       li.appendChild(actions);
     }
     return li;
@@ -1236,20 +1282,15 @@
 
     if (idValide(email.id)) {
       const actions = el("div", "actions detail-actions");
-      const controles = [];
+      const entite = "email-" + email.id;
       const etiquette = el("label", "etiquette-champ", "Catégorie");
       etiquette.htmlFor = "d-categorie";
       actions.appendChild(etiquette);
-      const select = listeCategories(email, "d-categorie", "d-categorie",
-        (valeur) => changerCategorie(email, valeur, controles));
-      controles.push(select);
-      actions.appendChild(select);
+      actions.appendChild(controleDe(listeCategories(email, "d-categorie", "d-categorie",
+        (valeur) => changerCategorie(email, valeur)), entite));
       if (email.statut === "a_verifier") {
-        const ok = bouton("Confirmer", "principal", "d-confirmer", () => confirmer(email, controles));
-        const non = bouton("Ignorer", "discret", "d-ignorer", () => ignorer(email, controles));
-        controles.push(ok, non);
-        actions.appendChild(ok);
-        actions.appendChild(non);
+        actions.appendChild(controleDe(bouton("Confirmer", "principal", "d-confirmer", () => confirmer(email)), entite));
+        actions.appendChild(controleDe(bouton("Ignorer", "discret", "d-ignorer", () => ignorer(email)), entite));
       }
       contenu.appendChild(actions);
     }
@@ -1298,10 +1339,13 @@
         corps.appendChild(metaEvenement(evt));
         li.appendChild(corps);
         const actions = el("div", "evenement-actions");
-        if (evt.annule === true) {
+        if (evt.retenu === true) {
+          actions.appendChild(el("span", "marque-ignore", "Retenu : e-mail à vérifier"));
+        } else if (evt.annule === true) {
           actions.appendChild(el("span", "marque-ignore", "Supprimé"));
-        } else if (idValide(evt.id)) {
-          actions.appendChild(boutonSupprimer(evt, "d-evt-" + evt.id + "-supprimer", (b) => supprimerEvenement(evt, b)));
+        }
+        if (idValide(evt.id) && (evt.annule !== true || evt.retenu === true)) {
+          actions.appendChild(boutonSupprimerEvenement(evt, "d-evt-" + evt.id + "-supprimer"));
         }
         li.appendChild(actions);
         ul.appendChild(li);
