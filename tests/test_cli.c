@@ -987,6 +987,41 @@ static void test_cli_tableau(void)
     free(d);
 }
 
+static int changer_ratio(void *contexte, ServeurWeb *s)
+{
+    *(int *)contexte = s != NULL ? mt_http(s, "POST", "/api/reglages", "{\"ratio_max\":400}", NULL) : -1;
+    return 1;
+}
+
+/* Revue p5-serveur : « tableau » écrit aussi les lignes d'audit (réglage modifié…) dans
+ * journal/supmail.log, comme « surveiller ». */
+static void test_cli_tableau_journal(void)
+{
+    char *d = mt_dossier_temp("cli_tableau_journal");
+    int statut = 0;
+    cli_definir_crochet(changer_ratio, &statut);
+    const char *argv[] = { "supmail", "--donnees", d, "tableau", "--port", "0" };
+    Resultat r = lancer(6, argv);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER_EGAL_ENTIER(statut, 200);
+    liberer(&r);
+    char *j = pf_joindre(d, "journal");
+    char *f = pf_joindre(j, "supmail.log");
+    unsigned char *o = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(f, 1 << 20, &o, &n), SM_OK);
+    char *t = calloc(n + 1, 1);
+    if (o != NULL)
+        memcpy(t, o, n);
+    VERIFIER(strstr(t, "r\xC3\xA9glage modifi\xC3\xA9 : ratio_max") != NULL);
+    free(t);
+    free(o);
+    free(f);
+    free(j);
+    free(d);
+}
+
 /* ---- Phase 5 : exporter-ics, resume, reclasser ---- */
 
 #define JOUR_CLI 86400
@@ -1296,6 +1331,7 @@ void suite_cli(void)
     LANCER(test_cli_port_pris);
     LANCER(test_cli_surveiller_web);
     LANCER(test_cli_tableau);
+    LANCER(test_cli_tableau_journal);
     LANCER(test_cli_exporter_ics);
     LANCER(test_cli_resume);
     LANCER(test_cli_reclasser);

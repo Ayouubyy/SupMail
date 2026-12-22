@@ -376,6 +376,7 @@ static int cmd_tableau(const char *donnees, int port, FILE *sortie, FILE *erreur
         stockage_fermer(s);
         return 1;
     }
+    ouvrir_journal(donnees);   /* lignes d'audit des réglages, règles et événements */
     fputs("Ctrl+C pour arr\xC3\xAAter.\n", sortie);
     fflush(sortie);
     arret_demande = 0;
@@ -385,6 +386,7 @@ static int cmd_tableau(const char *donnees, int port, FILE *sortie, FILE *erreur
     signal(SIGINT, SIG_DFL);
     serveur_arreter(w);
     fputs("Tableau de bord arr\xC3\xAAt\xC3\xA9.\n", sortie);
+    journal_fermer();
     stockage_fermer(s);
     return 0;
 }
