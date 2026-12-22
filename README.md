@@ -206,8 +206,9 @@ compte plus. Jamais vers SUSPECT, et les e-mails marqués suspects par le pare-f
 leur adresse peut être usurpée. Les règles se gèrent aussi à la main (ajout, modification,
 activation, suppression) : une adresse ou un domaine (mis en minuscules), ou un mot-clé de 2 à 64
 caractères (12 mots au plus) ; la catégorie SUSPECT n'est jamais permise dans une règle (seule la
-sécurité la décide). Le classement lit les règles actives à chaque e-mail : un changement vaut tout
-de suite.
+sécurité la décide). Une adresse n'a qu'une règle d'expéditeur active : en activer ou en ajouter
+une désactive les autres de la même adresse. Le classement lit les règles actives à chaque e-mail :
+un changement vaut tout de suite.
 
 **Correction d'un événement.** Le titre, le début, la fin, la journée entière et le lieu d'un
 événement se corrigent (dates à un an au plus d'aujourd'hui, fin après le début, textes de 160
@@ -295,7 +296,7 @@ seule transaction). Chaque changement ajoute une ligne `réglage modifié : <cl�
 
 | Clé | Valeur | Défaut | Pris en compte |
 |---|---|---|---|
-| `dossier_depot` | chemin absolu (260 caractères au plus) | `<données>/depot` | au prochain démarrage de `surveiller` |
+| `dossier_depot` | chemin absolu (260 caractères au plus), sur le disque du dossier de données, hors du dossier de données lui-même, de `traites/`, `quarantaine/` et `journal/` | `<données>/depot` | au prochain démarrage de `surveiller` |
 | `modele_gguf` | chemin absolu d'un fichier `.gguf` | aucun | indicatif : SupMail ne lance aucun modèle |
 | `ia_active` | `true` ou `false` | `true` | lu par l'orchestrateur (phase 4) |
 | `ia_url` | `http://127.0.0.1:<port>` ou `http://localhost:<port>` seulement | `http://127.0.0.1:8081` | lu par l'orchestrateur (phase 4) |

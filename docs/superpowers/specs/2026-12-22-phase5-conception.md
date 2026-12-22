@@ -43,6 +43,12 @@ ligne entière (`instr(char(10) || valeur || char(10), …)`) : `CLUB a@b.tn` ne
 d'une proposition vaut réponse (`proposee = 0`) ; une valeur ou une catégorie changée la rend
 `manuelle`.
 
+**Une règle expediteur active par adresse** (revue p5-serveur). Ajouter, activer ou modifier une
+règle `expediteur` qui reste active désactive, dans la même transaction, les autres règles
+`expediteur` actives de la même adresse (casse ignorée). Sinon une règle apprise X → C2 acceptée à
+côté de X → C1 (souvent la cause des corrections) ne servait jamais : même score, et la catégorie
+la première dans l'énumération l'emportait. L'interface relit `GET /api/regles` après ces actions.
+
 **Application.** L'orchestrateur relit les règles actives à chaque e-mail (`stockage_lister_regles`) ;
 une règle activée sert dès l'e-mail suivant, et `regles.utilisations` augmente pour chaque règle
 qui a donné des points à la catégorie retenue. Décision R9 : une règle ne décide jamais SUSPECT ;
@@ -97,7 +103,15 @@ au traitement. `surveiller` le lit au démarrage seulement (`redemarrage_requis`
 manque, et `intake_verifier_depot` vérifie par une sonde (`.sonde-xxxxxxxx.tmp`, qu'une passe
 ignore) qu'un fichier peut en partir vers `quarantaine/` par un simple renommage. Un dossier d'un
 autre disque est refusé avec un message en français : sinon chaque mise en quarantaine échouerait
-et serait réessayée sans fin. `importer` garde `<données>/depot`.
+et serait réessayée sans fin. Le dossier de données lui-même, `traites/`, `quarantaine/`,
+`journal/` et leurs sous-dossiers sont refusés aussi (`intake_depot_hors_supmail`, revue
+p5-serveur) : chaque copie gardée y serait relue, prise pour un doublon et supprimée. La
+comparaison passe par le système de fichiers (un témoin `.temoin-xxxxxxxx-N.tmp` posé un instant
+dans chacun de ces dossiers est cherché dans le dépôt et ses parents) : casse de Windows, liens et
+`..` compris. `POST /api/reglages` refuse aussi ce cas (400) quand l'API connaît le dossier de
+données (`ContexteApi.dossier_donnees`, posé par la CLI). `importer` garde `<données>/depot` ; une
+surveillance qui lit un dossier réglé l'écrit dans le verrou (`surveiller:depot-regle`), et
+`importer` retire alors ses copies (elle ne les verrait jamais) avec un message d'erreur.
 
 ## 6. API (`src/web/api.c`)
 
