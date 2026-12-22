@@ -1430,6 +1430,155 @@ static void test_cli_surveiller_depot_regle(void)
     free(d);
 }
 
+
+/* ---- evaluer, mesurer (phase 6) ---- */
+
+/* Écrit ia_url dans la base de d (llama-server qui ne répond pas : port 1 de la boucle locale). */
+static void regler_ia_absente(const char *d)
+{
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(d), SM_OK);
+    char *bd = pf_joindre(d, "supmail.db");
+    Stockage *s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "ia_url", "http://127.0.0.1:1"), SM_OK);
+    stockage_fermer(s);
+    free(bd);
+}
+
+/* Le jeu synthétique, règles seules, avec rapport Markdown ; puis sans --sans-ia mais sans
+ * serveur qui réponde : « IA indisponible », les règles mesurées quand même. Rien au journal. */
+static void test_cli_evaluer(void)
+{
+    char *d = mt_dossier_temp("cli_evaluer");
+    char *rapport = pf_joindre(d, "r\xC3\xA9sultats.md");
+    const char *argv[] = { "supmail", "--donnees", d, "evaluer", "--rapport", rapport, "--sans-ia",
+                           "tests/evaluation" };
+    Resultat r = lancer(8, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER_EGAL_TEXTE(r.erreurs, "");
+    VERIFIER(strstr(r.sortie, "## R\xC3\xA9sultats de l'\xC3\xA9valuation") != NULL);
+    VERIFIER(strstr(r.sortie, "| R\xC3\xA8gles seules | ") != NULL);
+    VERIFIER(strstr(r.sortie, "| IA seule | non mesur\xC3\xA9 (--sans-ia) |") != NULL);
+    VERIFIER(strstr(r.sortie, "Rapport \xC3\xA9" "crit : ") != NULL);
+    unsigned char *md = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(rapport, 1 << 20, &md, &n), SM_OK);
+    VERIFIER(md != NULL && n > 0 && memcmp(md, "## R\xC3\xA9sultats", 13) == 0);
+    VERIFIER(md != NULL && strstr(r.sortie, "30 e-mail(s)") != NULL);
+    free(md);
+    VERIFIER_EGAL_ENTIER(lignes_journal(d, "INFO"), -1);   /* journal pas ouvert */
+    liberer(&r);
+
+    char *d2 = mt_dossier_temp("cli_evaluer_ia_absente");
+    regler_ia_absente(d2);
+    const char *argv2[] = { "supmail", "--donnees", d2, "evaluer", "tests/evaluation" };
+    r = lancer(5, argv2);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "| IA seule | IA indisponible |") != NULL);
+    VERIFIER(strstr(r.sortie, "| Combin\xC3\xA9 (r\xC3\xA8gles + IA) | IA indisponible |") != NULL);
+    VERIFIER(strstr(r.sortie, "| R\xC3\xA8gles seules | ") != NULL);
+    VERIFIER(strstr(r.sortie, "Matrice de confusion : r\xC3\xA8gles seules") != NULL);
+    liberer(&r);
+    free(d2);
+    free(rapport);
+    free(d);
+}
+
+/* Erreurs : etiquettes.csv absent, ligne refusée, fichier nommé mais absent, rapport impossible à
+ * écrire, mauvaises utilisations. Code 1 (2 pour l'usage), message en français. */
+static void test_cli_evaluer_erreurs(void)
+{
+    char *d = mt_dossier_temp("cli_evaluer_err");
+    char *jeu = pf_joindre(d, "jeu");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(jeu), SM_OK);
+    const char *argv[] = { "supmail", "--donnees", d, "evaluer", "--sans-ia", jeu };
+    Resultat r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.erreurs, "etiquettes.csv introuvable") != NULL);
+    liberer(&r);
+
+    char *csv = pf_joindre(jeu, "etiquettes.csv");
+    static const char HOSTILE[] = "fichier;categorie;evenements_attendus\n../../secret.eml;COURS;\n";
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(csv, HOSTILE, sizeof HOSTILE - 1), SM_OK);
+    r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.erreurs, "etiquettes.csv, ligne 2 : nom de fichier refus\xC3\xA9") != NULL);
+    liberer(&r);
+
+    static const char ABSENT[] = "absent.eml;COURS;\n";
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(csv, ABSENT, sizeof ABSENT - 1), SM_OK);
+    r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.erreurs, "etiquettes.csv, ligne 1 : fichier \xC2\xAB absent.eml \xC2\xBB introuvable") != NULL);
+    liberer(&r);
+
+    char *dossier_rapport = pf_joindre(d, "pas_un_fichier");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(dossier_rapport), SM_OK);
+    const char *argv2[] = { "supmail", "--donnees", d, "evaluer", "--sans-ia", "tests/evaluation", "--rapport",
+                            dossier_rapport };
+    r = lancer(8, argv2);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.erreurs, "impossible d'\xC3\xA9" "crire le rapport") != NULL);
+    VERIFIER(strstr(r.sortie, "| R\xC3\xA8gles seules | ") != NULL);   /* résultats affichés quand même */
+    liberer(&r);
+
+    const char *mauvais[][4] = {
+        { "evaluer", NULL, NULL, NULL },
+        { "evaluer", "a", "b", NULL },
+        { "evaluer", "a", "--rapport", NULL },
+        { "evaluer", "--inconnue", "a", NULL },
+        { "evaluer", "--sans-ia", "--sans-ia", "a" },
+        { "mesurer", NULL, NULL, NULL },
+        { "mesurer", "--rapport", "x.md", "a" },
+    };
+    for (size_t k = 0; k < sizeof mauvais / sizeof mauvais[0]; k++) {
+        const char *argv3[7] = { "supmail", "--donnees", d };
+        int argc = 3;
+        for (int j = 0; j < 4 && mauvais[k][j] != NULL; j++)
+            argv3[argc++] = mauvais[k][j];
+        r = lancer(argc, argv3);
+        VERIFIER_EGAL_ENTIER(r.code, 2);
+        VERIFIER(strstr(r.erreurs, "evaluer") != NULL && strstr(r.erreurs, "mesurer") != NULL);
+        liberer(&r);
+    }
+    free(dossier_rapport);
+    free(csv);
+    free(jeu);
+    free(d);
+}
+
+/* mesurer : tous les .eml du dossier (etiquettes.csv inutile), règles seules ; avec l'IA absente. */
+static void test_cli_mesurer(void)
+{
+    char *d = mt_dossier_temp("cli_mesurer");
+    const char *argv[] = { "supmail", "--donnees", d, "mesurer", "--sans-ia", "tests/evaluation" };
+    Resultat r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "## Mesures de performance") != NULL);
+    VERIFIER(strstr(r.sortie, "30 e-mail(s)") != NULL);
+    VERIFIER(strstr(r.sortie, "| R\xC3\xA8gles seules | ") != NULL);
+    VERIFIER(strstr(r.sortie, "| Avec l'IA (combin\xC3\xA9) | non mesur\xC3\xA9 (--sans-ia) |") != NULL);
+    VERIFIER(strstr(r.sortie, "Pic de m\xC3\xA9moire du processus supmail : ") != NULL);
+    liberer(&r);
+
+    regler_ia_absente(d);
+    const char *argv2[] = { "supmail", "--donnees", d, "mesurer", "tests/evaluation" };
+    r = lancer(5, argv2);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "| Avec l'IA (combin\xC3\xA9) | IA indisponible |") != NULL);
+    liberer(&r);
+
+    char *vide = pf_joindre(d, "vide");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(vide), SM_OK);
+    const char *argv3[] = { "supmail", "--donnees", d, "mesurer", "--sans-ia", vide };
+    r = lancer(6, argv3);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strstr(r.erreurs, "aucun fichier .eml") != NULL);
+    liberer(&r);
+    free(vide);
+    free(d);
+}
+
 void suite_cli(void)
 {
     LANCER(test_cli_variable_donnees_accentuee);
@@ -1458,4 +1607,7 @@ void suite_cli(void)
     LANCER(test_cli_resume);
     LANCER(test_cli_reclasser);
     LANCER(test_cli_surveiller_depot_regle);
+    LANCER(test_cli_evaluer);
+    LANCER(test_cli_evaluer_erreurs);
+    LANCER(test_cli_mesurer);
 }
