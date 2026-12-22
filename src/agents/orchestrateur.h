@@ -89,7 +89,8 @@ int orchestrateur_charger_regles(Stockage *s, Arene *a, ReglesOrchestrateur *out
 typedef struct {
     const Email           *email;
     const RapportSecurite *securite;     /* étape 1 : texte nettoyé (non masqué), objet et extrait
-                                            masqués, noms de pièces masqués… */
+                                            masqués, noms de pièces masqués… Ce qu'un crochet rend
+                                            (titre, lieu) vient des textes masqués (§7.5) */
     const Classification  *avis_regles;  /* étape 2 : avis de l'agent a */
     const unsigned char   *declenchees;  /* règles qui ont donné des points (une case par règle) */
     int64_t                reception;    /* secondes UTC */

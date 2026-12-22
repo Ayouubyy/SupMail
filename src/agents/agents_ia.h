@@ -14,6 +14,9 @@
  *   - crochet evenements : agent c, puis agent f (relecture de c), avec la date de réception comme
  *     « maintenant » du garde-fou. Pour un e-mail SUSPECT (entree->suspect), sans IA : les dates à
  *     règles seulement, que l'orchestrateur retient comme ses .ics.
+ * Les agents lisent l'objet masqué et l'extrait enregistré (texte masqué, 1 500 caractères, ce que
+ * voit le prompt) : titres et lieux des dates du texte ne montrent aucune donnée masquée (§7.5) ;
+ * une date écrite après le 1 500e caractère n'est pas lue.
  * Les liens que l'IA peut citer : les domaines de confiance de la sécurité
  * (ConfigExpediteur.domaines_confiance), jamais celui de l'expéditeur.
  *

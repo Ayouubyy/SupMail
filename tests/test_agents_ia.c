@@ -570,6 +570,28 @@ static void test_agents_ia_annulation_texte(void)
     banc_fermer(&b);
 }
 
+/* Revue p4-integ : le titre et le lieu d'une date du texte viennent du texte masqué (§7.5),
+ * comme l'extrait : ni adresse ni téléphone en clair dans la table evenements. */
+static void test_agents_ia_evenement_masque(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "agia_masque", 1);
+    int64_t id = deposer_courriel(&b, "a.eml", ENTETES_DS "Message-ID: <masque@supcom.tn>\r\n",
+                                  "Entretien le 18 d\xC3\xA9" "cembre \xC3\xA0 10h avec etudiant.test@gmail.com "
+                                  "au +216 98 765 432.");
+    cJSON *j = api_email(&b, id);
+    const cJSON *evts = cJSON_GetObjectItemCaseSensitive(j, "evenements");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(evts), 1);
+    const cJSON *ev = cJSON_GetArrayItem(evts, 0);
+    VERIFIER(strstr(texte(ev, "titre"), "Entretien") != NULL);
+    VERIFIER(strstr(texte(ev, "titre"), "gmail") == NULL);
+    VERIFIER(strstr(texte(ev, "titre"), "765") == NULL);
+    VERIFIER(strstr(texte(ev, "lieu"), "gmail") == NULL);
+    VERIFIER(strstr(texte(ev, "lieu"), "765") == NULL);
+    cJSON_Delete(j);
+    banc_fermer(&b);
+}
+
 /* Agent e branché : couche manquante → la relance refait la sécurité ; manquante encore →
  * quarantaine, suspect, alerte sentinelle/couches_manquantes. */
 static int relance_complete(void *contexte, RapportSecurite *r)
@@ -622,7 +644,7 @@ static int evenements_regles_seules(void *contexte, Arene *a, const EntreeAgents
     PromptEntree pe;
     memset(&pe, 0, sizeof pe);
     pe.objet = en->securite->objet_masque;
-    pe.texte = en->securite->texte.texte;
+    pe.texte = en->securite->extrait;
     pe.date_envoi = en->email->date_envoi;
     ResultatEvenements *r = arene_alloc(a, sizeof *r);
     if (r == NULL)
@@ -736,6 +758,7 @@ void suite_agents_ia(void)
     LANCER(test_agents_ia_ics_et_texte);
     LANCER(test_agents_ia_annulation_ics);
     LANCER(test_agents_ia_annulation_texte);
+    LANCER(test_agents_ia_evenement_masque);
     LANCER(test_agents_ia_sentinelle);
     LANCER(test_agents_ia_cout_sans_ia);
 }

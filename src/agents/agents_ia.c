@@ -112,7 +112,9 @@ int agents_ia_reglages(AgentsIa *x, Arene *a)
 
 /* ---- Entrée des agents ---- */
 
-/* L'e-mail tel que le prompt le montre ; avec exemples (agent b, IA là), les dernières
+/* L'e-mail tel que le prompt le montre : objet, noms de pièces et texte masqués (§7.5), le texte
+ * étant l'extrait enregistré (coupé comme dans le prompt) : les titres et lieux des dates du texte,
+ * enregistrés, n'en montrent pas plus que lui. Avec exemples (agent b, IA là), les dernières
  * corrections de l'étudiant (F17). */
 static int preparer_entree(AgentsIa *x, Arene *a, const EntreeAgents *en, int exemples,
                            PromptEntree *pe)
@@ -123,7 +125,7 @@ static int preparer_entree(AgentsIa *x, Arene *a, const EntreeAgents *en, int ex
     pe->domaine = en->email->domaine;
     pe->noms_pieces = (const char *const *)rs->noms_masques;
     pe->nb_pieces = rs->noms_masques != NULL ? rs->texte.nb_pieces : 0;
-    pe->texte = rs->texte.texte;
+    pe->texte = rs->extrait;
     pe->date_envoi = en->email->date_envoi;
     if (!exemples || x->ctx.client == NULL)
         return SM_OK;
