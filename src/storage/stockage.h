@@ -113,6 +113,10 @@ typedef struct {
     int64_t       occurrence;   /* instant de l'occurrence visée (0 sans exception) */
 } FicheEvenement;
 
+/* Fin à donner à echeance_priorite : fin, ou pour une journée entière sans fin (extraite du texte)
+ * le minuit suivant debut (R7 : passée seulement à la fin du jour). */
+int64_t stockage_fin_effective(const FicheEvenement *e);
+
 /* Une ligne de « supmail lister » ou des listes du tableau de bord. */
 typedef struct {
     int64_t id;
@@ -228,8 +232,9 @@ int stockage_chercher(Stockage *s, const FiltreEmails *f, Arene *a, ResumeEmail 
 int stockage_compter_categories(Stockage *s, int64_t depuis, int64_t comptes[CAT_NB]);
 
 /* Événements d'examen et de devoir non annulés, pas encore terminés à maintenant (comme
- * echeance_priorite : fin exclue ; sans fin, terminé après son début), et qui commencent au plus
- * tard à horizon (en cours compris). Triés par début ; au plus 500. */
+ * echeance_priorite avec stockage_fin_effective : fin exclue ; journée entière sans fin, terminée
+ * au minuit suivant ; autre sans fin, terminé après son début), et qui commencent au plus tard à
+ * horizon (en cours compris). Triés par début ; au plus 500. */
 int stockage_evenements_a_venir(Stockage *s, int64_t maintenant, int64_t horizon, Arene *a,
                                 FicheEvenement **evts, size_t *nb);
 

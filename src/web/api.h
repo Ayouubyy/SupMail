@@ -22,7 +22,8 @@
  *                  "source"|null,"ignore"}
  *   Evenement   = {"id","email_id","titre","debut","fin"|null,"journee","lieu"|null,"type",
  *                  "priorite","source","annule","retenu"} ; priorité recalculée à l'affichage
- *                  (echeance_priorite avec maintenant). "retenu" : événement d'un e-mail SUSPECT
+ *                  (echeance_priorite avec maintenant ; une journée entière sans fin dure jusqu'au
+ *                  minuit suivant, R7). "retenu" : événement d'un e-mail SUSPECT
  *                  (ou d'une copie au contenu différent) gardé inactif ("annule" vaut alors
  *                  true) ; reclasser l'e-mail hors de SUSPECT, ou le confirmer s'il n'est pas
  *                  SUSPECT, le rend actif ; le classer SUSPECT retient ses événements actifs

@@ -1110,6 +1110,41 @@ static void test_api_resume(void)
     verifier_champ(&b, "GET", "/api/resume?jour=2026-13-01", NULL, "jour");
     verifier_champ(&b, "GET", "/api/resume?jour=hier", NULL, "jour");
     verifier_erreur(&b, "POST", "/api/resume", NULL, 405);
+
+    /* Revue p5-serveur (R7) : un examen sur toute la journée d'aujourd'hui, sans fin enregistrée
+     * (extrait du texte), reste une échéance « haute » jusqu'à minuit, dans le résumé comme dans
+     * « à faire » du tableau. */
+    EnregistrementEvenement jour = evt("jour", "Examen du jour", EVT_EXAMEN, d3, 0);
+    jour.journee = 1;
+    Courriel c5 = { "e@x", "traite", CAT_EXAMEN, 0.9f, d3 - JOUR, 0, NULL, NULL, NULL, 0, &jour, 1, NULL, NULL, 0 };
+    ajouter(&b, &c5);
+    r = appeler(&b, "GET", "/api/resume", NULL);
+    e = champ(r.json, "echeances");
+    const cJSON *trouve = NULL;
+    for (int i = 0; i < cJSON_GetArraySize(e); i++)
+        if (strcmp(texte(cJSON_GetArrayItem(e, i), "titre"), "Examen du jour") == 0)
+            trouve = cJSON_GetArrayItem(e, i);
+    VERIFIER(trouve != NULL);
+    if (trouve != NULL)
+        VERIFIER_EGAL_TEXTE(texte(trouve, "priorite"), "haute");
+    liberer(&r);
+    r = appeler(&b, "GET", "/api/tableau", NULL);
+    e = champ(r.json, "a_faire");
+    trouve = NULL;
+    for (int i = 0; i < cJSON_GetArraySize(e); i++)
+        if (strcmp(texte(cJSON_GetArrayItem(e, i), "titre"), "Examen du jour") == 0)
+            trouve = cJSON_GetArrayItem(e, i);
+    VERIFIER(trouve != NULL);
+    if (trouve != NULL)
+        VERIFIER_EGAL_TEXTE(texte(trouve, "priorite"), "haute");
+    liberer(&r);
+    /* Le lendemain, il est passé. */
+    b.ctx.maintenant = b.t0 + JOUR;
+    r = appeler(&b, "GET", "/api/resume", NULL);
+    e = champ(r.json, "echeances");
+    for (int i = 0; i < cJSON_GetArraySize(e); i++)
+        VERIFIER(strcmp(texte(cJSON_GetArrayItem(e, i), "titre"), "Examen du jour") != 0);
+    liberer(&r);
     banc_fermer(&b);
 }
 

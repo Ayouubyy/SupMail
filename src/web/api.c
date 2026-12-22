@@ -207,7 +207,8 @@ static void remplir_evenement(Requete *q, cJSON *o, const FicheEvenement *e, int
     j_booleen(q, o, "journee", e->journee);
     j_texte_ou_null(q, o, "lieu", e->lieu);
     j_texte(q, o, "type", evenement_type_nom(e->type));
-    j_texte(q, o, "priorite", priorite_nom(echeance_priorite(e->type, e->debut, e->fin, instant)));
+    Priorite p = echeance_priorite(e->type, e->debut, stockage_fin_effective(e), instant);
+    j_texte(q, o, "priorite", priorite_nom(p));
     j_texte(q, o, "source", e->source);
     j_booleen(q, o, "annule", e->annule);
     j_booleen(q, o, "retenu", e->retenu);
@@ -536,7 +537,8 @@ static int traiter_tableau(Requete *q, Chaine *sortie, int *statut_http)
         j_nombre(q, n, categorie_nom((Categorie)c), (double)comptes[c]);
 
     for (size_t i = 0; i < nb; i++)
-        evts[i].priorite = echeance_priorite(evts[i].type, evts[i].debut, evts[i].fin, q->maintenant);
+        evts[i].priorite =
+            echeance_priorite(evts[i].type, evts[i].debut, stockage_fin_effective(&evts[i]), q->maintenant);
     if (nb > 1)
         qsort(evts, nb, sizeof *evts, comparer_a_faire);
     ajouter_evenements(q, racine, "a_faire", evts, nb, q->maintenant);
@@ -945,7 +947,8 @@ static int traiter_evenement_modifier(Requete *q, int64_t id, const char *corps,
         return repondre_champ(sortie, statut_http, champ, message);
     if (memoire)
         return repondre_erreur(sortie, statut_http, 500, "m\xC3\xA9moire insuffisante");
-    ev.priorite = echeance_priorite(ev.type, ev.debut, ev.fin, q->maintenant);
+    int64_t fin_prio = ev.fin == 0 && ev.journee ? ev.debut + JOUR_S : ev.fin;   /* stockage_fin_effective */
+    ev.priorite = echeance_priorite(ev.type, ev.debut, fin_prio, q->maintenant);
     code = stockage_modifier_evenement(q->ctx->stockage, id, &ev);
     if (code == SM_OK)
         code = stockage_obtenir_evenement(q->ctx->stockage, id, q->a, &f);
@@ -1008,7 +1011,8 @@ static int remplir_resume(Requete *q, cJSON *o, int64_t minuit)
     for (int c = 0; n != NULL && c < CAT_NB; c++)
         j_nombre(q, n, categorie_nom((Categorie)c), (double)comptes[c]);
     for (size_t i = 0; i < nb; i++)
-        evts[i].priorite = echeance_priorite(evts[i].type, evts[i].debut, evts[i].fin, instant);
+        evts[i].priorite =
+            echeance_priorite(evts[i].type, evts[i].debut, stockage_fin_effective(&evts[i]), instant);
     if (nb > 1)
         qsort(evts, nb, sizeof *evts, comparer_a_faire);
     ajouter_evenements(q, o, "echeances", evts, nb, instant);

@@ -1132,6 +1132,13 @@ int stockage_compter_categories(Stockage *s, int64_t depuis, int64_t comptes[CAT
     return r == SQLITE_DONE ? SM_OK : SM_ERR_BD;
 }
 
+int64_t stockage_fin_effective(const FicheEvenement *e)
+{
+    if (e == NULL)
+        return 0;
+    return e->fin <= e->debut && e->journee && e->debut <= INT64_MAX - 86400 ? e->debut + 86400 : e->fin;
+}
+
 int stockage_evenements_a_venir(Stockage *s, int64_t maintenant, int64_t horizon, Arene *a,
                                 FicheEvenement **evts, size_t *nb)
 {
@@ -1145,7 +1152,8 @@ int stockage_evenements_a_venir(Stockage *s, int64_t maintenant, int64_t horizon
     if (sqlite3_prepare_v2(s->bd, "SELECT " COLONNES_EVENEMENT " FROM evenements"
                                   " WHERE annule = 0 AND type IN ('examen', 'devoir') AND debut <= ?2"
                                   " AND ((fin IS NOT NULL AND fin > debut AND fin > ?1)"
-                                  "      OR ((fin IS NULL OR fin <= debut) AND debut >= ?1))"
+                                  "      OR ((fin IS NULL OR fin <= debut)"
+                                  "          AND (debut >= ?1 OR (journee = 1 AND debut > ?1 - 86400))))"
                                   " ORDER BY debut, id LIMIT 500", -1, &st, NULL) != SQLITE_OK)
         return SM_ERR_BD;
     sqlite3_bind_int64(st, 1, maintenant);

@@ -606,7 +606,7 @@ static void afficher_evenements(Arene *a, const FicheEmail *f, FILE *sortie)
         } else {
             snprintf(quand, sizeof quand, "%s", debut);
         }
-        Priorite p = echeance_priorite(e->type, e->debut, e->fin, maintenant);
+        Priorite p = echeance_priorite(e->type, e->debut, stockage_fin_effective(e), maintenant);
         /* Retenu : événement d'un e-mail SUSPECT (ou d'une copie au contenu différent), inactif
          * tant que l'étudiant ne l'a pas vérifié. */
         const char *etat = e->retenu ? "  [retenu : \xC3\xA0 v\xC3\xA9rifier]"
