@@ -585,14 +585,17 @@ outils/       embarquer.c : intègre les fichiers de la page au programme
 src/cli/      commandes, évaluation sur un jeu étiqueté et mesures (evaluation.c)
 tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), jeu d'évaluation synthétique
               (evaluation/), conteneur Linux
-docs/         cahier des charges, conception, plans, bibliothèques à valider (bibliotheques.md),
-              rapport technique, démonstration et résultats (rapport/)
+docs/         cahier des charges, conception, plans, décisions de revue R1 à R12 (decisions.md),
+              bibliothèques à valider (bibliotheques.md), rapport technique, démonstration et
+              résultats (rapport/)
 ```
 
 Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md) ;
 phase 3 : [docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md) ;
 phase 5 (côté serveur) : [docs/superpowers/specs/2026-12-22-phase5-conception.md](docs/superpowers/specs/2026-12-22-phase5-conception.md) ;
 phase 6 (évaluation et mesures) : [docs/superpowers/specs/2026-12-22-phase6-evaluation.md](docs/superpowers/specs/2026-12-22-phase6-evaluation.md).
+Les décisions prises pendant les revues de code (R1 à R12 : règle, raison, coût si elle est
+fausse), que le code et les tests citent, sont dans [docs/decisions.md](docs/decisions.md).
 
 ## Licence
 

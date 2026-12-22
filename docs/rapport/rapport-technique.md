@@ -162,7 +162,9 @@ Points à retenir :
 
 ### 4.2 Décisions de revue (R1 à R12)
 
-Ces décisions ont été prises pendant les revues de code ; chacune est appliquée et testée.
+Ces décisions ont été prises pendant les revues de code ; chacune est appliquée et testée. Le
+tableau les résume ; leur texte complet, avec les fichiers qui les appliquent, est dans
+[docs/decisions.md](../decisions.md).
 
 | | Décision | Raison | Coût si elle est fausse |
 |---|---|---|---|
