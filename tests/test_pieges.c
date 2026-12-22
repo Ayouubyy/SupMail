@@ -887,8 +887,10 @@ static void test_pieges_chaine_complete(void)
             char fichier[64];
             snprintf(fichier, sizeof fichier, "%s.eml", p->nom);
             char *chemin = pf_joindre(DOSSIER_PIEGES, fichier);
-            if (ecrire_pieges_demande())
+            if (ecrire_pieges_demande()) {
+                VERIFIER_EGAL_ENTIER(pf_creer_dossiers(DOSSIER_PIEGES), SM_OK);
                 VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(chemin, neuf.donnees, neuf.taille), SM_OK);
+            }
             unsigned char *livre = NULL;
             size_t n = 0;
             int code = pf_lire_fichier(chemin, 1u << 24, &livre, &n);
