@@ -860,7 +860,10 @@ static int reclasser_un(Stockage *s, const EmailNonClasse *x, const RegleClassem
     e.domaine = x->domaine;
     e.objet = x->objet;
     Classification c;
-    int code = regles_classer_detail(&e, x->extrait, x->suspect, regles, nb, &c, declenchees);
+    /* Une quarantaine de l'intake d'avant 55fa4b0 a suspect = 0 : elle reste SUSPECT, jamais classée
+     * d'après son objet (stockage_classer lui garde le statut « quarantaine »). */
+    int suspect = x->suspect || strcmp(x->statut, "quarantaine") == 0;
+    int code = regles_classer_detail(&e, x->extrait, suspect, regles, nb, &c, declenchees);
     if (code != SM_OK)
         return code;
     size_t k = 0;
@@ -868,7 +871,7 @@ static int reclasser_un(Stockage *s, const EmailNonClasse *x, const RegleClassem
         if (declenchees[i])
             utilisees[k++] = ids[i];
     /* F9, comme l'orchestrateur : suspect ou confiance trop basse → à vérifier. */
-    *statut = x->suspect || c.categorie == CAT_SUSPECT || !(c.confiance >= DECISION_SEUIL) ? "a_verifier" : "traite";
+    *statut = suspect || c.categorie == CAT_SUSPECT || !(c.confiance >= DECISION_SEUIL) ? "a_verifier" : "traite";
     return stockage_classer(s, x->id, &c, *statut, utilisees, k);
 }
 

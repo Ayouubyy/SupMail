@@ -997,11 +997,11 @@ static int64_t minuit_tunis_cli(int annee, int mois, int jour)
     return temps_jours_depuis_epoque(annee, mois, jour) * JOUR_CLI - 3600;
 }
 
-/* Enregistre dans le dossier de données d un e-mail (classé dans cat si cat >= 0) et ses
- * événements ; renvoie son identifiant. */
-static int64_t enregistrer_cli(const char *d, const char *mid, const char *expediteur, const char *objet,
-                               int cat, int suspect, int64_t reception, const EnregistrementEvenement *ev,
-                               size_t nb_ev)
+/* Enregistre dans le dossier de données d un e-mail de ce statut (classé dans cat si cat >= 0) et
+ * ses événements ; renvoie son identifiant. */
+static int64_t enregistrer_cli_statut(const char *d, const char *mid, const char *expediteur, const char *objet,
+                                      int cat, int suspect, int64_t reception, const EnregistrementEvenement *ev,
+                                      size_t nb_ev, const char *statut)
 {
     VERIFIER_EGAL_ENTIER(pf_creer_dossiers(d), SM_OK);
     char *bd = pf_joindre(d, "supmail.db");
@@ -1020,7 +1020,7 @@ static int64_t enregistrer_cli(const char *d, const char *mid, const char *exped
     e.domaine = strchr(expediteur, '@') + 1;
     e.objet = objet;
     e.extrait = "";
-    e.statut = "recu";
+    e.statut = statut;
     e.suspect = suspect;
     e.date_reception = reception;
     e.classification = cat >= 0 ? &cl : NULL;
@@ -1032,6 +1032,13 @@ static int64_t enregistrer_cli(const char *d, const char *mid, const char *exped
     stockage_fermer(s);
     free(bd);
     return id;
+}
+
+static int64_t enregistrer_cli(const char *d, const char *mid, const char *expediteur, const char *objet,
+                               int cat, int suspect, int64_t reception, const EnregistrementEvenement *ev,
+                               size_t nb_ev)
+{
+    return enregistrer_cli_statut(d, mid, expediteur, objet, cat, suspect, reception, ev, nb_ev, "recu");
 }
 
 static EnregistrementEvenement evt_cli(const char *uid, const char *titre, TypeEvenement t, int64_t debut,
@@ -1149,10 +1156,13 @@ static void test_cli_reclasser(void)
     int64_t scol = enregistrer_cli(d, "b@x", "scolarite@supcom.tn", "Information", -1, 0, t, NULL, 0);
     int64_t faux = enregistrer_cli(d, "c@x", "inconnu@gmail.com", "Atelier GDG", -1, 1, t, NULL, 0);
     int64_t deja = enregistrer_cli(d, "d@x", "prof@supcom.tn", "Cours", CAT_COURS, 0, t, NULL, 0);
+    /* Revue p5-serveur : quarantaine de l'intake d'avant 55fa4b0 (suspect 0, jamais classée). */
+    int64_t quar = enregistrer_cli_statut(d, "e@x", "scolarite@supcom.tn", "Examen final", -1, 0, t, NULL, 0,
+                                          "quarantaine");
     const char *argv[] = { "supmail", "--donnees", d, "reclasser" };
     Resultat r = lancer(4, argv);
     VERIFIER_EGAL_ENTIER(r.code, 0);
-    VERIFIER(strstr(r.sortie, "3 e-mail(s) class\xC3\xA9(s)") != NULL);
+    VERIFIER(strstr(r.sortie, "4 e-mail(s) class\xC3\xA9(s)") != NULL);
     liberer(&r);
 
     char *bd = pf_joindre(d, "supmail.db");
@@ -1170,6 +1180,9 @@ static void test_cli_reclasser(void)
     VERIFIER_EGAL_TEXTE(f->statut, "a_verifier");
     VERIFIER_EGAL_ENTIER(stockage_obtenir(s, deja, a, &f), SM_OK);
     VERIFIER(f->classification.categorie == CAT_COURS);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, quar, a, &f), SM_OK);
+    VERIFIER(f->classification.presente && f->classification.categorie == CAT_SUSPECT);
+    VERIFIER_EGAL_TEXTE(f->statut, "quarantaine");
     /* Les règles qui ont servi comptent une utilisation. */
     RegleStockee *rg = NULL;
     size_t nb = 0;
