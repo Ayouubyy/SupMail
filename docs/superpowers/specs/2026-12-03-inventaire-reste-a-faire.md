@@ -10,7 +10,7 @@ Mis à jour par la branche p7-ui : vue semaine en grille horaire (10.2-week) ; l
 
 ## functional
 
-done 29 · partial 34 · missing 6
+done 49 · partial 16 · missing 4
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -53,15 +53,15 @@ done 29 · partial 34 · missing 6
 | F7 | P2 | semaines 6–7 IA locale | partial | L | 13-jeu-reel, 13-precision-ia | Done in phase 4: agent b (src/agents/agent_categorie.c) over mongoose's HTTP client (not libcurl), temperature 0, response_format with a JSON schema, a fixed system prompt with random delimiters and attachment names only, the rules opinion in the prompt, the 7.6 guard with one retry then the rules result 'à vérifier' and an ia_rejet alert, 10 s per call and per email, a closed list of 34 tags; wired into intake by src/agents/agents_ia.c. Left: the >= 85 % combined accuracy, measured on the labelled set (13-precision-ia). |
 | F8 | P1 | semaines 3–4 sécurité + semaine 5 | partial | M | 7.1, 7.2, 7.3, 7.4, F5, §9-classifications | Phase 3: a SUSPECT email is classified SUSPECT (confidence 1, source 'regle': the classifications CHECK has no 'securite' source), the agent hooks are never called for it, and its events are held inactive (annule = 1, retenu = 1) and its cancellations dropped until the student moves it out of SUSPECT; asserted end to end on the 8 phase-1 traps (test_bout_en_bout_pieges), on the 21 SUSPECT traps of the phase-6 set (test_pieges, none of them reaches the mock AI) and in test_orchestrateur_suspect_evenements_retenus. Intake quarantines (too big, unreadable, MIME limits) are also stored suspect and classified SUSPECT. Left: rows stored before v3 are not backfilled. |
 | F9 | P2 | semaines 6–7 | done | S |  |  |
-| F10 | P1 | semaine 5 P1 (.ics parsing); semaine 8 calendar view | partial | L | §9-evenements, §9-migrations, PH1-test-reunion-outlook | Parser done (src/agents/ics.c: unfolding, VTIMEZONE with Outlook zone names, UTC, floating and all-day times, DURATION, escapes, CANCEL, SEQUENCE, limits, mutation tests). Every text/calendar part and .ics attachment is read; events are stored with source 'ics'; updates and cancellations count only from the same sender, keyed by (UID, RECURRENCE-ID) so cancelling or moving one occurrence leaves the series; quarantined mail adds nothing, SUSPECT mail (and a doublon_different copy) has its events held inactive until the student clears it; the dashboard API returns them ("retenu"). End-to-end fixtures in tests/fixtures/invitations/. Left: the calendar view (10.2), real Google and Teams captures, and cancellation capture by the macro (PH1-macro-annulation-reunion). |
+| F10 | P1 | semaine 5 P1 (.ics parsing); semaine 8 calendar view | partial | L | §9-evenements, §9-migrations, PH1-test-reunion-outlook | Parser done (src/agents/ics.c: unfolding, VTIMEZONE with Outlook zone names, UTC, floating and all-day times, DURATION, escapes, CANCEL, SEQUENCE, limits, mutation tests). Every text/calendar part and .ics attachment is read; events are stored with source 'ics'; updates and cancellations count only from the same sender, keyed by (UID, RECURRENCE-ID) so cancelling or moving one occurrence leaves the series; quarantined mail adds nothing, SUSPECT mail (and a doublon_different copy) has its events held inactive until the student clears it; the dashboard API returns them ("retenu"). End-to-end fixtures in tests/fixtures/invitations/. Calendar view done (p5-ui, week hour grid p7-ui); the macro exports cancellations (d3fc407). Left (user): real Google and Teams captures, and a cancellation captured in Outlook. |
 | F11 | P2 | semaines 6–7 (agent c) | done | L |  |  |
 | F12 | P2 | semaine 8 échéances (agent d) | done | S |  |  |
-| F13 | P3 | — (P3; export button in 10.2) | partial | M | §9-evenements, 10.2 | Done (p5-serveur): RFC 5545 writer (src/agents/export_ics.c: UTC times, escaping, folding at 75 octets without splitting UTF-8, stable UIDs, a VALARM the day before for examen and devoir), GET /api/calendrier.ics and supmail exporter-ics. Left: the export button (p5-ui) and an import test on a real phone (user). |
-| F14 | P1 | semaine 5 (dashboard) / semaine 8 (calendar) | partial | L | §9-classifications, §9-evenements, 10.1, 10.2 | Storage functions and JSON API done: change category (writes a correction; out of SUSPECT it activates held events, into SUSPECT it holds active ones), confirm (activates held events unless SUSPECT), ignore (flag; statut traite, quarantine kept for both), delete an event (cancelled, row kept, never reactivated). Left: the buttons in the page (p3-ui) and event delete from the calendar view (10.2). Confirm and ignore write no corrections row: only a category change is a correction (F15). |
+| F13 | P3 | — (P3; export button in 10.2) | partial | M | §9-evenements, 10.2 | Done (p5-serveur): RFC 5545 writer (src/agents/export_ics.c: UTC times, escaping, folding at 75 octets without splitting UTF-8, stable UIDs, a VALARM the day before for examen and devoir), GET /api/calendrier.ics and supmail exporter-ics. Export button done (p5-ui). Left (user): an import test on a real phone. |
+| F14 | P1 | semaine 5 (dashboard) / semaine 8 (calendar) | done | L | §9-classifications, §9-evenements, 10.1, 10.2 | Storage functions and JSON API done: change category (writes a correction; out of SUSPECT it activates held events, into SUSPECT it holds active ones), confirm (activates held events unless SUSPECT), ignore (flag; statut traite, quarantine kept for both), delete an event (cancelled, row kept, never reactivated). Buttons in the page (p3-ui) and event delete from the calendar (p5-ui) done. Confirm and ignore write no corrections row: only a category change is a correction (F15). |
 | F15 | P1 | semaine 8 journal des corrections | done | S |  |  |
-| F16 | P2 | semaine 8 règles apprises | partial | M | F15, F6, §9-regles | Done (p5-serveur): count in stockage_corriger_categorie, proposal at 3 identical corrections (origine apprise, inactive), never towards SUSPECT nor from emails flagged suspect, accept or refuse (a refusal is remembered in reglages), active rules applied by the classifier with use counts, rule API. Left: the proposal card in the dashboard (p5-ui). |
+| F16 | P2 | semaine 8 règles apprises | done | M | F15, F6, §9-regles | Done (p5-serveur): count in stockage_corriger_categorie, proposal at 3 identical corrections (origine apprise, inactive), never towards SUSPECT nor from emails flagged suspect, accept or refuse (a refusal is remembered in reglages), active rules applied by the classifier with use counts, rule API. Proposal card in the dashboard done (p5-ui). |
 | F17 | P3 | — (P3, with AI semaines 6–7) | done | S |  |  |
-| F18 | P3 | — (P3) | partial | M | F5, F12, 10.1, PH1-import-date-reception | Done (p5-serveur): GET /api/resume?jour= (emails received that Tunis day per category; examen and devoir deadlines of the next 7 days by priority, then start), resume in GET /api/tableau, supmail resume. Ruling: 'new' means received that day (Phase 5 contract); 'since the last visit' stays the Nouveautés block. Left: the dashboard card (p5-ui). |
+| F18 | P3 | — (P3) | done | M | F5, F12, 10.1, PH1-import-date-reception | Done (p5-serveur): GET /api/resume?jour= (emails received that Tunis day per category; examen and devoir deadlines of the next 7 days by priority, then start), resume in GET /api/tableau, supmail resume. Ruling: 'new' means received that day (Phase 5 contract); 'since the last visit' stays the Nouveautés block. Dashboard card « Résumé du jour » done (p5-ui). |
 | §9-dossier-unique | P1 | semaines 1–2 fondations | done | S |  | Done on branch p7-macro: the macro's working copies (attachments, reopened .msg, invitation.ics) go to <données>\tmp (DossierTemp), which supmail never reads; run under VBScript by tests/macro/verifier-macro.ps1. README and design §6 updated. The startup catch-up still deletes day-old working copies from the old %TEMP%\SupMail (NettoyerDossierTemp, checked by verifier-macro.ps1); the guide asks to delete that folder, also when uninstalling. intake_preparer_dossiers creates tmp\ and intake_depot_hors_supmail refuses it as dossier_depot (CLI and API). |
 | §9-sqlite | P1 | semaines 1–2 fondations | done | S |  |  |
 | §9-migrations | P1 | semaine 5 P1 | done | S |  |  |
@@ -86,7 +86,7 @@ done 29 · partial 34 · missing 6
 
 ## security-ai
 
-done 74 · partial 16 · missing 4
+done 78 · partial 16 · missing 0
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -137,7 +137,7 @@ done 74 · partial 16 · missing 4
 | 7.7-ai-no-tools | §7 (unrated) | semaines 6–7 IA locale | done | S |  |  |
 | 7.7-read-only-outlook | §7 (unrated) | semaines 1–2 (done) | done | S |  |  |
 | 7.7-dashboard-loopback | §7 (unrated) | semaine 5 (tableau de bord) | done | S |  |  |
-| 7.7-escaped-html | §7 (unrated) | semaine 5 (tableau de bord) | partial | S | 7.7-dashboard-loopback | Server side done: all JSON written by cJSON, the API never serves the HTML or the raw body (cleaned, masked extract only), and every response carries CSP default-src 'self', nosniff, no-referrer and no-store. Left: escape every string in the page (app.js, p3-ui). |
+| 7.7-escaped-html | §7 (unrated) | semaine 5 (tableau de bord) | done | S | 7.7-dashboard-loopback | Server side done: all JSON written by cJSON, the API never serves the HTML or the raw body (cleaned, masked extract only), and every response carries CSP default-src 'self', nosniff, no-referrer and no-store. Page side done: app.js builds the DOM with textContent and attributes only (no innerHTML anywhere), under a CSP without unsafe-inline. |
 | 7.7-terminal-escaping | §7.7 (derived gap) | — | done | S |  |  |
 | 8.llama-server | P2 (F7) | semaines 6–7 IA locale | partial | M | 10.3-gguf-path | Done: scripts/installer-ia.ps1 (official CPU build and GGUF model, SHA-256 checked, downloaded only when the user runs it), scripts/lancer-ia.ps1 (-m <local path> --host 127.0.0.1 --port 8081, no download flags), /health checked by the client. Left: the model path from the settings page (10.3-gguf-path). |
 | 8.model-choice | P2 (F7) | semaines 6–7 IA locale | partial | M | 13-jeu-reel | Qwen2.5-3B-Instruct Q4_K_M chosen, Qwen2.5-1.5B as the slow-PC fallback (installer-ia.ps1 -Modele 1.5b); scripts/mesurer-ia.ps1 reports the time per request and the RAM. Left: accuracy, latency and RAM measured on the labelled set, recorded for the report. |
@@ -187,7 +187,7 @@ done 74 · partial 16 · missing 4
 
 ## ui-nfr
 
-done 32 · partial 33 · missing 6
+done 54 · partial 16 · missing 1
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -222,7 +222,7 @@ done 32 · partial 33 · missing 6
 | NFR-prec-ai | NFR | semaines 9–10 (mesures de précision) | partial | L | §13-testset, 12-own-orchestrator, 12-lib-llama | Done in phase 6: the evaluation command (`supmail evaluer`, three modes, table, per category, --rapport) and a synthetic labelled set of 30 emails in tests/evaluation/. Left: the 50 real anonymized emails plus the traps, and tuning the prompt and model until combined reaches 85 % with the real model. |
 | NFR-prec-rules | NFR | semaine 5 (classificateur) / mesures semaines 9–10 | partial | M | §13-testset, 12-own-rules | Done in phase 6: `supmail evaluer --sans-ia`. On the synthetic set: 28 / 30 (93.3 %), above 65 %, so the rules were not changed. The two misses are ambiguous on purpose (a rattrapage exam from the scolarité, a club writing from gmail with SUP'COM in its display name, flagged by R4/R9). Left: rerun on the real set and tune there if needed. |
 | NFR-res | NFR | semaines 6–7 / mesures semaines 9–10 | partial | S | 12-lib-llama | Done in phase 6: supmail's peak working set (`supmail mesurer`, pf_memoire_pic), about 9 MiB; llama-server's comes from scripts/mesurer-ia.ps1. Left: the full run with the chosen 4-bit model, and the figures in the docs. |
-| NFR-ergo-fr | NFR | semaine 5 / semaine 8 | partial | S | 10.0-server | Make the web UI French (lang=fr, UTF-8). Map statuses, categories, verdicts, alert rules, warnings and error codes to French labels in both the web UI and the CLI. |
+| NFR-ergo-fr | NFR | semaine 5 / semaine 8 | partial | S | 10.0-server | Make the web UI French (lang=fr, UTF-8). Map statuses, categories, verdicts, alert rules, warnings and error codes to French labels in both the web UI and the CLI. Web UI done (lang=fr, French labels for statuses, categories, verdicts and alert rules). Left: the CLI still prints raw codes (traite, EXAMEN). |
 | NFR-ergo-2clicks | NFR | semaine 5 / semaine 8 | done | S | 10.1-review | Checked in phase 6: « Changer de catégorie… » then a category saves at once, with no confirmation, in À vérifier and in the detail; scripted in tests/ui/test_app.js (« correction en 2 clics », make test-ui) and rehearsed in the demo (step 6). |
 | NFR-maint-modular | NFR | all phases | partial | S | 12-org-security, 12-org-agents, 12-org-ai_client, 12-org-web | Add one module per remaining layer (see 12-org-*). Keep cross-module access through headers; for example, web reads only through stockage.h. |
 | NFR-maint-comments | NFR | all phases | done | S |  |  |
@@ -265,7 +265,7 @@ done 32 · partial 33 · missing 6
 
 ## tests-deliverables
 
-done 14 · partial 24 · missing 30
+done 37 · partial 23 · missing 8
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
