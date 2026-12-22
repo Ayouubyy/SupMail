@@ -425,9 +425,10 @@ End Function
 ' avec leurs lignes de continuation, ainsi que tout en-tete X-SupMail-* venu de l'exterieur
 ' (un expediteur ne doit pas pouvoir les falsifier). typeOrigine recoit l'ancien Content-Type.
 ' Les lignes qui ne sont pas des champs "Nom: valeur" (une banniere comme "Microsoft Mail
-' Internet Headers Version 2.0") sont retirees avec leurs continuations, et les lignes vides
-' du debut sont sautees : sinon supmail.exe refuserait le fichier. aFrom dit si un champ From
-' a ete garde ; s'il n'y en a pas, l'appelant reconstruit les en-tetes.
+' Internet Headers Version 2.0") sont retirees avec leurs continuations ; les lignes vides du
+' debut sont sautees, et les lignes de continuation d'avant le premier champ retirees : le fichier
+' commence par un champ. aFrom dit si un champ From a ete garde ; s'il n'y en a pas, l'appelant
+' reconstruit les en-tetes.
 Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As String, _
                                  ByRef aFrom As Boolean) As String
     Dim lignes() As String, i As Long, ligne As String, nomChamp As String, nomBrut As String
@@ -436,6 +437,7 @@ Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As Stri
     typeOrigine = ""
     aFrom = False
     debut = True
+    ignorer = True                                      ' rien a garder avant le premier champ
     brut = Replace(brut, vbCrLf, vbLf)
     lignes = Split(brut, vbLf)
     For i = LBound(lignes) To UBound(lignes)
@@ -443,8 +445,7 @@ Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As Stri
         If Len(ligne) = 0 Then
             If Not debut Then Exit For                  ' fin des en-tetes
         ElseIf Left$(ligne, 1) = " " Or Left$(ligne, 1) = vbTab Then
-            debut = False
-            If dansType Then typeOrigine = typeOrigine & " " & Trim$(ligne)
+            If dansType Then typeOrigine = typeOrigine & " " & Trim$(Replace(ligne, vbTab, " "))
             If Not ignorer Then resultat = resultat & ligne & vbCrLf
         Else
             debut = False
