@@ -533,7 +533,7 @@ dans [docs/rapport/demonstration.md](docs/rapport/demonstration.md).
 |---|---|
 | `make test` | 727 tests, 0 échec, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) |
 | `make test-ui` | 91 tests de l'interface, 0 échec (Node.js v24.13.1) |
-| `make test-linux` (ASan, UBSan, Valgrind) | lancé par l'intégrateur après la fusion : résultat à reporter |
+| `make test-linux` (ASan, UBSan, Valgrind) | 727 tests, 0 échec sous ASan + UBSan, puis 727 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed ») |
 
 Les 23 e-mails piégés du §13 passent par toute la chaîne dans `make test` : chacun a le statut, les
 alertes et la catégorie attendus, aucun n'est envoyé à l'IA, chacun est traité en moins de 1 s.

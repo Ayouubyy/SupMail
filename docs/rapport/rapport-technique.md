@@ -291,7 +291,7 @@ de large.
 |---|---|
 | `make test` | **727 tests, 0 échec**, 55 suites, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) ; aussi sur un clone neuf : `make` en 1 min 30 s, `make test` en 1 min 16 s |
 | `make test-ui` (Node.js v24.13.1) | **91 tests de l'interface, 0 échec** (`app.js` dans un faux navigateur, face à une fausse API) |
-| `make test-linux` | ASan + UBSan puis Valgrind (`--leak-check=full`) sur la même suite, dans un conteneur Debian 12. **Non lancé dans cette branche : l'intégrateur le lance après la fusion** ; son résultat est à reporter ici. |
+| `make test-linux` | ASan + UBSan puis Valgrind (`--leak-check=full`) sur la même suite, dans un conteneur Debian 12. Résultat après la fusion (22/12/2026) : 727 tests, 0 échec sous ASan + UBSan, puis 727 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed »). |
 
 Fichiers les plus fournis : `test_pieces` 49, `test_stockage` 42, `test_expediteur` 41,
 `test_regles` 31, `test_cli` 29, `test_traitement` 26, `test_serveur` 24, `test_api` 24,
@@ -375,7 +375,7 @@ ZIP), création de la base comprise, a pris 0,39 s (`time`, démonstration étap
 | Bombe ZIP et fichiers chevauchants bloqués avant décompression, < 1 s | tenu par les pièges 01, 02 et 09 dans `make test` ; « sans pic mémoire » : pic du processus non mesuré pendant ces pièges |
 | devoir.pdf.exe, faux PDF, macro Word, texte caché, supc0m.tn | tenu (pièges 03, 04, 05, 12, 13, 06, 16 à 18, 07) |
 | Réponse IA invalide, serveur IA arrêté, « DS … le 3 décembre à 9h, amphi A » | tenu avec un faux serveur (`test_agents_ia_*`) ; la date du DS est aussi trouvée sans IA (démonstration, étape 7) ; **à refaire** avec le vrai modèle |
-| Aucune fuite mémoire sur l'ensemble du jeu de test | `make test-linux` (Valgrind, ASan) : **lancé par l'intégrateur**, résultat à reporter ; le jeu réel n'existe pas encore |
+| Aucune fuite mémoire sur l'ensemble du jeu de test | `make test-linux` (Valgrind, ASan) : aucune fuite sur les 727 tests, pièges compris ; le jeu réel n'existe pas encore |
 | Interface en français, correction en 2 clics | tenu (tests de l'interface « correction en 2 clics », démonstration étape 6) |
 | Compilé sans avertissement | tenu (`-Werror`) |
 
@@ -433,8 +433,7 @@ Capture et fonctionnement :
 - La vue semaine du calendrier montre sept colonnes d'événements dans l'ordre des heures, sans
   grille horaire.
 - L'interface en terminal (ncurses), repli prévu du §10, n'existe pas.
-- Le résultat de `make test-linux` (ASan, UBSan, Valgrind) sur cette branche est à reporter par
-  l'intégrateur ; `supmail.exe` lui-même (importer, surveiller avec le tableau de bord et un faux
+- `make test-linux` (ASan, UBSan, Valgrind) passe sur toute la suite de tests ; `supmail.exe` lui-même (importer, surveiller avec le tableau de bord et un faux
   serveur d'IA) n'a pas encore tourné sous Valgrind sur tout le jeu.
 
 La liste complète, ligne par ligne, est dans l'[inventaire](../superpowers/specs/2026-12-03-inventaire-reste-a-faire.md).
@@ -464,7 +463,6 @@ Ces points ne peuvent pas être faits sans l'étudiant ou l'encadrant :
 3. **La validation des bibliothèques** par l'encadrant (§12, risque R5) : présenter
    [docs/bibliotheques.md](../bibliotheques.md) et noter la décision au bas de ce document.
 4. **La date de soutenance** (question ouverte du §14) : la demander et la noter dans le README.
-5. Le résultat de `make test-linux` après la fusion, et les vérifications à la main dans Outlook
-   (section 10).
+5. Les vérifications à la main dans Outlook (section 10).
 6. Les diapositives de la soutenance, avec le tableau de la section 9.1 rempli, et une répétition
    de [demonstration.md](demonstration.md).
