@@ -66,6 +66,8 @@
  *   POST /api/regle/<id>            {"valeur"?,"categorie"?,"active"?} → {"ok":true,"regle"}
  *   POST /api/regle/<id>/supprimer  → {"ok":true}
  *   POST /api/regle/<id>/activer    → {"ok":true,"regle"} (proposition acceptée)
+ *        Une adresse n'a qu'une règle expediteur active : ajouter, activer ou modifier une règle
+ *        expediteur active désactive les autres de la même adresse (relire GET /api/regles)
  *   POST /api/regle/<id>/refuser    → {"ok":true} ; 409 si ce n'est pas une proposition
  *   GET  /api/reglages              {"reglages":{…},"limites":{clé:{"min","max"}},
  *                                    "redemarrage_requis":["dossier_depot"]} (intake/reglages.h)

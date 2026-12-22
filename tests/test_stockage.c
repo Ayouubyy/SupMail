@@ -2141,6 +2141,89 @@ static void test_stockage_apprentissage(void)
     free(chemin);
 }
 
+/* Catégorie que donnent les règles actives de la base à un e-mail de expediteur (objet neutre). */
+static Categorie classer_par_regles(Stockage *s, char *expediteur)
+{
+    Arene *a = arene_creer(0);
+    RegleStockee *rs = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_lister_regles(s, 1, a, &rs, &nb), SM_OK);
+    RegleClassement *r = arene_alloc_tableau(a, nb + 1, sizeof *r);
+    unsigned char *declenchees = arene_alloc_tableau(a, nb + 1, 1);
+    for (size_t i = 0; i < nb; i++) {
+        r[i].champ = rs[i].champ;
+        r[i].valeur = rs[i].valeur;
+        r[i].categorie = rs[i].categorie;
+    }
+    Email e;
+    memset(&e, 0, sizeof e);
+    e.de_adresse = expediteur;
+    e.de_nom = "";
+    e.domaine = strchr(expediteur, '@') + 1;
+    e.objet = "Bonjour";
+    Classification c;
+    memset(&c, 0, sizeof c);
+    VERIFIER_EGAL_ENTIER(regles_classer_detail(&e, "", 0, r, nb, &c, declenchees), SM_OK);
+    arene_liberer(a);
+    return c.categorie;
+}
+
+static int regle_active(Stockage *s, int64_t id)
+{
+    Arene *a = arene_creer(0);
+    RegleStockee *x = NULL;
+    int active = stockage_obtenir_regle(s, id, a, &x) == SM_OK && x->active;
+    arene_liberer(a);
+    return active;
+}
+
+/* Revue p5-serveur : une adresse n'a qu'une règle expediteur active. Accepter la règle apprise
+ * X → EVENEMENT désactive X → CLUB (sinon, à score égal, CLUB l'emportait par l'ordre de
+ * l'énumération et la règle apprise ne servait jamais) ; réactiver, ajouter : de même. */
+static void test_stockage_regle_expediteur_unique(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_regle_expediteur_unique", &chemin);
+    Arene *a = arene_creer(0);
+    RegleClassement club = { REGLE_CHAMP_EXPEDITEUR, "bureau@club.tn", CAT_CLUB };
+    int64_t id_club = 0;
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &club, &id_club), SM_OK);
+    VERIFIER_EGAL_ENTIER(classer_par_regles(s, "bureau@club.tn"), CAT_CLUB);
+    for (int i = 0; i < 3; i++) {
+        char mid[8];
+        snprintf(mid, sizeof mid, "u%d", i);
+        corriger_de(s, mid, "bureau@club.tn", 0, CAT_CLUB, CAT_EVENEMENT);
+    }
+    RegleStockee *r = NULL;
+    size_t nb = nb_proposees(s, a, &r);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    int64_t id_appris = nb == 1 ? r[0].id : 0;
+    VERIFIER_EGAL_ENTIER(stockage_activer_regle(s, id_appris), SM_OK);
+    VERIFIER_EGAL_ENTIER(classer_par_regles(s, "Bureau@Club.tn"), CAT_EVENEMENT);
+    VERIFIER(!regle_active(s, id_club));
+    VERIFIER(regle_active(s, id_appris));
+    /* Réactiver l'ancienne la remet seule en service. */
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, id_club, NULL, -1, 1), SM_OK);
+    VERIFIER(regle_active(s, id_club));
+    VERIFIER(!regle_active(s, id_appris));
+    VERIFIER_EGAL_ENTIER(classer_par_regles(s, "bureau@club.tn"), CAT_CLUB);
+    /* Une règle ajoutée pour la même adresse (casse ignorée) prend la place. */
+    RegleClassement cours = { REGLE_CHAMP_EXPEDITEUR, "BUREAU@club.tn", CAT_COURS };
+    int64_t id_cours = 0;
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &cours, &id_cours), SM_OK);
+    VERIFIER(!regle_active(s, id_club));
+    VERIFIER_EGAL_ENTIER(classer_par_regles(s, "bureau@club.tn"), CAT_COURS);
+    /* Les autres champs et les autres adresses ne sont pas touchés. */
+    RegleClassement mot = { REGLE_CHAMP_MOT_CLE, "bureau@club.tn", CAT_CLUB };
+    int64_t id_mot = 0;
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &mot, &id_mot), SM_OK);
+    VERIFIER(regle_active(s, id_cours));
+    VERIFIER(regle_active(s, 1));   /* règle par défaut d'une autre adresse */
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
 /* Rattrapage du classement : e-mails jamais classés, puis classés une seule fois. */
 static void test_stockage_non_classes(void)
 {
@@ -2254,5 +2337,6 @@ void suite_stockage(void)
     LANCER(test_stockage_ecrire_reglages);
     LANCER(test_stockage_regles_modifier);
     LANCER(test_stockage_apprentissage);
+    LANCER(test_stockage_regle_expediteur_unique);
     LANCER(test_stockage_non_classes);
 }

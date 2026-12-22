@@ -2157,6 +2157,21 @@ static int regle_en_double(sqlite3 *bd, const char *champ, const char *valeur, c
     return (r == SQLITE_ROW || r == SQLITE_DONE) ? SM_OK : SM_ERR_BD;
 }
 
+/* Si la règle id est une règle expediteur active, désactive les autres règles expediteur actives de
+ * la même adresse (casse ignorée) : à score égal, la catégorie qui vient d'abord dans l'énumération
+ * l'emporterait et la règle qu'on vient d'activer ne servirait jamais. Dans la transaction appelante. */
+static int expediteur_seul_actif(sqlite3 *bd, int64_t id)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(bd, "UPDATE regles SET active = 0 WHERE champ = 'expediteur' AND active = 1"
+                               " AND id <> ?1 AND valeur = (SELECT valeur FROM regles WHERE id = ?1"
+                               " AND champ = 'expediteur' AND active = 1) COLLATE NOCASE",
+                           -1, &st, NULL) != SQLITE_OK)
+        return SM_ERR_BD;
+    sqlite3_bind_int64(st, 1, id);
+    return executer_maj(bd, st, NULL);
+}
+
 int stockage_ajouter_regle(Stockage *s, const RegleClassement *r, int64_t *id)
 {
     if (s == NULL || r == NULL || !dans_liste(r->champ, CHAMPS_REGLE, NB(CHAMPS_REGLE))
@@ -2183,6 +2198,8 @@ int stockage_ajouter_regle(Stockage *s, const RegleClassement *r, int64_t *id)
         }
     }
     int64_t nouveau = code == SM_OK ? sqlite3_last_insert_rowid(s->bd) : 0;
+    if (code == SM_OK)
+        code = expediteur_seul_actif(s->bd, nouveau);
     code = terminer(s->bd, code);
     if (code == SM_OK && id != NULL)
         *id = nouveau;
@@ -2267,6 +2284,8 @@ int stockage_modifier_regle(Stockage *s, int64_t id, const char *valeur, int cat
             code = executer_maj(s->bd, st, NULL);
         }
     }
+    if (code == SM_OK)
+        code = expediteur_seul_actif(s->bd, id);
     free(champ);
     free(ancienne_valeur);
     free(ancienne_cat);
@@ -2290,14 +2309,21 @@ int stockage_activer_regle(Stockage *s, int64_t id)
 {
     if (s == NULL)
         return SM_ERR_ARGUMENT;
-    sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(s->bd, "UPDATE regles SET active = 1, proposee = 0 WHERE id = ?", -1, &st, NULL)
-        != SQLITE_OK)
+    if (executer(s->bd, "BEGIN IMMEDIATE") != SM_OK)
         return SM_ERR_BD;
-    sqlite3_bind_int64(st, 1, id);
+    sqlite3_stmt *st = NULL;
     int changes = 0;
-    int code = executer_maj(s->bd, st, &changes);
-    return code == SM_OK && changes == 0 ? SM_ERR_INTROUVABLE : code;
+    int code = sqlite3_prepare_v2(s->bd, "UPDATE regles SET active = 1, proposee = 0 WHERE id = ?", -1, &st, NULL)
+                       == SQLITE_OK ? SM_OK : SM_ERR_BD;
+    if (code == SM_OK) {
+        sqlite3_bind_int64(st, 1, id);
+        code = executer_maj(s->bd, st, &changes);
+    }
+    if (code == SM_OK && changes == 0)
+        code = SM_ERR_INTROUVABLE;
+    if (code == SM_OK)
+        code = expediteur_seul_actif(s->bd, id);
+    return terminer(s->bd, code);
 }
 
 int stockage_refuser_regle(Stockage *s, int64_t id)

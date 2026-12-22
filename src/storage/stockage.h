@@ -336,6 +336,10 @@ int stockage_lister_regles(Stockage *s, int actives_seulement, Arene *a, RegleSt
  * par le pare-feu ne comptent pas (leur adresse peut être usurpée). Une règle ne fait jamais
  * baisser SUSPECT : regles_classer garde SUSPECT pour un e-mail signalé par la sécurité.
  */
+/* Une adresse n'a qu'une règle expediteur active : ajouter, activer ou modifier une règle expediteur
+ * qui reste active désactive, dans la même transaction, les autres règles expediteur actives de la
+ * même adresse (casse ignorée). Sinon, à score égal, la catégorie qui vient d'abord dans
+ * l'énumération l'emporterait et une règle apprise acceptée ne servirait jamais. */
 #define STOCKAGE_SEUIL_APPRENTISSAGE 3
 /* Réglage qui garde les propositions refusées : une ligne « CATEGORIE adresse » par refus. */
 #define STOCKAGE_REGLES_REFUSEES     "regles_refusees"
