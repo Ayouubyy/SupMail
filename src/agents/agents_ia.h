@@ -56,6 +56,11 @@ void agents_ia_liberer(AgentsIa *x);   /* accepte NULL */
  * toujours pas à l'IA. Accepte NULL. */
 void agents_ia_ia_seule(AgentsIa *x);
 
+/* Pour « supmail evaluer » et « supmail mesurer » : le cache de l'IA (table cache_ia) n'est plus
+ * ni lu ni écrit, chaque demande part au modèle et le temps mesuré est le sien. Définitif pour x.
+ * Accepte NULL. */
+void agents_ia_sans_cache(AgentsIa *x);
+
 /* Les crochets à mettre dans ContexteIntake.agents (ou OptionsOrchestrateur.agents). */
 const CrochetsAgents *agents_ia_crochets(const AgentsIa *x);
 

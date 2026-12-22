@@ -290,6 +290,12 @@ void agents_ia_ia_seule(AgentsIa *x)
         x->ia_seule = 1;
 }
 
+void agents_ia_sans_cache(AgentsIa *x)
+{
+    if (x != NULL)
+        x->ctx.cache = NULL;
+}
+
 const CrochetsAgents *agents_ia_crochets(const AgentsIa *x)
 {
     return x != NULL ? &x->crochets : NULL;

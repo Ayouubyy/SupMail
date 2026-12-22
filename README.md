@@ -482,7 +482,8 @@ build/supmail.exe mesurer tests/evaluation
 - Si llama-server ne répond pas, les modes avec IA affichent « IA indisponible » et les règles sont
   mesurées quand même ; `--sans-ia` ne les lance pas.
 - Les règles actives, les seuils de sécurité et l'adresse de l'IA sont ceux de la base ; le cache de
-  l'IA et les corrections ne sont pas utilisés (base en mémoire, neuve à chaque fois).
+  l'IA et les corrections ne sont pas utilisés (base en mémoire, neuve à chaque fois) : chaque mode
+  demande au modèle pour chaque e-mail.
 - Le temps d'un e-mail va de l'analyse MIME à la fin des agents (sans lecture du disque ni écriture
   en base). `mesurer` donne aussi le pic de mémoire de `supmail` ; celle de llama-server se mesure
   avec `scripts\mesurer-ia.ps1`.

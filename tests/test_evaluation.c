@@ -319,6 +319,58 @@ static void test_evaluation_jeu_faux_serveur(void)
     serveur_arreter(&s);
 }
 
+/* Options pour le dossier, avec le faux serveur. */
+static void options_serveur(OptionsEvaluation *o, const char *dossier, const Serveur *s)
+{
+    memset(o, 0, sizeof *o);
+    o->dossier = dossier;
+    o->url_ia = faux_llama_url(s->f);
+    o->boucle = s->boucle;
+}
+
+/* Pas de cache de l'IA : l'e-mail que les règles laissent INCONNU donne à l'agent b le même prompt
+ * en IA seule et en combiné (« aucun indice ») ; chaque mode doit pourtant demander au modèle, sinon
+ * le temps du combiné ne compte pas l'appel. De même pour deux copies du même e-mail dans un mode. */
+static void test_evaluation_sans_cache(void)
+{
+    journal_silencieux(1);
+    Serveur s;
+    serveur_demarrer(&s);
+    static const char CSV[] = "30-inconnu-accuse-reception.eml;INCONNU;\n";
+    Arene *a = arene_creer(0);
+    Etiquette *t = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(evaluation_lire_etiquettes(CSV, sizeof CSV - 1, a, &t, &nb, NULL, NULL), SM_OK);
+    OptionsEvaluation o;
+    options_serveur(&o, JEU, &s);
+    ResultatEvaluation r;
+    VERIFIER_EGAL_ENTIER(evaluation_executer(&o, t, nb, a, &r, NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.obtenues[EVAL_REGLES], CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(s.k.b, 2);   /* IA seule, puis combiné */
+    VERIFIER_EGAL_ENTIER(r.modes[EVAL_IA_SEULE].par_ia, 1);
+    VERIFIER_EGAL_ENTIER(r.modes[EVAL_COMBINE].par_ia, 1);
+
+    char *dossier = mt_dossier_temp("eval_sans_cache");
+    char *source = pf_joindre(JEU, "30-inconnu-accuse-reception.eml");
+    char *copie_a = pf_joindre(dossier, "a.eml"), *copie_b = pf_joindre(dossier, "b.eml");
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(source, copie_a), SM_OK);
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(source, copie_b), SM_OK);
+    static const char CSV2[] = "a.eml;INCONNU;\nb.eml;INCONNU;\n";
+    VERIFIER_EGAL_ENTIER(evaluation_lire_etiquettes(CSV2, sizeof CSV2 - 1, a, &t, &nb, NULL, NULL), SM_OK);
+    options_serveur(&o, dossier, &s);
+    o.modes = 1u << EVAL_COMBINE;
+    s.k.b = 0;
+    VERIFIER_EGAL_ENTIER(evaluation_executer(&o, t, nb, a, &r, NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.k.b, 2);
+    VERIFIER_EGAL_ENTIER(r.modes[EVAL_COMBINE].par_ia, 2);
+    free(copie_a);
+    free(copie_b);
+    free(source);
+    free(dossier);
+    arene_liberer(a);
+    serveur_arreter(&s);
+}
+
 /* Serveur qui ne répond pas (503 au lieu de /health) : les modes avec IA sont « indisponibles »,
  * rien ne lui est demandé, les règles seules sont mesurées. Puis une adresse refusée (pas de
  * bouclage). */
@@ -504,6 +556,7 @@ void suite_evaluation(void)
     LANCER(test_evaluation_csv_hostile);
     LANCER(test_evaluation_jeu_regles);
     LANCER(test_evaluation_jeu_faux_serveur);
+    LANCER(test_evaluation_sans_cache);
     LANCER(test_evaluation_ia_indisponible);
     LANCER(test_evaluation_fichier_absent);
     LANCER(test_evaluation_mesurer);

@@ -411,7 +411,7 @@ int evaluation_executer(const OptionsEvaluation *o, const Etiquette *t, size_t n
         return SM_ERR_MEMOIRE;
     r->ia = sonder_ia(o);
     Stockage *s = NULL;
-    int code = stockage_ouvrir(&s, ":memory:");   /* réglages et cache neufs */
+    int code = stockage_ouvrir(&s, ":memory:");   /* réglages neufs, sans corrections */
     if (code == SM_OK && o->url_ia != NULL)
         code = stockage_ecrire_reglage(s, AGENTS_IA_REGLAGE_URL, o->url_ia);
     AgentsIa *x[EVAL_NB_MODES] = { NULL, NULL, NULL };
@@ -422,6 +422,7 @@ int evaluation_executer(const OptionsEvaluation *o, const Etiquette *t, size_t n
         code = agents_ia_creer(&x[m], s, o->securite, o->boucle, m == EVAL_REGLES);
         if (code != SM_OK)
             break;
+        agents_ia_sans_cache(x[m]);   /* chaque mode, chaque e-mail : un vrai appel au modèle */
         if (m == EVAL_IA_SEULE)
             agents_ia_ia_seule(x[m]);
         c[m] = *agents_ia_crochets(x[m]);

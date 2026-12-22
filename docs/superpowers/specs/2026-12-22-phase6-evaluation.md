@@ -52,8 +52,11 @@ même en « IA seule » (le §7 l'interdit). L'agent c n'est pas mesuré seul : 
 il ne change que les heures et les lieux, et son rappel se lit dans le mode combiné.
 
 Les trois `AgentsIa` partagent une base SQLite `:memory:` neuve à chaque appel, où seul `ia_url`
-est écrit : pas de cache de l'IA d'une exécution à l'autre, pas de corrections de l'étudiant en
-exemples (F17). Le résultat ne dépend que du jeu, des règles et des seuils.
+est écrit : pas de corrections de l'étudiant en exemples (F17). Aucun ne lit ni n'écrit le cache
+de l'IA (`agents_ia_sans_cache`) : chaque mode demande au modèle pour chaque e-mail, même quand le
+prompt est le même (un e-mail que les règles laissent INCONNU donne à l'agent b « aucun indice »
+en IA seule comme en combiné ; deux copies d'un e-mail dans le jeu), donc le temps mesuré compte
+tous les appels. Le résultat ne dépend que du jeu, des règles et des seuils.
 
 llama-server est interrogé une fois au début (`client_ia_verifier`, GET /health). S'il ne répond
 pas (ou si l'adresse n'est pas une adresse de bouclage), les deux modes avec IA ne sont pas lancés
@@ -136,6 +139,8 @@ machine de développement).
   pour les deux faux, dates retrouvées) ;
 - les trois modes avec le faux serveur (IA seule : COURS partout sauf les e-mails signalés ; agent c
   appelé par le mode combiné seulement) ;
+- sans cache de l'IA : l'e-mail que les règles laissent INCONNU fait une demande à l'agent b en IA
+  seule et une autre en combiné ; deux copies d'un e-mail, deux demandes ;
 - serveur qui répond 503 à /health, adresse refusée : « IA indisponible », aucune complétion
   demandée, règles mesurées ;
 - fichier absent, `mesurer`, format Markdown exact (tableau, virgule décimale, durées en ms et en

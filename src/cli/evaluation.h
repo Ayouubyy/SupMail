@@ -27,9 +27,10 @@
  *     (un e-mail SUSPECT ne part pas à l'IA) ; l'agent c n'est pas appelé, ses événements ne sont
  *     pas mesurés ;
  *   - EVAL_COMBINE : le vrai chemin de décision (agents b, c, f et règles de décision du §8).
- * Les agents travaillent sur une base SQLite en mémoire, neuve à chaque appel (réglage ia_url, cache
- * de l'IA vide, pas de corrections en exemples) : un résultat ne dépend que du jeu, des règles et
- * de la configuration de sécurité passées. Les modes avec IA ne sont lancés que si llama-server
+ * Les agents travaillent sur une base SQLite en mémoire, neuve à chaque appel (réglage ia_url, pas
+ * de corrections en exemples), sans cache de l'IA (agents_ia_sans_cache : chaque mode demande au
+ * modèle pour chaque e-mail, le temps mesuré compte tous les appels) : un résultat ne dépend que
+ * du jeu, des règles et de la configuration de sécurité passées. Les modes avec IA ne sont lancés que si llama-server
  * répond à GET /health au début ; sinon ils sont « IA indisponible » et les règles seules sont
  * mesurées quand même.
  * Temps d'un e-mail : de l'analyse MIME à la fin d'orchestrateur_analyser (pf_horloge_us).
