@@ -1,0 +1,10 @@
+# 11-rlo : devoir<U+202E>fdp.exe, affiché « devoirexe.pdf » (contenu MZ)
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj nom_bidi haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

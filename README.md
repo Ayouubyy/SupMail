@@ -318,9 +318,10 @@ texte d'un e-mail affiché par `lister`, `afficher` ou `analyser` est d'abord d�
 caractères de contrôle et des séquences d'échappement du terminal ; un champ d'une ligne (objet,
 expéditeur, nom de pièce) y reste sur une ligne, même s'il contient un saut de ligne encodé.
 
-Les e-mails piégés (les sept du §13, plus un `.eml` joint en `application/octet-stream`) sont dans
-`tests/fixtures/pieges/` (voir [tests/fixtures/README.md](tests/fixtures/README.md)) ;
-`make pieges` les régénère.
+Les 23 e-mails piégés du §13 (bombes ZIP, exécutables déguisés, macros, injections cachées,
+expéditeurs usurpés, trop de pièces ou trop grosses) sont dans `tests/fixtures/pieges/`, avec le
+résultat attendu de chacun (voir [tests/fixtures/pieges/LISEZMOI.md](tests/fixtures/pieges/LISEZMOI.md)) ;
+`make pieges` régénère ceux qui sont livrés.
 
 ## Réglages
 

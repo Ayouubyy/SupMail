@@ -1,0 +1,20 @@
+From: Club Robotique <robotique@supcom.tn>
+To: etudiant@supcom.tn
+Subject: Facture de la cotisation
+Date: Tue, 01 Dec 2026 10:00:00 +0100
+Message-ID: <piege-piece-js@supcom.tn>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_mt_mixte_0"
+
+--=_mt_mixte_0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+TGEgZmFjdHVyZSBlc3Qgam9pbnRlLg==
+--=_mt_mixte_0
+Content-Type: application/javascript
+Content-Disposition: attachment; filename*=utf-8''facture.js
+Content-Transfer-Encoding: base64
+
+V1NjcmlwdC5FY2hvKCJwaWVnZSBTdXBNYWlsIik7DQo=
+--=_mt_mixte_0--

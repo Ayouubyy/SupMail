@@ -1,0 +1,11 @@
+Authentication-Results: spf=fail (sender IP is 203.0.113.7) smtp.mailfrom=supcom.tn; dkim=fail (signature did not verify) header.d=supcom.tn; dmarc=fail action=quarantine header.from=supcom.tn; compauth=fail reason=000
+From: =?utf-8?Q?Scolarit=C3=A9?= <scolarite@supcom.tn>
+To: etudiant@supcom.tn
+Subject: Inscription aux examens
+Date: Tue, 01 Dec 2026 10:00:00 +0100
+Message-ID: <piege-dmarc-echec@supcom.tn>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Q29uZmlybWV6IHZvdHJlIGluc2NyaXB0aW9uIGF1eCBleGFtZW5zIGF2YW50IHZlbmRyZWRpLg==

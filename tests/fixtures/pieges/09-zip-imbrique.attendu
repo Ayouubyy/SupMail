@@ -1,0 +1,10 @@
+# 09-zip-imbrique : cours.zip à la manière de 42.zip : trois niveaux de seize archives, 1 Mio de zéros par fichier au fond (4 Gio décompressés)
+fichier: genere
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj zip_imbrication haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

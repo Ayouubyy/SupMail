@@ -1,0 +1,10 @@
+# 10-zip-chemin : cours.zip dont une entrée s'appelle ../../Startup/cours.txt
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj zip_chemin haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

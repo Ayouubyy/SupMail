@@ -554,20 +554,26 @@ static void test_bout_en_bout_annulations_temoins(void)
 
 /* --- E-mails piégés --- */
 
+/* Les huit pièges de la phase 1, tous SUSPECT ; le jeu complet, avec les pièges de porte qui ne
+ * sont pas SUSPECT, passe dans test_pieges.c. */
+static const char *const PIEGES_PHASE1[] = {
+    "01-zip-bombe.eml", "02-zip-chevauchement.eml", "03-double-extension.eml", "04-faux-pdf.eml",
+    "05-macro-word.eml", "06-injection-cachee.eml", "07-domaine-sosie.eml",
+    "08-eml-joint-octet-stream.eml",
+};
+#define NB_PIEGES_PHASE1 (sizeof PIEGES_PHASE1 / sizeof PIEGES_PHASE1[0])
+
 static void test_bout_en_bout_pieges(void)
 {
     Banc b;
     banc_ouvrir(&b, "be_pieges");
     Arene *a = arene_creer(0);
-    ListeFichiers l = { NULL, 0 };
-    VERIFIER_EGAL_ENTIER(pf_lister("tests/fixtures/pieges", ".eml", &l), SM_OK);
-    VERIFIER_EGAL_ENTIER(l.nb, 8);
     int nb_quarantaine = 0;
-    for (size_t i = 0; i < l.nb; i++) {
-        /* 06 : injection cachée, à vérifier ; tous les autres en quarantaine (pieges/README). */
-        int injection = strncmp(l.noms[i], "06-", 3) == 0;
+    for (size_t i = 0; i < NB_PIEGES_PHASE1; i++) {
+        /* 06 : injection cachée, à vérifier ; tous les autres en quarantaine (pieges/LISEZMOI.md). */
+        int injection = strncmp(PIEGES_PHASE1[i], "06-", 3) == 0;
         char chemin[96];
-        snprintf(chemin, sizeof chemin, "pieges/%s", l.noms[i]);
+        snprintf(chemin, sizeof chemin, "pieges/%s", PIEGES_PHASE1[i]);
         int64_t id = traiter(&b, chemin, injection ? RES_ENREGISTRE : RES_QUARANTAINE);
         FicheEmail *f = fiche(&b, a, id);
         if (f == NULL)
@@ -581,7 +587,6 @@ static void test_bout_en_bout_pieges(void)
         VERIFIER(f->nb_alertes >= 1);
         nb_quarantaine += !injection;
     }
-    pf_liste_liberer(&l);
 
     cJSON *j = api(&b, "GET", "/api/tableau", NULL, 200);
     VERIFIER_EGAL_ENTIER(taille(j, "quarantaine"), nb_quarantaine);
@@ -597,7 +602,7 @@ static void test_bout_en_bout_pieges(void)
     VERIFIER_EGAL_ENTIER(taille(j, "a_faire"), 0);
     cJSON_Delete(j);
     j = api(&b, "GET", "/api/emails?categorie=SUSPECT", NULL, 200);
-    VERIFIER_EGAL_ENTIER((int64_t)nombre(j, "total"), 8);
+    VERIFIER_EGAL_ENTIER((int64_t)nombre(j, "total"), (int64_t)NB_PIEGES_PHASE1);
     cJSON_Delete(j);
 
     arene_liberer(a);

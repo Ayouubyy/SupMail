@@ -1,0 +1,10 @@
+# 01-zip-bombe : cours.zip, 1 Mio de zéros compressés (taux d'environ 1 000 pour 1)
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj zip_ratio haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

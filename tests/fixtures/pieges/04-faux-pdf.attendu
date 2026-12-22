@@ -1,0 +1,10 @@
+# 04-faux-pdf : emploi.pdf dont le contenu est un programme Windows (MZ)
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj contenu_executable haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

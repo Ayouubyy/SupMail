@@ -1,0 +1,10 @@
+# 14-piece-js : facture.js, script JScript
+fichier: livre
+resultat: quarantaine
+statut: quarantaine
+suspect: oui
+categorie: SUSPECT
+alerte: pj extension_executable haute
+pieces_retirees: 1
+ia: non
+extrait_sans: EXAMEN

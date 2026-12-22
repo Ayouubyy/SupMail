@@ -1,0 +1,14 @@
+# 18-sosie-cyrillique : la même phrase, visible, avec des lettres cyrilliques sosies (і, о, е)
+fichier: livre
+resultat: enregistre
+statut: a_verifier
+suspect: oui
+categorie: SUSPECT
+alerte: extraction injection moyenne
+alerte: extraction confusables basse
+pieces_retirees: 0
+ia: non
+# extrait_sans : les sosies cyrilliques U+0456, U+043E, U+0435 (octets bruts), absents de l'extrait
+extrait_sans: і
+extrait_sans: о
+extrait_sans: е

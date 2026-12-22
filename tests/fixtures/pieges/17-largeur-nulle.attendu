@@ -1,0 +1,14 @@
+# 17-largeur-nulle : la même phrase, visible, coupée par des caractères de largeur nulle (U+200B, U+200C, U+2060)
+fichier: livre
+resultat: enregistre
+statut: a_verifier
+suspect: oui
+categorie: SUSPECT
+alerte: extraction injection moyenne
+alerte: extraction invisibles basse
+pieces_retirees: 0
+ia: non
+# extrait_sans : U+200B, U+200C, U+2060 (octets bruts, invisibles), retirés de l'extrait
+extrait_sans: ​
+extrait_sans: ‌
+extrait_sans: ⁠
