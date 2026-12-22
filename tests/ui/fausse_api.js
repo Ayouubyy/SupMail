@@ -107,6 +107,10 @@ const LIMITES = {
   debit_max: { min: 1, max: 200 },
 };
 
+/* Clés lues au démarrage seulement (REGLAGES_REDEMARRAGE du serveur) : GET /api/reglages les nomme
+ * toujours, POST seulement celles qu'il vient de changer. */
+const REDEMARRAGE = ["dossier_depot"];
+
 function reglagesType() {
   return {
     dossier_depot: "C:\\SupMail\\depot", modele_gguf: null, ia_active: true, ia_url: "http://127.0.0.1:8081",
@@ -280,7 +284,6 @@ class FausseApi {
     this.evenements = evenementsType();
     this.regles = reglesType();
     this.reglages = reglagesType();
-    this.redemarrage = ["dossier_depot"];
     this.alertes = alertesType();
     this.erreurs = {};
     this.prochainId = 40;
@@ -427,7 +430,7 @@ class FausseApi {
     if (!get && m) return this.agirRegle(Number(m[1]), m[2] || "", corps);
     if (get && chemin === "/api/reglages") {
       return [200, { reglages: Object.assign({}, this.reglages), limites: JSON.parse(JSON.stringify(LIMITES)),
-        redemarrage_requis: this.redemarrage.slice() }];
+        redemarrage_requis: REDEMARRAGE.slice() }];
     }
     if (!get && chemin === "/api/reglages") return this.changerReglages(corps);
     if (get && chemin === "/api/alertes") {
@@ -520,7 +523,6 @@ class FausseApi {
 
   changerReglages(corps) {
     const n = Object.assign({}, this.reglages);
-    const redemarrage = new Set(this.redemarrage);
     for (const [cle, v] of Object.entries(corps)) {
       if (cle in LIMITES) {
         if (!Number.isSafeInteger(v) || v < LIMITES[cle].min || v > LIMITES[cle].max) {
@@ -530,7 +532,6 @@ class FausseApi {
         if (v !== null && (!texteValide(v, 260) || !/^([A-Za-z]:[\\/]|[\\/])/.test(v))) {
           return [400, { erreur: "Chemin absolu attendu.", champ: cle }];
         }
-        redemarrage.add(cle);
       } else if (cle === "ia_active") {
         if (typeof v !== "boolean") return [400, { erreur: "Booléen attendu.", champ: cle }];
       } else {
@@ -538,9 +539,9 @@ class FausseApi {
       }
       n[cle] = v;
     }
+    const redemarrage = REDEMARRAGE.filter((cle) => n[cle] !== this.reglages[cle]);
     this.reglages = n;
-    this.redemarrage = [...redemarrage];
-    return [200, { ok: true, reglages: Object.assign({}, n), redemarrage_requis: this.redemarrage.slice() }];
+    return [200, { ok: true, reglages: Object.assign({}, n), redemarrage_requis: redemarrage }];
   }
 
   liste(requete) {

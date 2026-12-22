@@ -137,9 +137,12 @@
     /* Calendrier : mode, jour de référence (jours depuis 1970 à Tunis), période affichée, fiche. */
     cal: { mode: "mois", jour: null, periode: null, evenements: [], numero: 0, chargee: false, fiche: null,
       origine: null, edition: false },
-    /* Réglages : valeurs du serveur (null tant qu'elles ne sont pas lues), règles, journal. */
-    reglages: { chargee: false, valeurs: null, limites: {}, numero: 0, regles: [], reglesAJour: false,
-      numeroRegles: 0, edition: null, alertes: { page: 1, pages: 1, numero: 0 } },
+    /* Réglages : valeurs du serveur (null tant qu'elles ne sont pas lues), clés lues au démarrage
+     * seulement et celles modifiées depuis l'ouverture de la page, règles (brouillon : saisie de la
+     * règle en cours de modification), journal. */
+    reglages: { chargee: false, valeurs: null, limites: {}, numero: 0, auDemarrage: [], modifies: new Set(),
+      regles: [], reglesAJour: false, numeroRegles: 0, edition: null, brouillon: null,
+      alertes: { page: 1, pages: 1, numero: 0 } },
   };
 
   /* ---- Outils ---- */
@@ -2292,7 +2295,7 @@
       }
       const aide = el("p", "aide-champ", d.aide || "");
       aide.id = id + "-aide";
-      const note = el("p", "note-champ", "Modifié : prendra effet au prochain démarrage de SupMail.");
+      const note = el("p", "note-champ");
       note.id = id + "-note";
       note.hidden = true;
       const erreur = el("p", "erreur-champ");
@@ -2308,9 +2311,14 @@
     return objet(l) && Number.isSafeInteger(l.min) && Number.isSafeInteger(l.max) && l.min <= l.max ? l : null;
   }
 
-  /* Valeurs, limites et notes « prochain démarrage » renvoyées par le serveur. */
-  function appliquerReglages(r, limites, redemarrage) {
+  /* Valeurs et limites renvoyées par le serveur, notes « prochain démarrage » : redemarrage_requis
+   * nomme, pour GET, les réglages lus au démarrage seulement ; pour POST, ceux de ces réglages que
+   * cet envoi a changés, marqués « Modifié » jusqu'au rechargement de la page. */
+  function appliquerReglages(r, limites, redemarrage, envoi) {
     const g = etat.reglages;
+    const cles = tableau(redemarrage).filter((x) => typeof x === "string");
+    if (envoi) for (const k of cles) g.modifies.add(k);
+    else g.auDemarrage = cles;
     if (objet(limites)) g.limites = limites;
     const v = {};
     for (const d of REGLAGES) {
@@ -2320,12 +2328,14 @@
       else v[d.cle] = typeof x === "string" ? ligne(x) : "";
     }
     g.valeurs = v;
-    const attente = tableau(redemarrage);
     for (const d of REGLAGES) {
       const i = $("r-" + d.cle);
       if (d.type === "case") i.checked = v[d.cle];
       else i.value = v[d.cle];
-      $("r-" + d.cle + "-note").hidden = !attente.includes(d.cle);
+      const note = $("r-" + d.cle + "-note"), modifie = g.modifies.has(d.cle);
+      note.hidden = !modifie && !g.auDemarrage.includes(d.cle);
+      note.textContent = modifie ? "Modifié : prendra effet au prochain démarrage de SupMail."
+        : "Lu au démarrage de SupMail : un changement prendra effet au prochain démarrage.";
       const l = d.type === "nombre" ? limite(d.cle) : null;
       if (l) {
         i.setAttribute("min", String(l.min));
@@ -2417,7 +2427,7 @@
       try {
         const r = await api("POST", "/api/reglages", corps);
         if (!objet(r.reglages)) throw new ErreurApi("format", 200, MESSAGES.format);
-        appliquerReglages(r.reglages, null, r.redemarrage_requis);
+        appliquerReglages(r.reglages, null, r.redemarrage_requis, true);
         annoncer("Réglages enregistrés.");
       } catch (e) {
         signalerConnexion(e);

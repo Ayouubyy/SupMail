@@ -1532,7 +1532,7 @@ test("réglages : limites et chemins vérifiés avant l'envoi ; seuls les régla
   assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
   assert.equal(email.getAttribute("aria-invalid"), null);
   assert.equal(parId(p, "r-taille_email_max_mo-erreur").textContent, "");
-  assert.equal(parId(p, "r-modele_gguf-note").hidden, false);
+  assert.equal(parId(p, "r-modele_gguf-note").hidden, true, "le modèle n'attend pas de redémarrage");
   assert.match(parId(p, "annonce").textContent, /Réglages enregistrés/);
   enregistrer.click();
   await attendre();
@@ -1566,6 +1566,28 @@ test("réglages : réglages indisponibles, le formulaire ne s'envoie pas", async
   await attendre();
   assert.equal(requetes(p, "POST", "/api/reglages").length, 0);
 });
+
+test("réglages : « prochain démarrage » sans « Modifié » à l'ouverture ; « Modifié » reste après un autre envoi",
+  async () => {
+    const p = await ouvrirReglages();
+    const note = parId(p, "r-dossier_depot-note");
+    assert.equal(note.hidden, false, "le dossier de dépôt est lu au démarrage");
+    assert.doesNotMatch(note.textContent, /Modifié/, "rien n'a changé");
+    const enregistrer = parId(p, "r-enregistrer");
+    saisir(parId(p, "r-dossier_depot"), "D:\\Courrier\\depot");
+    enregistrer.click();
+    await attendre();
+    assert.match(note.textContent, /Modifié : prendra effet au prochain démarrage/);
+    saisir(parId(p, "r-debit_max"), "60");
+    enregistrer.click();
+    await attendre();
+    const r = requetes(p, "POST", "/api/reglages");
+    assert.equal(r.length, 2);
+    assert.deepEqual(JSON.parse(r[1].corps), { debit_max: 60 });
+    assert.equal(note.hidden, false);
+    assert.match(note.textContent, /Modifié/, "le redémarrage est toujours attendu");
+    assert.equal(parId(p, "r-modele_gguf-note").hidden, true);
+  });
 
 test("réglages : tableau des règles (condition, valeur, catégorie, origine, utilisations, état)", async () => {
   const p = await ouvrirReglages();
