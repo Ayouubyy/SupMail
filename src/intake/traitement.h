@@ -41,7 +41,13 @@
 
 #define SM_TAILLE_MAX_EMAIL (25u * 1024u * 1024u)   /* 25 Mo (cahier des charges §7.1) */
 
-typedef struct {
+typedef struct ContexteIntake ContexteIntake;
+
+/* Appelé par intake_surveiller(_avec) avant chaque passe (contexte : contexte_passe) : relit les
+ * réglages (intake/reglages.h), pour qu'un changement s'applique à la passe suivante. */
+typedef void (*AvantPasse)(ContexteIntake *ctx, void *contexte);
+
+struct ContexteIntake {
     const char *dossier_donnees;   /* contient depot/, quarantaine/, traites/, journal/ */
     Stockage   *stockage;
     int         conserver;         /* 1 : déplacer les fichiers traités dans traites/ au lieu de les supprimer */
@@ -50,7 +56,9 @@ typedef struct {
     volatile sig_atomic_t *arret;  /* non NULL et non nul (Ctrl+C) : la passe s'arrête avant le fichier suivant */
     const ConfigSecurite *securite; /* seuils des couches de sécurité ; NULL : securite_config_defaut */
     const CrochetsAgents *agents;  /* agents d'IA (phase 4) ; NULL : règles seules (orchestrateur v1) */
-} ContexteIntake;
+    AvantPasse  avant_passe;       /* NULL : aucun */
+    void       *contexte_passe;
+};
 
 /* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0, arret = NULL,
  * securite = NULL, agents = NULL. */

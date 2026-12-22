@@ -67,9 +67,9 @@
 #define SECURITE_LISTE_MAX        256     /* entrées d'une liste de réglages */
 #define SECURITE_ENTREE_MAX       255     /* octets d'une entrée de liste */
 
-/* Tous les seuils du §7, avec les valeurs du cahier des charges (securite_config_defaut). La
- * phase 5 (page de réglages) les lira dans la table reglages ; aujourd'hui seules les listes de
- * l'expéditeur y sont (securite_config_listes). */
+/* Tous les seuils du §7, avec les valeurs du cahier des charges (securite_config_defaut). Les
+ * seuils réglables (page Réglages) et les listes de l'expéditeur sont lus dans la table reglages
+ * par reglages_charger_securite (intake/reglages.h). */
 typedef struct {
     uint64_t         taille_email_max;   /* 25 Mio : fichier .eml (traitement.c, avant l'analyse) */
     ConfigPorte      porte;              /* 20 Mio par pièce jointe, 20 pièces jointes */

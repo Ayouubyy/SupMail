@@ -333,6 +333,8 @@ int intake_surveiller_avec(ContexteIntake *ctx, volatile sig_atomic_t *arret,
         return SM_ERR_MEMOIRE;
     ctx->arret = arret;   /* vu aussi entre deux fichiers d'une passe */
     while (!*arret) {
+        if (ctx->avant_passe != NULL)
+            ctx->avant_passe(ctx, ctx->contexte_passe);
         int code = intake_passe(ctx, etat, NULL);
         if (code != SM_OK)
             journal_ecrire(J_ERREUR, "passe impossible (%s)", sm_code_texte(code));

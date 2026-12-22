@@ -370,6 +370,38 @@ static void test_surveiller_avec_attente(void)
     banc_fermer(&b);
 }
 
+/* Le crochet avant_passe (réglages relus) est appelé avant chaque passe, avec son contexte. */
+typedef struct {
+    int appels;
+    int fichiers_vus_au_2e;   /* lignes en base quand le 2e appel arrive */
+    Banc *b;
+} Crochet;
+
+static void avant_passe_test(ContexteIntake *ctx, void *contexte)
+{
+    Crochet *c = contexte;
+    c->appels++;
+    if (c->appels == 2)
+        c->fichiers_vus_au_2e = (int)lignes(c->b);
+    VERIFIER(ctx == &c->b->ctx);
+}
+
+static void test_surveiller_avant_passe(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "surveiller_crochet");
+    deposer_frais(b.depot, "01-texte-simple.eml", "a.eml");
+    volatile sig_atomic_t arret = 0;
+    Attente at = { &b, &arret, 0, 0 };
+    Crochet c = { 0, -1, &b };
+    b.ctx.avant_passe = avant_passe_test;
+    b.ctx.contexte_passe = &c;
+    VERIFIER_EGAL_ENTIER(intake_surveiller_avec(&b.ctx, &arret, attendre_test, &at), SM_OK);
+    VERIFIER_EGAL_ENTIER(c.appels, 3);               /* 25 tranches de 100 ms : trois passes */
+    VERIFIER_EGAL_ENTIER(c.fichiers_vus_au_2e, 1);   /* après la 1re passe, avant la 2e */
+    banc_fermer(&b);
+}
+
 /* Revue finale n°1 : un fichier en cours de copie dont la date de modification est ancienne
  * (copie qui conserve la date d'origine) ne doit être traité qu'une fois stable. */
 static void test_passe_fichier_en_cours_de_copie(void)
@@ -581,6 +613,7 @@ void suite_surveillance(void)
     LANCER(test_import_continue_apres_echec);
     LANCER(test_surveiller_arret);
     LANCER(test_surveiller_avec_attente);
+    LANCER(test_surveiller_avant_passe);
     LANCER(test_passe_limite_debit);
     LANCER(test_passe_limite_debit_defaut);
     LANCER(test_passe_sans_limite_debit);

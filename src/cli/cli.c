@@ -2,6 +2,7 @@
 #include "cli/cli.h"
 #include "agents/categories.h"
 #include "agents/echeances.h"
+#include "intake/reglages.h"
 #include "intake/surveillance.h"
 #include "intake/traitement.h"
 #include "mime/avertissements.h"
@@ -111,19 +112,18 @@ static int ouvrir(const char *donnees, Stockage **s, FILE *erreurs)
     return 0;
 }
 
-/* Seuils de sécurité : valeurs du cahier des charges, listes de l'expéditeur (domaines de
- * confiance, noms protégés) lues dans la table reglages. Tout vit dans l'arène a. */
+static void erreur_reglages(FILE *erreurs, int code)
+{
+    fprintf(erreurs, "Erreur : lecture des r\xC3\xA9glages impossible (%s).\n", sm_code_texte(code));
+}
+
+/* Seuils de sécurité et listes de l'expéditeur, lus dans la table reglages (intake/reglages.h).
+ * Tout vit dans l'arène a. */
 static int charger_securite(Stockage *s, Arene *a, ConfigSecurite *c, FILE *erreurs)
 {
-    securite_config_defaut(c);
-    char *domaines = NULL, *noms = NULL;
-    int code = a != NULL ? stockage_lire_reglage(s, "domaines_confiance", a, &domaines) : SM_ERR_MEMOIRE;
-    if (code == SM_OK || code == SM_ERR_INTROUVABLE)
-        code = stockage_lire_reglage(s, "noms_proteges", a, &noms);
-    if (code == SM_OK || code == SM_ERR_INTROUVABLE)
-        code = securite_config_listes(c, a, domaines, noms);   /* NULL : liste par défaut */
+    int code = a != NULL ? reglages_charger_securite(s, a, c) : SM_ERR_MEMOIRE;
     if (code != SM_OK) {
-        fprintf(erreurs, "Erreur : lecture des r\xC3\xA9glages impossible (%s).\n", sm_code_texte(code));
+        erreur_reglages(erreurs, code);
         return 1;
     }
     return 0;
@@ -277,13 +277,17 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
         pf_verrou_rendre(v);
         return 1;
     }
-    Arene *a = arene_creer(0);
-    ConfigSecurite cfg;
+    /* Seuils relus avant chaque passe : un changement de la page Réglages s'applique à la
+     * passe suivante. */
+    SecuriteVivante sv;
     ContexteApi api;
     ServeurWeb *w = NULL;
-    if (charger_securite(s, a, &cfg, erreurs) != 0
-        || (web && demarrer_web(s, port, &api, &w, 1, sortie, erreurs) != 0)) {
-        arene_liberer(a);
+    code = reglages_securite_ouvrir(&sv, s);
+    if (code != SM_OK)
+        erreur_reglages(erreurs, code);
+    if (code != SM_OK || (web && demarrer_web(s, port, &api, &w, 1, sortie, erreurs) != 0)) {
+        if (code == SM_OK)
+            reglages_securite_fermer(&sv);
         stockage_fermer(s);
         pf_verrou_rendre(v);
         return 1;
@@ -292,8 +296,7 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     ContexteIntake ctx;
     intake_contexte_defaut(&ctx, donnees, s);
     ctx.conserver = conserver;
-    ctx.securite = &cfg;   /* limite de débit comprise (§7.1) */
-    ctx.taille_max = cfg.taille_email_max;
+    reglages_brancher(&ctx, &sv);   /* limite de débit comprise (§7.1) */
     char *depot = pf_joindre(donnees, "depot");
     fprintf(sortie, "Surveillance de %s \xE2\x80\x94 Ctrl+C pour arr\xC3\xAAter.\n", depot ? depot : donnees);
     fflush(sortie);
@@ -306,7 +309,7 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     serveur_arreter(w);
     fputs("Surveillance arr\xC3\xAAt\xC3\xA9" "e.\n", sortie);
     journal_fermer();
-    arene_liberer(a);
+    reglages_securite_fermer(&sv);
     stockage_fermer(s);
     pf_verrou_rendre(v);
     return 0;

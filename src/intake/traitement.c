@@ -24,6 +24,8 @@ void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stoc
     c->arret = NULL;
     c->securite = NULL;
     c->agents = NULL;
+    c->avant_passe = NULL;
+    c->contexte_passe = NULL;
 }
 
 int intake_preparer_dossiers(const char *dossier_donnees)
