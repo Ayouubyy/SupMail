@@ -52,8 +52,10 @@ livré : un « exécutable » se réduit à quelques octets `MZ`.
 | `22-25-pieces` | 25 photos PNG jointes (maximum 20) | `quarantaine` | non | CLUB | `porte/trop_de_pj` haute | non | oui |
 | `23-piece-21-mo` | `support.pdf` de 21 Mio (maximum 20 Mio), en `8bit` pour que l'e-mail reste sous 25 Mio | `quarantaine` | non | COURS | `porte/pj_trop_grosse` haute | non | non |
 
-Les pièges 22 et 23 sont arrêtés par la porte (§6) : la quarantaine vient de la taille, pas d'un
-contenu hostile, donc l'e-mail n'est pas SUSPECT (règle R9). Il n'est pas envoyé à l'IA pour autant
+Les pièges 22 et 23 sont arrêtés par la porte (§7.1) : la quarantaine vient de la taille ou du
+nombre de pièces, pas d'un contenu hostile ; les alertes de la porte ne rendent pas l'e-mail SUSPECT
+(choix de l'intégration, `bilans/api-integration.md` ; R9 ne vise que les couches pj, expediteur et
+extraction). Il n'est pas envoyé à l'IA pour autant
 (un e-mail en quarantaine ne l'est jamais) : sa catégorie vient des règles.
 
 Le témoin (fabriqué, jamais livré) est un e-mail du club avec un petit PDF. Il doit être enregistré
