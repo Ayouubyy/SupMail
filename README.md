@@ -67,9 +67,9 @@ supmail [--donnees DOSSIER] <commande> [arguments]
 
 | Commande | Rôle |
 |---|---|
-| `surveiller [--conserver] [--port N] [--sans-web]` | Traite le dossier de dépôt toutes les secondes et sert le tableau de bord sur `http://127.0.0.1:N` (8080 par défaut) dans la même boucle, jusqu'à Ctrl+C. `--sans-web` : sans tableau de bord. `--conserver` range les fichiers traités dans `traites/` au lieu de les supprimer (utile pendant le développement). |
+| `surveiller [--conserver] [--port N] [--sans-web] [--sans-ia]` | Traite le dossier de dépôt toutes les secondes et sert le tableau de bord sur `http://127.0.0.1:N` (8080 par défaut) dans la même boucle, jusqu'à Ctrl+C. `--sans-web` : sans tableau de bord. `--sans-ia` : sans l'IA locale (voir [Sans l'IA](#sans-lia)). `--conserver` range les fichiers traités dans `traites/` au lieu de les supprimer (utile pendant le développement). |
 | `tableau [--port N]` | Sert le tableau de bord seul, sans traiter le dépôt, jusqu'à Ctrl+C. Il peut tourner à côté d'un `surveiller --sans-web`. |
-| `importer <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite. Les fichiers d'origine ne sont pas modifiés. Chaque copie commence par la ligne `X-SupMail-Origine: import` : les en-têtes `X-SupMail-*` d'un fichier importé ne sont pas crus (seule la macro les écrit), et leur présence est signalée (`AV_X_SUPMAIL_IGNORES`). |
+| `importer [--sans-ia] <dossier>` | Copie les `.eml` d'un dossier dans le dépôt et les traite (`--sans-ia` : sans l'IA locale). Les fichiers d'origine ne sont pas modifiés. Chaque copie commence par la ligne `X-SupMail-Origine: import` : les en-têtes `X-SupMail-*` d'un fichier importé ne sont pas crus (seule la macro les écrit), et leur présence est signalée (`AV_X_SUPMAIL_IGNORES`). |
 | `lister [-n N]` | Affiche les N derniers e-mails enregistrés (20 par défaut) : statut, pièces jointes, `SUSPECT` pour un e-mail signalé par le pare-feu, catégorie et confiance (ou « non classé »), nombre d'événements, `ignoré` ; la justification du classement suit sur une ligne en retrait. |
 | `afficher <id>` | Affiche un e-mail enregistré : statut, drapeau suspect, catégorie (confiance, source : `regle`, `ia` ou `utilisateur`), étiquettes, justification, événements (date, type, priorité, lieu, annulé ou retenu), pièces jointes (verdict, type réel, raison) et alertes. |
 | `analyser <fichier.eml>` | Analyse un fichier sans rien enregistrer (pratique pour comprendre la structure MIME). |
@@ -318,6 +318,21 @@ une seule nouvelle tentative avec un nouveau délimiteur, puis le résultat des 
 « à vérifier », avec une alerte `ia_rejet`. Chaque appel a 10 s au plus, et un e-mail a 10 s en
 tout pour toutes ses demandes (relectures comprises).
 
+Pour chaque e-mail (`agents_ia.c`, branché sur l'orchestrateur par `surveiller` et `importer`) :
+la sécurité et la sentinelle (e), les règles (a), la catégorie de l'IA (b) relue si besoin (f), la
+décision ci-dessous, puis les dates du texte (c, relues si besoin par f) et les priorités (d). Les
+cinq dernières corrections de l'étudiant (changement de catégorie au tableau de bord) sont
+montrées à l'agent b comme exemples. Un texte de l'IA ne peut nommer que les domaines de confiance
+de la sécurité (`domaines_confiance`, `supcom.tn` par défaut), jamais celui de l'expéditeur. Les
+dates relatives (« demain », « jeudi ») partent de la date d'envoi, sinon de la réception. Une
+date du texte déjà donnée par l'invitation `.ics` jointe n'est pas ajoutée une seconde fois.
+
+Cache : chaque réponse acceptée est gardée dans la table `cache_ia`, sous l'empreinte SHA-256 du
+prompt (agent, version du prompt, messages et schéma, délimiteur aléatoire mis à part). Le même
+contenu reçu de nouveau (copie, renvoi) ne refait pas d'appel ; la réponse gardée repasse par le
+garde-fou. Le nom du modèle n'entre pas encore dans la clé : après un changement de modèle
+(`-Modele 1.5b`), vider la table `cache_ia`.
+
 Règles de décision (`decision.c`) :
 
 - e-mail signalé par la sécurité : SUSPECT, quoi que réponde l'IA ;
@@ -336,8 +351,18 @@ peu moins précis, mais rien n'est bloqué. Une seule ligne `INFO` est écrite a
 change (avec la cause, jamais le contenu d'un e-mail) ; la disponibilité du serveur est revérifiée
 au plus une fois par minute.
 
-Les agents sont prêts et testés contre un faux `llama-server` ; leur branchement dans le traitement
-des e-mails (orchestrateur) et la table `cache_ia` arrivent avec l'étape suivante.
+Désactiver l'IA :
+
+- pour une commande : `surveiller --sans-ia` ou `importer --sans-ia <dossier>` ;
+- durablement : le réglage `ia_active` à `0` dans la table `reglages` de la base (absent, ou toute
+  autre valeur : IA active).
+
+Le réglage `ia_url` donne l'adresse du serveur (`http://127.0.0.1:8081` par défaut). Seules les
+adresses de la machine sont admises, `http://127.x.y.z[:port]` ou `http://localhost[:port]` :
+une autre adresse est refusée (une ligne `AVERT` au journal, sans la valeur) et SupMail reste sans
+IA. `surveiller` relit `ia_active` et `ia_url` à chaque e-mail : un changement compte sans
+redémarrer. Ces réglages s'écrivent pour l'instant avec un outil SQLite ; la page de réglages
+viendra en phase 5.
 
 ## Capture dans Outlook
 
@@ -354,7 +379,8 @@ src/intake/   empreinte, traitement d'un fichier, copie en quarantaine, surveill
 src/security/ couches de sécurité : porte, pièces jointes et ZIP, extraction, expéditeur, masquage
 src/storage/  interface de stockage et implémentation SQLite
 src/agents/   catégories, règles de classement, invitations .ics, priorités, orchestrateur,
-              prompt et garde-fou de l'IA, agents IA (catégorie, événements, sentinelle, relecteur), décision
+              prompt et garde-fou de l'IA, agents IA (catégorie, événements, sentinelle, relecteur), décision,
+              branchement des agents sur l'orchestrateur (agents_ia.c : client, cache, réglages ia_*)
 src/ai_client/ client HTTP du serveur d'IA local (llama-server)
 src/web/      serveur web local (mongoose), API JSON et page du tableau de bord (static/)
 outils/       embarquer.c : intègre les fichiers de la page au programme
