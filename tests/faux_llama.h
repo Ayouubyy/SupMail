@@ -70,4 +70,11 @@ int         faux_llama_nb_completions(const FauxLlama *f);   /* requêtes de com
 const char *faux_llama_derniere_requete(const FauxLlama *f); /* corps de la dernière, "" sinon */
 const char *faux_llama_dernier_type(const FauxLlama *f);     /* son Content-Type, "" sinon */
 
+/* Réponse aux complétions quand la file est vide (au lieu de « {} ») : repondeur(contexte, corps
+ * de la requête) rend le contenu (valable jusqu'à son retour suivant ; NULL : « {} »). Pour les
+ * jeux de plusieurs dizaines d'e-mails, que la file de FAUX_LLAMA_FILE réponses ne couvre pas.
+ * repondeur NULL : la réponse par défaut. */
+typedef const char *(*FauxRepondeur)(void *contexte, const char *requete);
+void faux_llama_repondeur(FauxLlama *f, FauxRepondeur repondeur, void *contexte);
+
 #endif

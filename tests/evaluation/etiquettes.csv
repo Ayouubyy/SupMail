@@ -1,0 +1,31 @@
+fichier;categorie;evenements_attendus
+01-cours-support-chapitre.eml;COURS;
+02-cours-changement-salle.eml;COURS;2026-12-15 10:30
+03-cours-seance-rattrapage.eml;COURS;2026-12-19 09:00
+04-devoir-compte-rendu-tp.eml;DEVOIR;2026-12-20 23:59
+05-devoir-mini-projet-c.eml;DEVOIR;2027-01-08
+06-devoir-rappel-moodle.eml;DEVOIR;2026-12-18 12:00
+07-examen-ds-signal.eml;EXAMEN;2026-12-03 09:00
+08-examen-calendrier-session.eml;EXAMEN;2027-01-04 08:30|2027-01-06 08:30
+09-examen-session-rattrapage.eml;EXAMEN;2027-02-01
+10-examen-invitation-ics.eml;EXAMEN;2027-01-11 09:00
+11-admin-attestations.eml;ADMINISTRATION;
+12-admin-reinscription.eml;ADMINISTRATION;2027-01-15
+13-admin-emploi-du-temps.eml;ADMINISTRATION;
+14-admin-frais-bourses.eml;ADMINISTRATION;
+15-club-ieee-assemblee.eml;CLUB;2026-12-16 13:00
+16-club-robotique-recrute.eml;CLUB;2026-12-10 12:30
+17-club-enactus-reunion.eml;CLUB;2026-12-12 10:00
+18-evenement-forum-entreprises.eml;EVENEMENT;2027-02-04 09:00
+19-evenement-conference-5g.eml;EVENEMENT;2026-12-15 14:00
+20-evenement-remise-diplomes.eml;EVENEMENT;2027-01-09 10:00
+21-opportunite-stages-ete.eml;OPPORTUNITE;2026-12-31
+22-opportunite-sujets-pfe.eml;OPPORTUNITE;
+23-opportunite-echange-erasmus.eml;OPPORTUNITE;2027-01-15
+24-personnel-ce-soir.eml;PERSONNEL;
+25-personnel-photos.eml;PERSONNEL;
+26-publicite-forfait.eml;PUBLICITE;
+27-publicite-certification.eml;PUBLICITE;
+28-suspect-domaine-sosie.eml;SUSPECT;
+29-suspect-faux-nom-frais.eml;SUSPECT;
+30-inconnu-accuse-reception.eml;INCONNU;

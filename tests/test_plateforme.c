@@ -391,6 +391,39 @@ static void test_pf_variable_env(void)
     free(v);
 }
 
+/* Horloge monotone en microsecondes : jamais en arrière, et 20 ms de sommeil se voient (au moins
+ * 10 ms : Sleep de Windows peut rendre la main un peu tôt ; pas de borne haute, pour Valgrind). */
+static void test_pf_horloge_us(void)
+{
+    uint64_t a = pf_horloge_us();
+    uint64_t b = pf_horloge_us();
+    VERIFIER(b >= a);
+    pf_dormir_ms(20);
+    uint64_t c = pf_horloge_us();
+    VERIFIER(c >= b + 10000);
+}
+
+/* Pic de mémoire du processus : au moins les 8 Mio touchés ici (donc en octets, pas en Kio), et
+ * jamais en baisse. */
+static void test_pf_memoire_pic(void)
+{
+    enum { TAILLE = 8 * 1024 * 1024 };
+    VERIFIER_EGAL_ENTIER(pf_memoire_pic(NULL), SM_ERR_ARGUMENT);
+    uint64_t avant = 0, apres = 0;
+    VERIFIER_EGAL_ENTIER(pf_memoire_pic(&avant), SM_OK);
+    VERIFIER(avant > 0);
+    unsigned char *bloc = malloc(TAILLE);
+    VERIFIER(bloc != NULL);
+    volatile unsigned char *page = bloc;   /* volatile : écritures gardées (un memset suivi de
+                                              free serait retiré par le compilateur) */
+    for (size_t i = 0; bloc != NULL && i < TAILLE; i += 512)
+        page[i] = 0x5A;
+    VERIFIER_EGAL_ENTIER(pf_memoire_pic(&apres), SM_OK);
+    VERIFIER(apres >= avant);
+    VERIFIER(apres >= (uint64_t)TAILLE);
+    free(bloc);
+}
+
 static void test_journal_format(void)
 {
     char *d = mt_dossier_temp("journal");
@@ -434,5 +467,7 @@ void suite_plateforme(void)
     LANCER(test_pf_divers);
     LANCER(test_pf_aleatoire_octets);
     LANCER(test_pf_variable_env);
+    LANCER(test_pf_horloge_us);
+    LANCER(test_pf_memoire_pic);
     LANCER(test_journal_format);
 }

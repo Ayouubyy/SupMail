@@ -36,6 +36,8 @@ struct FauxLlama {
     int                   nb_sante;
     int                   nb_completions;
     Chaine                derniere;       /* corps de la dernière complétion */
+    FauxRepondeur         repondeur;      /* file vide : contenu de la réponse (NULL : « {} ») */
+    void                 *contexte_repondeur;
     char                  type[128];      /* son Content-Type */
 };
 
@@ -142,9 +144,12 @@ static void completion(FauxLlama *f, struct mg_connection *c, const struct mg_ht
         free(r.corps);
         return;
     }
+    const char *contenu = f->repondeur != NULL
+                              ? f->repondeur(f->contexte_repondeur, faux_llama_derniere_requete(f))
+                              : NULL;
     Chaine defaut;
     chaine_init(&defaut);
-    faux_llama_enveloppe("{}", &defaut);
+    faux_llama_enveloppe(contenu != NULL ? contenu : "{}", &defaut);
     agir(c, FAUX_REPONDRE, 200, defaut.donnees != NULL ? defaut.donnees : "", defaut.taille);
     chaine_liberer(&defaut);
 }
@@ -332,4 +337,12 @@ const char *faux_llama_derniere_requete(const FauxLlama *f)
 const char *faux_llama_dernier_type(const FauxLlama *f)
 {
     return f != NULL ? f->type : "";
+}
+
+void faux_llama_repondeur(FauxLlama *f, FauxRepondeur repondeur, void *contexte)
+{
+    if (f == NULL)
+        return;
+    f->repondeur = repondeur;
+    f->contexte_repondeur = contexte;
 }

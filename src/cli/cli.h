@@ -21,6 +21,11 @@
  *                              reçus par catégorie, examens et devoirs des 7 jours
  *   reclasser                  classe avec les règles actives les e-mails enregistrés sans
  *                              classement (objet, expéditeur et extrait enregistrés)
+ *   evaluer [--sans-ia] [--rapport <fichier.md>] <dossier>
+ *                              précision des règles seules, de l'IA seule et du mode combiné sur
+ *                              un jeu étiqueté (cli/evaluation.h), rien n'est enregistré
+ *   mesurer [--sans-ia] <dossier>
+ *                              temps par e-mail et pic de mémoire sur les .eml du dossier
  *
  * Port : 1024 à 65535, ou 0 (port libre choisi par le système, l'adresse est affichée). Les ports
  * privilégiés (dont 80) sont refusés avant tout (code 2). Un port déjà pris, ou refusé par

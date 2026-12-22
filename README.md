@@ -76,6 +76,8 @@ supmail [--donnees DOSSIER] <commande> [arguments]
 | `exporter-ics <fichier>` | Écrit les événements actifs (ni annulés ni retenus) dans un calendrier `.ics` (RFC 5545) à importer dans Google Agenda, Outlook ou le calendrier du téléphone : heures en UTC, journées entières en dates, rappel la veille pour les examens et les devoirs. |
 | `resume [--jour AAAA-MM-JJ]` | Résumé du jour (aujourd'hui par défaut, heure de Tunis) : e-mails reçus ce jour-là par catégorie, puis examens et devoirs des 7 jours qui commencent ce jour-là, priorité haute d'abord. C'est le même résumé que la carte « Résumé du jour » du tableau de bord. |
 | `reclasser` | Classe avec les règles actives les e-mails enregistrés sans classement (avant la phase 3) : objet, expéditeur et extrait enregistrés (le corps n'est plus là). Un e-mail suspect ou peu sûr (confiance sous 0,6) passe « à vérifier ». Une seconde exécution ne trouve plus rien à faire. |
+| `evaluer [--sans-ia] [--rapport <fichier.md>] <dossier>` | Mesure la précision du tri sur un jeu étiqueté (fichiers `.eml` et `etiquettes.csv`) : règles seules, IA seule et combiné, précision par catégorie, matrice de confusion, rappel des événements, temps par e-mail. `--rapport` écrit le tableau en Markdown. Rien n'est enregistré. Voir [Évaluation et mesures](#évaluation-et-mesures). |
+| `mesurer [--sans-ia] <dossier>` | Temps moyen et maximal par e-mail, règles seules et avec l'IA, et pic de mémoire de `supmail`, sur les `.eml` d'un dossier. Rien n'est enregistré. |
 
 **Port.** De 1024 à 65535 ; `--port 0` laisse le système choisir un port libre (l'adresse est
 affichée). Les ports privilégiés, dont 80, sont refusés (code 2). Un port déjà pris (un autre
@@ -461,6 +463,38 @@ IA. `surveiller` relit `ia_active` et `ia_url` à chaque e-mail : un changement 
 redémarrer. Ces réglages s'écrivent pour l'instant avec un outil SQLite ; la page de réglages
 viendra en phase 5.
 
+## Évaluation et mesures
+
+`supmail evaluer` fait passer un jeu d'e-mails étiquetés par le vrai chemin de traitement (sécurité,
+règles, IA), sans rien enregistrer, et donne le tableau du §13 du cahier des charges :
+
+```
+build/supmail.exe evaluer --sans-ia tests/evaluation
+build/supmail.exe evaluer tests/evaluation --rapport resultats.md
+build/supmail.exe mesurer tests/evaluation
+```
+
+- Le dossier contient les `.eml` et un `etiquettes.csv` (`fichier;categorie;evenements_attendus`) ;
+  format et jeu fourni : [tests/evaluation/LISEZMOI.md](tests/evaluation/LISEZMOI.md). Une ligne
+  refusée (séparateur, chemin, catégorie, date) est signalée avec son numéro.
+- Trois modes : **règles seules** (objectif ≥ 65 %), **IA seule** (l'agent b sans l'avis des
+  règles) et **combiné** (le vrai chemin de décision, objectif ≥ 85 %). La sécurité tourne dans les
+  trois : un e-mail suspect ou en quarantaine ne part jamais à l'IA (en IA seule, celui en
+  quarantaine compte INCONNU).
+- Si llama-server ne répond pas, les modes avec IA affichent « IA indisponible » et les règles sont
+  mesurées quand même ; `--sans-ia` ne les lance pas.
+- Les règles actives, les seuils de sécurité et l'adresse de l'IA sont ceux de la base ; le cache de
+  l'IA et les corrections ne sont pas utilisés (base en mémoire, neuve à chaque fois) : chaque mode
+  demande au modèle pour chaque e-mail.
+- Le temps d'un e-mail va de l'analyse MIME à la fin des agents (sans lecture du disque ni écriture
+  en base). `mesurer` donne aussi le pic de mémoire de `supmail` ; celle de llama-server se mesure
+  avec `scripts\mesurer-ia.ps1`.
+
+Le jeu fourni (`tests/evaluation/`) est **synthétique** : 30 e-mails fabriqués, sans donnée réelle.
+Règles seules : 28 / 30 (93,3 %), 18 dates attendues retrouvées sur 19, moins d'une milliseconde
+par e-mail en moyenne. Ce chiffre est optimiste ; il faut refaire l'évaluation sur de vrais e-mails
+anonymisés. Détails : [docs/superpowers/specs/2026-12-22-phase6-evaluation.md](docs/superpowers/specs/2026-12-22-phase6-evaluation.md).
+
 ## Capture dans Outlook
 
 Voir [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) pour installer la macro dans Outlook classique.
@@ -482,14 +516,16 @@ src/agents/   catégories, règles de classement, invitations .ics, export .ics,
 src/ai_client/ client HTTP du serveur d'IA local (llama-server)
 src/web/      serveur web local (mongoose), API JSON et page du tableau de bord (static/)
 outils/       embarquer.c : intègre les fichiers de la page au programme
-src/cli/      commandes
-tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), conteneur Linux
+src/cli/      commandes, évaluation sur un jeu étiqueté et mesures (evaluation.c)
+tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), jeu d'évaluation synthétique
+              (evaluation/), conteneur Linux
 docs/         cahier des charges, conception, plan
 ```
 
 Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md) ;
 phase 3 : [docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md) ;
-phase 5 (côté serveur) : [docs/superpowers/specs/2026-12-22-phase5-conception.md](docs/superpowers/specs/2026-12-22-phase5-conception.md).
+phase 5 (côté serveur) : [docs/superpowers/specs/2026-12-22-phase5-conception.md](docs/superpowers/specs/2026-12-22-phase5-conception.md) ;
+phase 6 (évaluation et mesures) : [docs/superpowers/specs/2026-12-22-phase6-evaluation.md](docs/superpowers/specs/2026-12-22-phase6-evaluation.md).
 
 ## Licence
 

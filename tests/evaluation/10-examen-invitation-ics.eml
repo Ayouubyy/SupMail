@@ -1,0 +1,42 @@
+From: Département Réseaux mobiles <dep.mobiles@supcom.tn>
+To: etudiants@supcom.tn
+Subject: Examen de réseaux mobiles
+Date: Mon, 14 Dec 2026 10:00:12 +0100
+Message-ID: <eval-10@synthetique.supmail.invalid>
+X-SupMail-Synthetique: oui (jeu d'evaluation fabrique, aucune donnee reelle)
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt-eval-10"
+
+--alt-eval-10
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Vous êtes convoqués à l'examen de réseaux mobiles le lundi 11 janvier 2027 de 9h à 11h,
+salle C1. Une invitation est jointe pour votre agenda.
+
+Département Réseaux mobiles
+
+--alt-eval-10
+Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+METHOD:REQUEST
+PRODID:-//SupMail//Jeu synthetique//FR
+VERSION:2.0
+BEGIN:VEVENT
+UID:eval-10-examen-reseaux-mobiles@synthetique.supmail.invalid
+DTSTAMP:20261214T090000Z
+DTSTART:20270111T080000Z
+DTEND:20270111T100000Z
+SUMMARY:Examen de réseaux mobiles
+LOCATION:Salle C1
+ORGANIZER;CN=Département Réseaux mobiles:mailto:dep.mobiles@supcom.tn
+SEQUENCE:0
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
+
+--alt-eval-10--

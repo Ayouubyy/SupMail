@@ -1,5 +1,7 @@
 # Les fixtures gardent leurs octets exacts (CRLF ou LF selon le cas).
 tests/fixtures/** -text
+# Jeu d'évaluation synthétique (CRLF exact) : supmail evaluer, supmail mesurer.
+tests/evaluation/** -text
 # L'import VBA d'Outlook attend des fins de ligne CRLF.
 *.bas text eol=crlf
 *.c text eol=lf

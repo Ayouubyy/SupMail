@@ -4,6 +4,7 @@
 #include <mstcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <psapi.h>      /* K32GetProcessMemoryInfo, dans kernel32 */
 #include <shellapi.h>
 
 #include "util/plateforme.h"
@@ -350,6 +351,26 @@ char *pf_variable_env(const char *nom)
 void pf_dormir_ms(unsigned ms)
 {
     Sleep(ms);
+}
+
+uint64_t pf_horloge_us(void)
+{
+    LARGE_INTEGER f, t;
+    if (!QueryPerformanceFrequency(&f) || f.QuadPart <= 0 || !QueryPerformanceCounter(&t))
+        return (uint64_t)GetTickCount64() * 1000u;
+    uint64_t n = (uint64_t)t.QuadPart, h = (uint64_t)f.QuadPart;
+    return n / h * 1000000u + n % h * 1000000u / h;   /* sans dépasser 64 bits */
+}
+
+int pf_memoire_pic(uint64_t *octets)
+{
+    if (octets == NULL)
+        return SM_ERR_ARGUMENT;
+    PROCESS_MEMORY_COUNTERS m;
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof m))
+        return SM_ERR_ES;
+    *octets = (uint64_t)m.PeakWorkingSetSize;
+    return SM_OK;
 }
 
 uint32_t pf_aleatoire32(void)

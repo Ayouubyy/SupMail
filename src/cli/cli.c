@@ -1,5 +1,6 @@
 /* cli.c — interface en ligne de commande (voir cli.h). */
 #include "cli/cli.h"
+#include "cli/evaluation.h"
 #include "agents/agents_ia.h"
 #include "agents/categories.h"
 #include "agents/decision.h"
@@ -53,6 +54,13 @@ static const char *const USAGE =
     "  resume [--jour AAAA-MM-JJ] r\xC3\xA9sum\xC3\xA9 du jour (aujourd'hui par d\xC3\xA9" "faut) : e-mails re\xC3\xA7us par\n"
     "                             cat\xC3\xA9gorie, examens et devoirs des 7 jours\n"
     "  reclasser                  classe avec les r\xC3\xA8gles les e-mails enregistr\xC3\xA9s sans classement\n"
+    "  evaluer [--sans-ia] [--rapport <fichier.md>] <dossier>\n"
+    "                             pr\xC3\xA9" "cision du tri sur un jeu \xC3\xA9tiquet\xC3\xA9 (fichiers .eml et etiquettes.csv) :\n"
+    "                             r\xC3\xA8gles seules, IA seule, combin\xC3\xA9 ; rappel des \xC3\xA9v\xC3\xA9nements, temps\n"
+    "                             par e-mail ; rien n'est enregistr\xC3\xA9\n"
+    "  mesurer [--sans-ia] <dossier>\n"
+    "                             temps moyen et maximal par e-mail (r\xC3\xA8gles seules, avec l'IA) et pic de\n"
+    "                             m\xC3\xA9moire, sur les fichiers .eml du dossier ; rien n'est enregistr\xC3\xA9\n"
     "\n"
     "--sans-ia : classement par les r\xC3\xA8gles seules, sans l'IA locale (llama-server).\n"
     "Port : 1024 \xC3\xA0 65535, ou 0 pour un port libre choisi par le syst\xC3\xA8me.\n"
@@ -987,6 +995,197 @@ typedef struct {
     int conserver, sans_web, sans_ia, port, port_donne;
 } OptionsBoucle;
 
+/* ---- evaluer, mesurer (phase 6, cli/evaluation.h) ---- */
+
+/* Ce que lisent les deux commandes dans la base : configuration de sécurité, règles actives et
+ * adresse de l'IA (le réglage ia_active n'est pas lu : seul --sans-ia écarte l'IA). Tout vit dans
+ * p->a ; la base est refermée. */
+typedef struct {
+    Arene              *a;
+    ConfigSecurite      securite;
+    ReglesOrchestrateur regles;
+    OptionsEvaluation   o;
+} PreparationEvaluation;
+
+static int preparer_evaluation(const char *donnees, const char *dossier, int sans_ia, PreparationEvaluation *p,
+                               FILE *erreurs)
+{
+    memset(p, 0, sizeof *p);
+    journal_silencieux(1);   /* les agents journalisent l'état de l'IA ; ici, le rapport le dit */
+    Stockage *s = NULL;
+    if (ouvrir(donnees, &s, erreurs) != 0)
+        return 1;
+    p->a = arene_creer(0);
+    int resultat = charger_securite(s, p->a, &p->securite, erreurs);
+    Reglages r;
+    if (resultat == 0) {
+        int code = reglages_lire(s, p->a, &r);
+        if (code == SM_OK)
+            code = orchestrateur_charger_regles(s, p->a, &p->regles);
+        if (code != SM_OK) {
+            erreur_reglages(erreurs, code);
+            resultat = 1;
+        }
+    }
+    stockage_fermer(s);
+    p->o.dossier = dossier;
+    p->o.securite = &p->securite;
+    p->o.regles = &p->regles;
+    p->o.url_ia = resultat == 0 && !sans_ia ? r.ia_url : NULL;
+    return resultat;
+}
+
+/* Markdown à l'écran, nettoyé (terminal.h). */
+static int afficher_markdown(const Chaine *md, FILE *sortie, FILE *erreurs)
+{
+    Chaine propre;
+    chaine_init(&propre);
+    int ok = terminal_nettoyer(&propre, md->donnees, md->taille, TERMINAL_LIGNES) == SM_OK;
+    if (ok)
+        fputs(propre.donnees, sortie);
+    else
+        fputs("Erreur : m\xC3\xA9moire insuffisante.\n", erreurs);
+    chaine_liberer(&propre);
+    return ok ? 0 : 1;
+}
+
+/* Erreur de evaluation_executer ; avec_csv : t vient d'etiquettes.csv (numéro de ligne). */
+static int erreur_evaluation(int code, const Etiquette *t, size_t fautif, int avec_csv, Arene *a, FILE *erreurs)
+{
+    if (code == SM_ERR_INTROUVABLE || code == SM_ERR_ES) {
+        const char *quoi = code == SM_ERR_INTROUVABLE ? "introuvable" : "illisible";
+        if (avec_csv)
+            fprintf(erreurs, "Erreur : etiquettes.csv, ligne %zu : fichier \xC2\xAB %s \xC2\xBB %s.\n", t[fautif].ligne,
+                    ecran(a, t[fautif].fichier, 0), quoi);
+        else
+            fprintf(erreurs, "Erreur : fichier \xC2\xAB %s \xC2\xBB %s.\n", ecran(a, t[fautif].fichier, 0), quoi);
+    } else {
+        fprintf(erreurs, "Erreur : \xC3\xA9valuation interrompue (%s).\n", sm_code_texte(code));
+    }
+    return 1;
+}
+
+/* Précision du tri sur le jeu étiqueté du dossier ; rapport : fichier Markdown (NULL : aucun). */
+static int cmd_evaluer(const char *donnees, const char *dossier, int sans_ia, const char *rapport, FILE *sortie,
+                       FILE *erreurs)
+{
+    PreparationEvaluation p;
+    if (preparer_evaluation(donnees, dossier, sans_ia, &p, erreurs) != 0) {
+        arene_liberer(p.a);
+        return 1;
+    }
+    char *chemin = pf_joindre(dossier, EVAL_FICHIER_ETIQUETTES);
+    unsigned char *csv = NULL;
+    size_t n = 0;
+    int code = chemin == NULL ? SM_ERR_MEMOIRE
+             : !pf_existe(chemin) ? SM_ERR_INTROUVABLE
+             : pf_lire_fichier(chemin, EVAL_CSV_OCTETS_MAX, &csv, &n);
+    free(chemin);
+    Etiquette *t = NULL;
+    size_t nb = 0, ligne = 0;
+    const char *motif = NULL;
+    int resultat = 1;
+    if (code == SM_ERR_INTROUVABLE)
+        fputs("Erreur : etiquettes.csv introuvable dans ce dossier (voir tests/evaluation/LISEZMOI.md).\n", erreurs);
+    else if (code == SM_ERR_TAILLE)
+        fputs("Erreur : etiquettes.csv : fichier trop gros (1 Mio au plus).\n", erreurs);
+    else if (code != SM_OK)
+        fprintf(erreurs, "Erreur : impossible de lire etiquettes.csv (%s).\n", sm_code_texte(code));
+    else if ((code = evaluation_lire_etiquettes((const char *)csv, n, p.a, &t, &nb, &ligne, &motif)) != SM_OK
+             && ligne > 0)
+        fprintf(erreurs, "Erreur : etiquettes.csv, ligne %zu : %s.\n", ligne, motif != NULL ? motif : "refus\xC3\xA9" "e");
+    else if (code != SM_OK)
+        fprintf(erreurs, "Erreur : etiquettes.csv : %s.\n", motif != NULL ? motif : sm_code_texte(code));
+    else
+        resultat = 0;
+    free(csv);
+    ResultatEvaluation r;
+    size_t fautif = 0;
+    if (resultat == 0 && (code = evaluation_executer(&p.o, t, nb, p.a, &r, &fautif)) != SM_OK)
+        resultat = erreur_evaluation(code, t, fautif, 1, p.a, erreurs);
+    Chaine md;
+    chaine_init(&md);
+    if (resultat == 0 && evaluation_rapport(&r, t, &md) != SM_OK) {
+        fputs("Erreur : m\xC3\xA9moire insuffisante.\n", erreurs);
+        resultat = 1;
+    }
+    if (resultat == 0)
+        resultat = afficher_markdown(&md, sortie, erreurs);
+    if (resultat == 0 && rapport != NULL) {
+        code = pf_ecrire_fichier(rapport, md.donnees, md.taille);
+        if (code == SM_OK) {
+            fprintf(sortie, "\nRapport \xC3\xA9" "crit : %s\n", ecran(p.a, rapport, 0));
+        } else {
+            fprintf(erreurs, "Erreur : impossible d'\xC3\xA9" "crire le rapport (%s).\n", sm_code_texte(code));
+            resultat = 1;
+        }
+    }
+    chaine_liberer(&md);
+    arene_liberer(p.a);
+    return resultat;
+}
+
+/* Temps par e-mail (règles seules, avec l'IA) et pic de mémoire, sur les .eml du dossier. */
+static int cmd_mesurer(const char *donnees, const char *dossier, int sans_ia, FILE *sortie, FILE *erreurs)
+{
+    PreparationEvaluation p;
+    if (preparer_evaluation(donnees, dossier, sans_ia, &p, erreurs) != 0) {
+        arene_liberer(p.a);
+        return 1;
+    }
+    Etiquette *t = NULL;
+    size_t nb = 0, fautif = 0;
+    int resultat = 1;
+    int code = evaluation_lister(dossier, p.a, &t, &nb);
+    ResultatEvaluation r;
+    p.o.modes = 1u << EVAL_REGLES | 1u << EVAL_COMBINE;
+    if (code != SM_OK)
+        fprintf(erreurs, "Erreur : impossible de lire le dossier (%s).\n", sm_code_texte(code));
+    else if (nb == 0)
+        fputs("Erreur : aucun fichier .eml dans ce dossier.\n", erreurs);
+    else if ((code = evaluation_executer(&p.o, t, nb, p.a, &r, &fautif)) != SM_OK)
+        erreur_evaluation(code, t, fautif, 0, p.a, erreurs);
+    else
+        resultat = 0;
+    uint64_t pic = 0;
+    if (pf_memoire_pic(&pic) != SM_OK)
+        pic = 0;
+    Chaine md;
+    chaine_init(&md);
+    if (resultat == 0 && evaluation_rapport_mesure(&r, pic, &md) != SM_OK) {
+        fputs("Erreur : m\xC3\xA9moire insuffisante.\n", erreurs);
+        resultat = 1;
+    }
+    if (resultat == 0)
+        resultat = afficher_markdown(&md, sortie, erreurs);
+    chaine_liberer(&md);
+    arene_liberer(p.a);
+    return resultat;
+}
+
+/* Options de evaluer et mesurer, dans n'importe quel ordre ; rapport NULL : --rapport refusé.
+ * 0, ou 2 (usage écrit). */
+static int lire_options_evaluation(int argc, char **argv, int i, int *sans_ia, const char **rapport,
+                                   const char **dossier, FILE *erreurs)
+{
+    int avec_rapport = rapport != NULL;
+    *sans_ia = 0;
+    *dossier = NULL;
+    if (avec_rapport)
+        *rapport = NULL;
+    for (; i < argc; i++) {
+        if (strcmp(argv[i], "--sans-ia") == 0 && !*sans_ia)
+            *sans_ia = 1;
+        else if (avec_rapport && strcmp(argv[i], "--rapport") == 0 && i + 1 < argc && *rapport == NULL)
+            *rapport = argv[++i];
+        else if (strncmp(argv[i], "--", 2) != 0 && *dossier == NULL)
+            *dossier = argv[i];
+        else
+            return usage(erreurs);
+    }
+    return *dossier != NULL ? 0 : usage(erreurs);
+}
+
 /* Lit argv[i..] ; 0 si tout est valide, sinon le code de sortie (2), message déjà écrit. */
 static int lire_options_boucle(int argc, char **argv, int i, int surveiller, OptionsBoucle *o, FILE *erreurs)
 {
@@ -1075,6 +1274,13 @@ int cli_executer(int argc, char **argv, FILE *sortie, FILE *erreurs)
             resultat = usage(erreurs);
     } else if (strcmp(commande, "reclasser") == 0) {
         resultat = i == argc ? cmd_reclasser(donnees, sortie, erreurs) : usage(erreurs);
+    } else if (strcmp(commande, "evaluer") == 0 || strcmp(commande, "mesurer") == 0) {
+        int evaluer = commande[0] == 'e', sans_ia = 0;
+        const char *rapport = NULL, *dossier = NULL;
+        resultat = lire_options_evaluation(argc, argv, i, &sans_ia, evaluer ? &rapport : NULL, &dossier, erreurs);
+        if (resultat == 0)
+            resultat = evaluer ? cmd_evaluer(donnees, dossier, sans_ia, rapport, sortie, erreurs)
+                               : cmd_mesurer(donnees, dossier, sans_ia, sortie, erreurs);
     } else {
         resultat = usage(erreurs);
     }
