@@ -290,8 +290,9 @@ tr -d '\000-\177' < capture/SupMailCapture.bas | wc -c     # doit afficher 0 (AS
 fichier même en CRLF. Le comptage par `tr` ci-dessus ne dépend pas de `grep`.)
 
 Les fonctions qui n'ont pas besoin d'Outlook (nettoyage des en-têtes, heure UTC à la seconde, dates,
-type selon l'extension, noms des éléments joints, adresses, dossier des copies de travail) se
-vérifient sans Outlook. Dans PowerShell, à la racine du dépôt :
+type selon l'extension, noms des éléments joints, adresses, dossier des copies de travail, fichiers
+et journal sous un chemin dont le nom sort de la page de code ANSI) se vérifient sans Outlook. Dans
+PowerShell, à la racine du dépôt :
 
 ```
 powershell -ExecutionPolicy Bypass -File tests\macro\verifier-macro.ps1
