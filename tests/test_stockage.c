@@ -70,7 +70,7 @@ static void test_stockage_schema(void)
     char *chemin;
     Stockage *s = ouvrir_neuf("bd_schema", &chemin);
     stockage_fermer(s);
-    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 3);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND "
                                          "name IN ('emails','pieces_jointes','alertes_securite',"
                                          "'reglages')"), 4);
@@ -162,7 +162,7 @@ static void test_stockage_migration_depuis_v1(void)
     VERIFIER_EGAL_ENTIER(id, 2);
     arene_liberer(a);
     stockage_fermer(s);
-    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 3);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM emails WHERE suspect = 1"), 1);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM emails WHERE extrait LIKE '%345%'"), 0);
     /* Rouvrir une base déjà en v2 ne rejoue rien. */
@@ -191,7 +191,7 @@ static void test_stockage_migration_v2_rejouee_garde_extraits(void)
     s = NULL;
     VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, chemin), SM_OK);
     stockage_fermer(s);
-    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 3);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM emails WHERE extrait = 'Bonjour, salle B12.'"), 1);
     free(chemin);
 }
@@ -491,7 +491,7 @@ static void test_stockage_version_future(void)
     stockage_fermer(s);
     sqlite3 *bd = NULL;
     sqlite3_open(chemin, &bd);
-    sqlite3_exec(bd, "PRAGMA user_version = 4", NULL, NULL, NULL);
+    sqlite3_exec(bd, "PRAGMA user_version = 5", NULL, NULL, NULL);
     sqlite3_close(bd);
     s = NULL;
     VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, chemin), SM_ERR_BD);
@@ -519,7 +519,7 @@ static void test_stockage_creation_concurrente(void)
     s = NULL;
     VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, chemin), SM_OK);
     stockage_fermer(s);
-    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 3);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
 
     /* Deux connexions ouvertes l'une après l'autre sur une base neuve. */
     char *d = mt_dossier_temp("bd_deux");
@@ -555,7 +555,7 @@ static void test_stockage_migrations_par_etapes(void)
     char *chemin;
     Stockage *s = ouvrir_neuf("bd_migration", &chemin);
     stockage_fermer(s);
-    /* Les étapes d'essai ci-dessous partent d'une base en v2 (la base neuve est en v3). */
+    /* Les étapes d'essai ci-dessous partent d'une base en v2 (la base neuve est en v4). */
     executer_sql(chemin, "PRAGMA user_version = 2");
 
     sqlite3 *bd = NULL;
@@ -736,7 +736,7 @@ static void test_stockage_migration_depuis_v2(void)
     arene_liberer(a);
     stockage_fermer(s);
 
-    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 3);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND "
                                          "name IN ('classifications','evenements','regles',"
                                          "'corrections','cache_ia')"), 5);
@@ -754,7 +754,7 @@ static void test_stockage_migration_depuis_v2(void)
     s = NULL;
     VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, chemin), SM_OK);
     stockage_fermer(s);
-    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 3);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM regles"), 8);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM classifications"), 1);
     VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM emails WHERE extrait LIKE 'Extrait%'"), 1);
@@ -1586,6 +1586,632 @@ static void test_stockage_cache_ia(void)
     free(chemin);
 }
 
+/* ---- Schéma v4 (phase 5) ---- */
+
+/* Schéma v3 tel que la phase 3 l'a créé (copie figée : sert à tester la migration vers la v4). */
+static const char *const SCHEMA_V3_PHASE3 =
+    "CREATE TABLE emails ("
+    "  id INTEGER PRIMARY KEY, message_id TEXT NOT NULL DEFAULT '', empreinte TEXT NOT NULL,"
+    "  expediteur TEXT, expediteur_nom TEXT, domaine TEXT, objet TEXT, date_envoi INTEGER,"
+    "  date_reception INTEGER NOT NULL, extrait TEXT, avertissements INTEGER NOT NULL DEFAULT 0,"
+    "  statut TEXT NOT NULL CHECK (statut IN ('recu','traite','a_verifier','quarantaine')),"
+    "  cree_le INTEGER NOT NULL,"
+    "  suspect INTEGER NOT NULL DEFAULT 0 CHECK (suspect IN (0, 1)),"
+    "  empreinte_contenu TEXT, objet_masque TEXT,"
+    "  ignore INTEGER NOT NULL DEFAULT 0 CHECK (ignore IN (0, 1)),"
+    "  UNIQUE (message_id, empreinte));"
+    "CREATE TABLE pieces_jointes ("
+    "  id INTEGER PRIMARY KEY, email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,"
+    "  nom TEXT NOT NULL, type_declare TEXT, type_reel TEXT, taille INTEGER NOT NULL,"
+    "  verdict TEXT NOT NULL DEFAULT 'non_analyse', raison_rejet TEXT);"
+    "CREATE TABLE alertes_securite ("
+    "  id INTEGER PRIMARY KEY, email_id INTEGER REFERENCES emails(id) ON DELETE CASCADE,"
+    "  couche TEXT NOT NULL, regle TEXT NOT NULL,"
+    "  gravite TEXT NOT NULL CHECK (gravite IN ('basse','moyenne','haute')), detail TEXT,"
+    "  date INTEGER NOT NULL);"
+    "CREATE TABLE reglages (cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);"
+    "CREATE TABLE classifications ("
+    "  email_id INTEGER PRIMARY KEY REFERENCES emails(id) ON DELETE CASCADE,"
+    "  categorie TEXT NOT NULL, etiquettes TEXT NOT NULL DEFAULT '[]',"
+    "  confiance REAL NOT NULL CHECK (confiance >= 0 AND confiance <= 1),"
+    "  justification TEXT NOT NULL DEFAULT '',"
+    "  source TEXT NOT NULL CHECK (source IN ('regle','ia','utilisateur')), maj_le INTEGER NOT NULL);"
+    "CREATE TABLE evenements ("
+    "  id INTEGER PRIMARY KEY, email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,"
+    "  uid TEXT NOT NULL DEFAULT '', titre TEXT NOT NULL DEFAULT '', debut INTEGER NOT NULL,"
+    "  fin INTEGER, journee INTEGER NOT NULL DEFAULT 0 CHECK (journee IN (0, 1)), lieu TEXT,"
+    "  type TEXT NOT NULL CHECK (type IN ('examen','devoir','atelier','autre')),"
+    "  priorite TEXT NOT NULL CHECK (priorite IN ('haute','normale','basse')),"
+    "  source TEXT NOT NULL CHECK (source IN ('ics','texte','utilisateur')),"
+    "  sequence INTEGER NOT NULL DEFAULT 0, annule INTEGER NOT NULL DEFAULT 0 CHECK (annule IN (0, 1)),"
+    "  maj_le INTEGER NOT NULL, exception INTEGER NOT NULL DEFAULT 0 CHECK (exception IN (0, 1)),"
+    "  occurrence INTEGER NOT NULL DEFAULT 0, retenu INTEGER NOT NULL DEFAULT 0 CHECK (retenu IN (0, 1)));"
+    "CREATE UNIQUE INDEX idx_evenements_email_uid"
+    "  ON evenements(email_id, uid, exception, occurrence) WHERE uid <> '';"
+    "CREATE TABLE regles ("
+    "  id INTEGER PRIMARY KEY,"
+    "  champ TEXT NOT NULL CHECK (champ IN ('expediteur','domaine','mot_cle')), valeur TEXT NOT NULL,"
+    "  categorie TEXT NOT NULL,"
+    "  origine TEXT NOT NULL CHECK (origine IN ('defaut','manuelle','apprise')),"
+    "  utilisations INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),"
+    "  cree_le INTEGER NOT NULL, UNIQUE (champ, valeur, categorie));"
+    "CREATE TABLE corrections ("
+    "  id INTEGER PRIMARY KEY, email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,"
+    "  ancienne TEXT, nouvelle TEXT NOT NULL, date INTEGER NOT NULL);"
+    "CREATE TABLE cache_ia (empreinte_prompt TEXT PRIMARY KEY, reponse TEXT NOT NULL, date INTEGER NOT NULL);"
+    "INSERT INTO reglages VALUES ('domaines_confiance', 'supcom.tn');"
+    "INSERT INTO regles (champ, valeur, categorie, origine, utilisations, cree_le) VALUES"
+    "  ('expediteur', 'scolarite@supcom.tn', 'ADMINISTRATION', 'defaut', 4, 1795000000),"
+    "  ('mot_cle', 'Robotique', 'CLUB', 'manuelle', 1, 1795000001);"
+    "INSERT INTO emails (message_id, empreinte, expediteur, objet, date_reception, extrait, statut,"
+    "  cree_le, empreinte_contenu, objet_masque) VALUES ('v3@supcom.tn', 'e1', 'club@supcom.tn',"
+    "  'Ancien v3', 1795093530, 'Extrait', 'traite', 1795093531, 'c0', 'Ancien v3');"
+    "INSERT INTO classifications VALUES (1, 'CLUB', '[]', 1.0, 'choix', 'utilisateur', 1795093600);"
+    "INSERT INTO corrections (email_id, ancienne, nouvelle, date) VALUES (1, 'COURS', 'CLUB', 1795093600);"
+    "PRAGMA user_version = 3;";
+
+/* Une base de la phase 3 (v3) passe en v4 à l'ouverture : colonne regles.proposee (0 pour les
+ * règles existantes), index de date de réception ; données gardées ; étape rejouable. */
+static void test_stockage_migration_depuis_v3(void)
+{
+    char *d = mt_dossier_temp("bd_depuis_v3");
+    char *chemin = pf_joindre(d, "supmail.db");
+    executer_sql(chemin, SCHEMA_V3_PHASE3);
+    Stockage *s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, chemin), SM_OK);
+    Arene *a = arene_creer(0);
+    RegleStockee *r = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_lister_regles(s, 0, a, &r, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        VERIFIER_EGAL_ENTIER(r[0].utilisations, 4);
+        VERIFIER_EGAL_ENTIER(r[0].proposee, 0);
+        VERIFIER_EGAL_TEXTE(r[1].origine, "manuelle");
+        VERIFIER_EGAL_ENTIER(r[1].proposee, 0);
+    }
+    VERIFIER_EGAL_ENTIER(stockage_regles_proposees(s, a, &r, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 0);
+    FicheEmail *f = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, 1, a, &f), SM_OK);
+    if (f != NULL) {
+        VERIFIER_EGAL_TEXTE(f->objet, "Ancien v3");
+        VERIFIER_EGAL_ENTIER(f->classification.categorie, CAT_CLUB);
+    }
+    /* La base migrée reçoit les règles de la phase 5. */
+    RegleClassement nouvelle = { REGLE_CHAMP_DOMAINE, "ieee.org", CAT_CLUB };
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &nouvelle, NULL), SM_OK);
+    arene_liberer(a);
+    stockage_fermer(s);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM pragma_table_info('regles')"
+                                         " WHERE name = 'proposee'"), 1);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'"
+                                         " AND name = 'idx_emails_reception'"), 1);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM corrections"), 1);
+    /* L'étape v4 rejouée ne casse rien. */
+    executer_sql(chemin, "PRAGMA user_version = 3");
+    s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, chemin), SM_OK);
+    stockage_fermer(s);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "PRAGMA user_version"), 4);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT COUNT(*) FROM regles"), 3);
+    free(chemin);
+    free(d);
+}
+
+/* Id du premier événement de l'e-mail (0 s'il n'en a pas). */
+static int64_t premier_evenement(Stockage *s, int64_t email_id)
+{
+    Arene *a = arene_creer(0);
+    FicheEmail *f = NULL;
+    int64_t id = 0;
+    if (stockage_obtenir(s, email_id, a, &f) == SM_OK && f->nb_evenements > 0)
+        id = f->evenements[0].id;
+    arene_liberer(a);
+    return id;
+}
+
+/* Plage du calendrier : chevauchement [debut, fin), annulés et retenus compris ; événements actifs
+ * pour l'export. */
+static void test_stockage_evenements_plage(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_plage", &chemin);
+    const int64_t t = 1797000000, h = 3600;
+    EnregistrementEvenement ev[6] = {
+        evenement("a", "Dans la plage", t, EVT_EXAMEN, 0),
+        evenement("b", "Chevauche le d\xC3\xA9" "but", t - 2 * h, EVT_AUTRE, 0),
+        evenement("c", "Finit au d\xC3\xA9" "but", t - 2 * h, EVT_AUTRE, 0),
+        evenement("d", "Commence \xC3\xA0 la fin", t + 24 * h, EVT_DEVOIR, 0),
+        evenement("e", "Ponctuel au d\xC3\xA9" "but", t, EVT_DEVOIR, 0),
+        evenement("f", "Ponctuel avant", t - 1, EVT_DEVOIR, 0),
+    };
+    ev[0].fin = t + 2 * h;
+    ev[1].fin = t + h;
+    ev[2].fin = t;
+    ev[4].fin = 0;
+    ev[5].fin = 0;
+    enregistrer_invitation(s, "p1", "prof@supcom.tn", ev, 6, NULL, 0);
+    EnregistrementEvenement g = evenement("g", "Supprim\xC3\xA9", t + 3 * h, EVT_EXAMEN, 0);
+    int64_t id_g = enregistrer_invitation(s, "p2", "prof@supcom.tn", &g, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(stockage_supprimer_evenement(s, premier_evenement(s, id_g)), SM_OK);
+    EnregistrementEvenement r = evenement("r", "Retenu", t + 4 * h, EVT_EXAMEN, 0);
+    enregistrer_suspect(s, "p3", "x@gmail.com", &r, 1, NULL, 0);
+
+    Arene *a = arene_creer(0);
+    FicheEvenement *l = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_evenements_plage(s, t, t + 24 * h, a, &l, &nb), SM_OK);
+    static const char *const ATTENDUS[5] = { "b", "a", "e", "g", "r" };
+    VERIFIER_EGAL_ENTIER(nb, 5);
+    for (size_t i = 0; i < nb && i < 5; i++)
+        VERIFIER_EGAL_TEXTE(l[i].uid, ATTENDUS[i]);
+    if (nb == 5) {
+        VERIFIER(l[3].annule && !l[3].retenu);
+        VERIFIER(l[4].annule && l[4].retenu);
+    }
+    VERIFIER_EGAL_ENTIER(stockage_evenements_plage(s, t, t, a, &l, &nb), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_evenements_plage(s, t, t - 1, a, &l, &nb), SM_ERR_ARGUMENT);
+
+    /* Actifs : ni le supprimé ni le retenu, mais tous les autres, par début. */
+    VERIFIER_EGAL_ENTIER(stockage_evenements_actifs(s, a, &l, &nb), SM_OK);
+    static const char *const ACTIFS[6] = { "b", "c", "f", "a", "e", "d" };
+    VERIFIER_EGAL_ENTIER(nb, 6);
+    for (size_t i = 0; i < nb && i < 6; i++)
+        VERIFIER_EGAL_TEXTE(l[i].uid, ACTIFS[i]);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* Correction d'un événement (10.2-edit) : champs remplacés, source « utilisateur » ; une mise à
+ * jour ultérieure de l'invitation ne la remplace pas, une annulation ne la touche pas. */
+static void test_stockage_modifier_evenement(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_modifier_evt", &chemin);
+    const int64_t t = 1797000000, jour = 86400;
+    EnregistrementEvenement v0 = evenement("UID-X", "Examen", t, EVT_EXAMEN, 0);
+    int64_t id_mail = enregistrer_invitation(s, "m0", "prof@supcom.tn", &v0, 1, NULL, 0);
+    int64_t id = premier_evenement(s, id_mail);
+    EnregistrementEvenement m;
+    memset(&m, 0, sizeof m);
+    m.titre = "Examen d'analyse";
+    m.lieu = "Amphi B";
+    m.debut = t + jour;
+    m.fin = t + jour + 7200;
+    m.priorite = PRIO_HAUTE;
+    VERIFIER_EGAL_ENTIER(stockage_modifier_evenement(s, id, &m), SM_OK);
+    Arene *a = arene_creer(0);
+    FicheEvenement *e = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_evenement(s, id, a, &e), SM_OK);
+    if (e != NULL) {
+        VERIFIER_EGAL_TEXTE(e->titre, "Examen d'analyse");
+        VERIFIER_EGAL_TEXTE(e->lieu, "Amphi B");
+        VERIFIER_EGAL_ENTIER(e->debut, t + jour);
+        VERIFIER_EGAL_ENTIER(e->fin, t + jour + 7200);
+        VERIFIER_EGAL_TEXTE(e->source, "utilisateur");
+        VERIFIER_EGAL_TEXTE(e->uid, "UID-X");
+        VERIFIER_EGAL_ENTIER(e->type, EVT_EXAMEN);
+        VERIFIER_EGAL_ENTIER(e->priorite, PRIO_HAUTE);
+        VERIFIER_EGAL_ENTIER(e->annule, 0);
+        VERIFIER_EGAL_ENTIER(e->email_id, id_mail);
+    }
+    /* Mise à jour de l'invitation par le même expéditeur : enregistrée annulée, la correction reste. */
+    EnregistrementEvenement v1 = evenement("UID-X", "Examen (v1)", t + 2 * jour, EVT_EXAMEN, 1);
+    int64_t id_mail1 = enregistrer_invitation(s, "m1", "Prof@supcom.tn", &v1, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail1), 1);
+    VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail), 0);
+    const AnnulationEvenement annule[1] = { { "UID-X", 0, 0 } };
+    enregistrer_invitation(s, "m2", "prof@supcom.tn", NULL, 0, annule, 1);
+    VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail), 0);
+
+    /* Sans lieu ni fin, journée entière. */
+    m.lieu = "";
+    m.fin = 0;
+    m.journee = 1;
+    VERIFIER_EGAL_ENTIER(stockage_modifier_evenement(s, id, &m), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_evenement(s, id, a, &e), SM_OK);
+    if (e != NULL) {
+        VERIFIER_EGAL_TEXTE(e->lieu, "");
+        VERIFIER_EGAL_ENTIER(e->fin, 0);
+        VERIFIER_EGAL_ENTIER(e->journee, 1);
+    }
+    /* Une fois supprimé par l'étudiant, une nouvelle mise à jour s'applique de nouveau. */
+    VERIFIER_EGAL_ENTIER(stockage_supprimer_evenement(s, id), SM_OK);
+    EnregistrementEvenement v2 = evenement("UID-X", "Examen (v2)", t + 3 * jour, EVT_EXAMEN, 2);
+    int64_t id_mail2 = enregistrer_invitation(s, "m3", "prof@supcom.tn", &v2, 1, NULL, 0);
+    VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail2), 0);
+
+    VERIFIER_EGAL_ENTIER(stockage_modifier_evenement(s, 999999, &m), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_evenement(s, 999999, a, &e), SM_ERR_INTROUVABLE);
+    m.titre = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_modifier_evenement(s, id, &m), SM_ERR_ARGUMENT);
+    m.titre = "x";
+    m.priorite = (Priorite)7;
+    VERIFIER_EGAL_ENTIER(stockage_modifier_evenement(s, id, &m), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_modifier_evenement(s, id, NULL), SM_ERR_ARGUMENT);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* Résumé du jour : e-mails reçus dans [debut, fin), par catégorie. */
+static void test_stockage_compter_entre(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_compter_entre", &chemin);
+    const int64_t r0 = 1797000000;
+    struct { int64_t recu; int cat; } t[5] = {
+        { r0 - 1, CAT_COURS }, { r0, CAT_COURS }, { r0 + 10, CAT_CLUB }, { r0 + 86399, -1 },
+        { r0 + 86400, CAT_COURS },
+    };
+    for (int i = 0; i < 5; i++) {
+        char mid[16];
+        snprintf(mid, sizeof mid, "c%d", i);
+        EnregistrementEmail e = exemple(mid, mid);
+        Classification c = classement(t[i].cat >= 0 ? (Categorie)t[i].cat : CAT_INCONNU, 0.8f, NULL, "j");
+        e.date_reception = t[i].recu;
+        e.classification = t[i].cat >= 0 ? &c : NULL;
+        VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e, NULL, 0, NULL), SM_OK);
+    }
+    int64_t n[CAT_NB];
+    VERIFIER_EGAL_ENTIER(stockage_compter_categories_entre(s, r0, r0 + 86400, n), SM_OK);
+    VERIFIER_EGAL_ENTIER(n[CAT_COURS], 1);
+    VERIFIER_EGAL_ENTIER(n[CAT_CLUB], 1);
+    VERIFIER_EGAL_ENTIER(n[CAT_INCONNU], 1);
+    VERIFIER_EGAL_ENTIER(n[CAT_EXAMEN], 0);
+    VERIFIER_EGAL_ENTIER(stockage_compter_categories_entre(NULL, r0, r0 + 1, n), SM_ERR_ARGUMENT);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* Journal des alertes : le plus récent d'abord, par pages, objet de l'e-mail (aucun sans e-mail). */
+static void test_stockage_lister_alertes(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_journal_alertes", &chemin);
+    const Alerte deux[2] = { { "pj", "double_extension", "haute", "piece 1" },
+                             { "extraction", "texte_cache", "basse", "2 zones" } };
+    int64_t id1 = 0, id2 = 0;
+    EnregistrementEmail e = exemple("j1", "j1");
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e, deux, 2, &id1), SM_OK);
+    const Alerte debit = { "porte", "debit", "moyenne", "51 e-mails en une minute" };
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_alerte(s, &debit), SM_OK);
+    EnregistrementEmail e2 = exemple("j2", "j2");
+    e2.objet = "Second";
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e2, &ALERTE, 1, &id2), SM_OK);
+
+    Arene *a = arene_creer(0);
+    AlerteJournal *t = NULL;
+    size_t nb = 0;
+    int64_t total = 0;
+    VERIFIER_EGAL_ENTIER(stockage_lister_alertes(s, 0, 2, a, &t, &nb, &total), SM_OK);
+    VERIFIER_EGAL_ENTIER(total, 4);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        VERIFIER_EGAL_ENTIER(t[0].email_id, id2);
+        VERIFIER_EGAL_TEXTE(t[0].objet, "Second");
+        VERIFIER_EGAL_TEXTE(t[0].regle, "eml_mal_forme");
+        VERIFIER(t[0].id > t[1].id);
+        VERIFIER_EGAL_ENTIER(t[1].email_id, 0);
+        VERIFIER(t[1].objet == NULL);
+        VERIFIER_EGAL_TEXTE(t[1].couche, "porte");
+        VERIFIER_EGAL_TEXTE(t[1].detail, "51 e-mails en une minute");
+        VERIFIER(t[1].date > 0);
+    }
+    VERIFIER_EGAL_ENTIER(stockage_lister_alertes(s, 2, 2, a, &t, &nb, NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        VERIFIER_EGAL_TEXTE(t[0].regle, "texte_cache");
+        VERIFIER_EGAL_TEXTE(t[1].gravite, "haute");
+        VERIFIER_EGAL_ENTIER(t[1].email_id, id1);
+        VERIFIER_EGAL_TEXTE(t[1].objet, "Changement de salle");
+    }
+    VERIFIER_EGAL_ENTIER(stockage_lister_alertes(s, 4, 2, a, &t, &nb, &total), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 0);
+    VERIFIER_EGAL_ENTIER(total, 4);
+    VERIFIER_EGAL_ENTIER(stockage_lister_alertes(s, 0, 0, a, &t, &nb, NULL), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_lister_alertes(s, 0, 1001, a, &t, &nb, NULL), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_lister_alertes(s, -1, 10, a, &t, &nb, NULL), SM_ERR_ARGUMENT);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* Plusieurs réglages en une transaction ; NULL supprime ; rien n'est écrit si la base est occupée. */
+static void test_stockage_ecrire_reglages(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_reglages_multiples", &chemin);
+    Arene *a = arene_creer(0);
+    char *v = NULL;
+    const char *cles[2] = { "ratio_max", "dossier_depot" };
+    const char *valeurs[2] = { "150", "C:\\Depot" };
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglages(s, cles, valeurs, 2), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(s, "ratio_max", a, &v), SM_OK);
+    VERIFIER_EGAL_TEXTE(v, "150");
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(s, "dossier_depot", a, &v), SM_OK);
+    VERIFIER_EGAL_TEXTE(v, "C:\\Depot");
+    const char *autres[2] = { "200", NULL };
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglages(s, cles, autres, 2), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(s, "dossier_depot", a, &v), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(s, "ratio_max", a, &v), SM_OK);
+    VERIFIER_EGAL_TEXTE(v, "200");
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglages(s, NULL, NULL, 0), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglages(s, NULL, autres, 1), SM_ERR_ARGUMENT);
+    const char *sans_cle[1] = { NULL };
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglages(s, sans_cle, valeurs, 1), SM_ERR_ARGUMENT);
+    /* Base occupée : rien n'est écrit. */
+    stockage_definir_delai_attente(s, 50);
+    sqlite3 *autre = mt_bd_verrouiller(chemin);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglages(s, cles, valeurs, 2), SM_ERR_BD);
+    mt_bd_liberer(autre);
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(s, "ratio_max", a, &v), SM_OK);
+    VERIFIER_EGAL_TEXTE(v, "200");
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* Règles de l'étudiant : ajout (doublon sans casse), modification, suppression. */
+static void test_stockage_regles_modifier(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_regles_modifier", &chemin);
+    Arene *a = arene_creer(0);
+    RegleClassement r = { REGLE_CHAMP_EXPEDITEUR, "bde@supcom.tn", CAT_CLUB };
+    int64_t id = 0, id2 = 0;
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &r, &id), SM_OK);
+    RegleStockee *x = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_regle(s, id, a, &x), SM_OK);
+    if (x != NULL) {
+        VERIFIER_EGAL_TEXTE(x->champ, "expediteur");
+        VERIFIER_EGAL_TEXTE(x->valeur, "bde@supcom.tn");
+        VERIFIER_EGAL_ENTIER(x->categorie, CAT_CLUB);
+        VERIFIER_EGAL_TEXTE(x->origine, "manuelle");
+        VERIFIER_EGAL_ENTIER(x->active, 1);
+        VERIFIER_EGAL_ENTIER(x->proposee, 0);
+        VERIFIER_EGAL_ENTIER(x->utilisations, 0);
+    }
+    RegleClassement maj = { REGLE_CHAMP_EXPEDITEUR, "BDE@SupCom.tn", CAT_CLUB };
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &maj, NULL), SM_ERR_DOUBLON);
+    RegleClassement autre_cat = { REGLE_CHAMP_EXPEDITEUR, "bde@supcom.tn", CAT_EVENEMENT };
+    VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &autre_cat, &id2), SM_OK);
+    char longue[STOCKAGE_REGLE_VALEUR_MAX + 2];
+    memset(longue, 'a', sizeof longue - 1);
+    longue[sizeof longue - 1] = '\0';
+    RegleClassement mauvaises[4] = { { "objet", "x", CAT_CLUB }, { REGLE_CHAMP_MOT_CLE, "", CAT_CLUB },
+                                     { REGLE_CHAMP_MOT_CLE, longue, CAT_CLUB },
+                                     { REGLE_CHAMP_MOT_CLE, "ok", (Categorie)99 } };
+    for (int i = 0; i < 4; i++)
+        VERIFIER_EGAL_ENTIER(stockage_ajouter_regle(s, &mauvaises[i], NULL), SM_ERR_ARGUMENT);
+
+    /* Désactiver garde l'origine ; changer la valeur d'une règle par défaut la rend manuelle. */
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, 1, NULL, -1, 0), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_regle(s, 1, a, &x), SM_OK);
+    if (x != NULL) {
+        VERIFIER_EGAL_ENTIER(x->active, 0);
+        VERIFIER_EGAL_TEXTE(x->origine, "defaut");
+    }
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, 1, "scolarite2@supcom.tn", CAT_ADMINISTRATION, 1), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_regle(s, 1, a, &x), SM_OK);
+    if (x != NULL) {
+        VERIFIER_EGAL_TEXTE(x->valeur, "scolarite2@supcom.tn");
+        VERIFIER_EGAL_TEXTE(x->origine, "manuelle");
+        VERIFIER_EGAL_ENTIER(x->active, 1);
+    }
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, id2, NULL, CAT_CLUB, -1), SM_ERR_DOUBLON);
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, id2, "Bde@supcom.tn", -1, -1), SM_OK);   /* elle-même */
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, 999999, NULL, -1, 1), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, id, NULL, 42, -1), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, id, NULL, -1, 2), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_modifier_regle(s, id, "", -1, -1), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_supprimer_regle(s, id), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_supprimer_regle(s, id), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_regle(s, id, a, &x), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_activer_regle(s, 999999), SM_ERR_INTROUVABLE);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* E-mail de expediteur classé avant par les règles, puis corrigé en nouvelle par l'étudiant. */
+static int64_t corriger_de(Stockage *s, const char *mid, const char *expediteur, int suspect,
+                           Categorie avant, Categorie nouvelle)
+{
+    EnregistrementEmail e = exemple(mid, mid);
+    Classification c = classement(avant, 0.5f, NULL, "r");
+    e.expediteur = expediteur;
+    e.suspect = suspect;
+    e.classification = &c;
+    int64_t id = 0;
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e, NULL, 0, &id), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(s, id, nouvelle), SM_OK);
+    return id;
+}
+
+static size_t nb_proposees(Stockage *s, Arene *a, RegleStockee **r)
+{
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_regles_proposees(s, a, r, &nb), SM_OK);
+    return nb;
+}
+
+/* F16 : trois corrections identiques (même adresse, même nouvelle catégorie) proposent une règle,
+ * une seule fois ; accepter l'active, refuser la supprime et s'en souvient. */
+static void test_stockage_apprentissage(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_apprentissage", &chemin);
+    Arene *a = arene_creer(0);
+    RegleStockee *r = NULL;
+    /* Ne comptent pas : correction défaite ensuite, e-mail signalé par le pare-feu, catégorie
+     * inchangée, autre expéditeur. */
+    int64_t id6 = corriger_de(s, "f6", "club.gdg@supcom.tn", 0, CAT_COURS, CAT_CLUB);
+    VERIFIER_EGAL_ENTIER(stockage_corriger_categorie(s, id6, CAT_EVENEMENT), SM_OK);
+    corriger_de(s, "f1", "Club.GDG@supcom.tn", 0, CAT_COURS, CAT_CLUB);
+    corriger_de(s, "f2", "club.gdg@supcom.tn", 0, CAT_EVENEMENT, CAT_CLUB);
+    corriger_de(s, "f3", "club.gdg@supcom.tn", 1, CAT_SUSPECT, CAT_CLUB);
+    corriger_de(s, "f4", "club.gdg@supcom.tn", 0, CAT_CLUB, CAT_CLUB);
+    corriger_de(s, "f5", "autre@supcom.tn", 0, CAT_COURS, CAT_CLUB);
+    VERIFIER_EGAL_ENTIER(nb_proposees(s, a, &r), 0);
+
+    corriger_de(s, "f7", "CLUB.gdg@supcom.tn", 0, CAT_COURS, CAT_CLUB);
+    size_t nb = nb_proposees(s, a, &r);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    int64_t id_prop = 0;
+    if (nb == 1) {
+        id_prop = r[0].id;
+        VERIFIER_EGAL_TEXTE(r[0].champ, "expediteur");
+        VERIFIER_EGAL_TEXTE(r[0].valeur, "club.gdg@supcom.tn");
+        VERIFIER_EGAL_ENTIER(r[0].categorie, CAT_CLUB);
+        VERIFIER_EGAL_TEXTE(r[0].origine, "apprise");
+        VERIFIER_EGAL_ENTIER(r[0].active, 0);
+        VERIFIER_EGAL_ENTIER(r[0].proposee, 1);
+        VERIFIER_EGAL_ENTIER(r[0].corrections, 3);
+    }
+    /* Inactive : le classement ne la voit pas encore. */
+    RegleStockee *actives = NULL;
+    size_t nb_actives = 0;
+    VERIFIER_EGAL_ENTIER(stockage_lister_regles(s, 1, a, &actives, &nb_actives), SM_OK);
+    for (size_t i = 0; i < nb_actives; i++)
+        VERIFIER(actives[i].id != id_prop);
+    /* Une seule fois. */
+    corriger_de(s, "f8", "club.gdg@supcom.tn", 0, CAT_COURS, CAT_CLUB);
+    nb = nb_proposees(s, a, &r);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    if (nb == 1)
+        VERIFIER_EGAL_ENTIER(r[0].corrections, 4);
+
+    /* Refus : supprimée, retenue dans les réglages, plus jamais proposée. */
+    VERIFIER_EGAL_ENTIER(stockage_refuser_regle(s, id_prop), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb_proposees(s, a, &r), 0);
+    RegleStockee *x = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_regle(s, id_prop, a, &x), SM_ERR_INTROUVABLE);
+    char *refus = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(s, STOCKAGE_REGLES_REFUSEES, a, &refus), SM_OK);
+    VERIFIER_EGAL_TEXTE(refus, "CLUB club.gdg@supcom.tn");
+    corriger_de(s, "f9", "club.gdg@supcom.tn", 0, CAT_COURS, CAT_CLUB);
+    VERIFIER_EGAL_ENTIER(nb_proposees(s, a, &r), 0);
+    VERIFIER_EGAL_ENTIER(stockage_refuser_regle(s, 1), SM_ERR_ARGUMENT);   /* pas une proposition */
+    VERIFIER_EGAL_ENTIER(stockage_refuser_regle(s, 999999), SM_ERR_INTROUVABLE);
+
+    /* SUSPECT ne s'apprend jamais. */
+    for (int i = 0; i < 4; i++) {
+        char mid[8];
+        snprintf(mid, sizeof mid, "s%d", i);
+        corriger_de(s, mid, "scolarite@supcom.tn", 0, CAT_ADMINISTRATION, CAT_SUSPECT);
+    }
+    VERIFIER_EGAL_ENTIER(nb_proposees(s, a, &r), 0);
+
+    /* Acceptée : active, plus proposée ; une autre proposition refusée s'ajoute à la liste. */
+    for (int i = 0; i < 3; i++) {
+        char mid[8];
+        snprintf(mid, sizeof mid, "p%d", i);
+        corriger_de(s, mid, "prof@supcom.tn", 0, CAT_DEVOIR, CAT_EXAMEN);
+    }
+    nb = nb_proposees(s, a, &r);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    int64_t id_ok = nb == 1 ? r[0].id : 0;
+    VERIFIER_EGAL_ENTIER(stockage_activer_regle(s, id_ok), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb_proposees(s, a, &r), 0);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir_regle(s, id_ok, a, &x), SM_OK);
+    if (x != NULL) {
+        VERIFIER_EGAL_ENTIER(x->active, 1);
+        VERIFIER_EGAL_ENTIER(x->proposee, 0);
+        VERIFIER_EGAL_TEXTE(x->origine, "apprise");
+    }
+    corriger_de(s, "p3", "prof@supcom.tn", 0, CAT_DEVOIR, CAT_EXAMEN);
+    VERIFIER_EGAL_ENTIER(nb_proposees(s, a, &r), 0);
+    for (int i = 0; i < 3; i++) {
+        char mid[8];
+        snprintf(mid, sizeof mid, "q%d", i);
+        corriger_de(s, mid, "tuteur@entreprise.tn", 0, CAT_PUBLICITE, CAT_OPPORTUNITE);
+    }
+    nb = nb_proposees(s, a, &r);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    if (nb == 1)
+        VERIFIER_EGAL_ENTIER(stockage_refuser_regle(s, r[0].id), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_lire_reglage(s, STOCKAGE_REGLES_REFUSEES, a, &refus), SM_OK);
+    VERIFIER_EGAL_TEXTE(refus, "CLUB club.gdg@supcom.tn\nOPPORTUNITE tuteur@entreprise.tn");
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
+/* Rattrapage du classement : e-mails jamais classés, puis classés une seule fois. */
+static void test_stockage_non_classes(void)
+{
+    char *chemin;
+    Stockage *s = ouvrir_neuf("bd_non_classes", &chemin);
+    int64_t id1 = 0, id2 = 0, id3 = 0;
+    EnregistrementEmail e1 = exemple("n1", "n1");
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e1, NULL, 0, &id1), SM_OK);
+    EnregistrementEmail e2 = exemple("n2", "n2");
+    Classification c2 = classement(CAT_COURS, 0.9f, NULL, "j");
+    e2.classification = &c2;
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e2, NULL, 0, &id2), SM_OK);
+    EnregistrementEmail e3 = exemple("n3", "n3");
+    e3.statut = "a_verifier";
+    e3.suspect = 1;
+    e3.extrait = "";
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(s, &e3, NULL, 0, &id3), SM_OK);
+
+    Arene *a = arene_creer(0);
+    EmailNonClasse *t = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(stockage_non_classes(s, 0, 10, a, &t, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        VERIFIER_EGAL_ENTIER(t[0].id, id1);
+        VERIFIER_EGAL_TEXTE(t[0].expediteur, "scolarite@supcom.tn");
+        VERIFIER_EGAL_TEXTE(t[0].expediteur_nom, "Scolarit\xC3\xA9");
+        VERIFIER_EGAL_TEXTE(t[0].domaine, "supcom.tn");
+        VERIFIER_EGAL_TEXTE(t[0].objet, "Changement de salle");
+        VERIFIER_EGAL_TEXTE(t[0].extrait, "Bonjour, salle B12.");
+        VERIFIER_EGAL_TEXTE(t[0].statut, "recu");
+        VERIFIER_EGAL_ENTIER(t[0].suspect, 0);
+        VERIFIER_EGAL_ENTIER(t[1].id, id3);
+        VERIFIER_EGAL_ENTIER(t[1].suspect, 1);
+        VERIFIER_EGAL_TEXTE(t[1].extrait, "");
+    }
+    VERIFIER_EGAL_ENTIER(stockage_non_classes(s, id1, 10, a, &t, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    VERIFIER_EGAL_ENTIER(stockage_non_classes(s, 0, 0, a, &t, &nb), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_non_classes(s, 0, 1001, a, &t, &nb), SM_ERR_ARGUMENT);
+
+    Classification c = classement(CAT_COURS, 0.8f, "cours", "mot-cl\xC3\xA9 cours");
+    const int64_t regles[1] = { 1 };
+    VERIFIER_EGAL_ENTIER(stockage_classer(s, id1, &c, "traite", regles, 1), SM_OK);
+    FicheEmail *f = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, id1, a, &f), SM_OK);
+    if (f != NULL) {
+        VERIFIER_EGAL_ENTIER(f->classification.presente, 1);
+        VERIFIER_EGAL_ENTIER(f->classification.categorie, CAT_COURS);
+        VERIFIER_EGAL_TEXTE(f->classification.source, "regle");
+        VERIFIER_EGAL_TEXTE(f->statut, "traite");
+    }
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT utilisations FROM regles WHERE id = 1"), 1);
+    VERIFIER_EGAL_ENTIER(stockage_classer(s, id1, &c, "traite", regles, 1), SM_ERR_DOUBLON);
+    VERIFIER_EGAL_ENTIER(compter(chemin, "SELECT utilisations FROM regles WHERE id = 1"), 1);
+    VERIFIER_EGAL_ENTIER(stockage_classer(s, id2, &c, "traite", NULL, 0), SM_ERR_DOUBLON);
+    Classification cs = classement(CAT_SUSPECT, 1.0f, NULL, "s\xC3\xA9" "curit\xC3\xA9");
+    VERIFIER_EGAL_ENTIER(stockage_classer(s, id3, &cs, "traite", NULL, 0), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_obtenir(s, id3, a, &f), SM_OK);
+    if (f != NULL)
+        VERIFIER_EGAL_TEXTE(f->statut, "a_verifier");   /* jamais rabaissé */
+    VERIFIER_EGAL_ENTIER(stockage_classer(s, 999999, &c, "traite", NULL, 0), SM_ERR_INTROUVABLE);
+    VERIFIER_EGAL_ENTIER(stockage_classer(s, id1, &c, "perdu", NULL, 0), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_classer(s, id1, NULL, "traite", NULL, 0), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(stockage_non_classes(s, 0, 10, a, &t, &nb), SM_OK);
+    VERIFIER_EGAL_ENTIER(nb, 0);
+    arene_liberer(a);
+    stockage_fermer(s);
+    free(chemin);
+}
+
 void suite_stockage(void)
 {
     LANCER(test_stockage_schema);
@@ -1620,4 +2246,13 @@ void suite_stockage(void)
     LANCER(test_stockage_chercher_et_compter);
     LANCER(test_stockage_evenements_a_venir);
     LANCER(test_stockage_cache_ia);
+    LANCER(test_stockage_migration_depuis_v3);
+    LANCER(test_stockage_evenements_plage);
+    LANCER(test_stockage_modifier_evenement);
+    LANCER(test_stockage_compter_entre);
+    LANCER(test_stockage_lister_alertes);
+    LANCER(test_stockage_ecrire_reglages);
+    LANCER(test_stockage_regles_modifier);
+    LANCER(test_stockage_apprentissage);
+    LANCER(test_stockage_non_classes);
 }

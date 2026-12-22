@@ -314,12 +314,131 @@ typedef struct {
     char     *origine;        /* "defaut" | "manuelle" | "apprise" */
     int64_t   utilisations;
     int       active;
+    int       proposee;       /* 1 : proposition (F16) qui attend la réponse de l'étudiant */
+    int64_t   corrections;    /* stockage_regles_proposees seulement : corrections qui l'ont fait
+                                 proposer ; 0 ailleurs */
 } RegleStockee;
 
 /* Règles (seulement les actives si actives_seulement), par id croissant. Une base neuve reçoit les
  * règles de regles_par_defaut() (origine « defaut »), écrites par la migration v3. */
 int stockage_lister_regles(Stockage *s, int actives_seulement, Arene *a, RegleStockee **r,
                            size_t *nb);
+
+/*
+ * Règles apprises (F16, schéma v4). stockage_corriger_categorie compte, dans la même transaction,
+ * les e-mails du même expéditeur (adresse, casse ignorée) que l'étudiant a fait passer à la même
+ * catégorie (une correction qui change vraiment la catégorie, et qu'il n'a pas défaite depuis).
+ * Au STOCKAGE_SEUIL_APPRENTISSAGE-ième, une règle expediteur → catégorie est proposée : origine
+ * « apprise », active = 0, proposee = 1, adresse en minuscules. Une seule fois : rien si une règle
+ * (expediteur, adresse, catégorie) existe déjà, ni si l'étudiant a refusé cette proposition
+ * (stockage_refuser_regle). Jamais vers SUSPECT (un attaquant qui imiterait une vraie adresse
+ * pourrait sinon faire retenir les événements de cet expéditeur), et les e-mails marqués suspects
+ * par le pare-feu ne comptent pas (leur adresse peut être usurpée). Une règle ne fait jamais
+ * baisser SUSPECT : regles_classer garde SUSPECT pour un e-mail signalé par la sécurité.
+ */
+#define STOCKAGE_SEUIL_APPRENTISSAGE 3
+/* Réglage qui garde les propositions refusées : une ligne « CATEGORIE adresse » par refus. */
+#define STOCKAGE_REGLES_REFUSEES     "regles_refusees"
+#define STOCKAGE_REGLE_VALEUR_MAX    512    /* octets d'une valeur de règle */
+
+/* Une règle. SM_ERR_INTROUVABLE. */
+int stockage_obtenir_regle(Stockage *s, int64_t id, Arene *a, RegleStockee **r);
+
+/* Règle ajoutée par l'étudiant : origine « manuelle », active. La valeur est gardée telle quelle
+ * (l'appelant la valide et la normalise). SM_ERR_DOUBLON si une règle du même champ, de même
+ * valeur (casse ASCII ignorée) et de même catégorie existe ; SM_ERR_ARGUMENT (champ inconnu,
+ * valeur vide ou de plus de STOCKAGE_REGLE_VALEUR_MAX octets, catégorie invalide). */
+int stockage_ajouter_regle(Stockage *s, const RegleClassement *r, int64_t *id);
+
+/* Modifie une règle : valeur (NULL : inchangée), categorie (-1 : inchangée), active (-1 :
+ * inchangé, sinon 0 ou 1). Une règle dont la valeur ou la catégorie change devient « manuelle ».
+ * Toute modification répond à une proposition (proposee = 0). SM_ERR_DOUBLON, SM_ERR_INTROUVABLE,
+ * SM_ERR_ARGUMENT. */
+int stockage_modifier_regle(Stockage *s, int64_t id, const char *valeur, int categorie, int active);
+
+/* Supprime une règle (sans retenir de refus). SM_ERR_INTROUVABLE. */
+int stockage_supprimer_regle(Stockage *s, int64_t id);
+
+/* Active une règle (une proposition acceptée : active = 1, proposee = 0). SM_ERR_INTROUVABLE. */
+int stockage_activer_regle(Stockage *s, int64_t id);
+
+/* Refuse une proposition : la règle est supprimée et « CATEGORIE adresse » ajouté au réglage
+ * STOCKAGE_REGLES_REFUSEES, en une transaction ; elle ne sera plus proposée. SM_ERR_INTROUVABLE ;
+ * SM_ERR_ARGUMENT si la règle n'est pas une proposition (proposee = 0). */
+int stockage_refuser_regle(Stockage *s, int64_t id);
+
+/* Propositions qui attendent une réponse (proposee = 1), par id croissant, avec leur nombre de
+ * corrections. */
+int stockage_regles_proposees(Stockage *s, Arene *a, RegleStockee **r, size_t *nb);
+
+/* ---- Calendrier, résumé du jour et journal des alertes (phase 5) ---- */
+
+#define STOCKAGE_PLAGE_MAX 5000   /* événements rendus par stockage_evenements_plage et _actifs */
+
+/* Événements, annulés et retenus compris, qui chevauchent [debut, fin) : ils commencent avant fin
+ * et finissent après debut (fin de l'événement exclue ; sans fin, il est ponctuel et compte si son
+ * début est dans [debut, fin)). Triés par début puis id ; au plus STOCKAGE_PLAGE_MAX.
+ * SM_ERR_ARGUMENT si fin <= debut. */
+int stockage_evenements_plage(Stockage *s, int64_t debut, int64_t fin, Arene *a, FicheEvenement **evts,
+                              size_t *nb);
+
+/* Événements actifs (ni annulés ni retenus), triés par début puis id ; au plus STOCKAGE_PLAGE_MAX
+ * (export .ics, F13). */
+int stockage_evenements_actifs(Stockage *s, Arene *a, FicheEvenement **evts, size_t *nb);
+
+/* Un événement. SM_ERR_INTROUVABLE. */
+int stockage_obtenir_evenement(Stockage *s, int64_t id, Arene *a, FicheEvenement **ev);
+
+/* Correction d'un événement par l'étudiant (10.2-edit) : titre (non NULL), lieu (NULL ou "" : sans
+ * lieu), debut, fin (<= debut : sans fin), journee et priorite de ev remplacent les anciens, et
+ * source devient « utilisateur ». uid, type, sequence, exception, occurrence, annule et retenu ne
+ * changent pas. Une mise à jour ultérieure de l'invitation (même clé, même expéditeur) ne remplace
+ * plus l'événement : elle est enregistrée annulée ; une annulation ne le touche pas non plus.
+ * SM_ERR_INTROUVABLE ; SM_ERR_ARGUMENT (titre NULL, priorité invalide). */
+int stockage_modifier_evenement(Stockage *s, int64_t id, const EnregistrementEvenement *ev);
+
+/* Nombre d'e-mails reçus (date_reception) dans [debut, fin), par catégorie ; un e-mail jamais
+ * classé compte pour INCONNU. */
+int stockage_compter_categories_entre(Stockage *s, int64_t debut, int64_t fin, int64_t comptes[CAT_NB]);
+
+/* Une ligne du journal des alertes de sécurité (10.3-alerts-log). */
+typedef struct {
+    int64_t id;
+    int64_t email_id;     /* 0 : alerte sans e-mail (limite de débit) */
+    char   *couche, *regle, *gravite, *detail;
+    int64_t date;
+    char   *objet;        /* objet de l'e-mail ; NULL pour une alerte sans e-mail */
+} AlerteJournal;
+
+/* Alertes, la plus récente (plus grand id) d'abord : limite (1 à 1000) lignes après decalage
+ * (>= 0) ; *total (s'il n'est pas NULL) reçoit leur nombre. SM_ERR_ARGUMENT. */
+int stockage_lister_alertes(Stockage *s, int64_t decalage, int limite, Arene *a, AlerteJournal **t,
+                            size_t *nb, int64_t *total);
+
+/* Écrit plusieurs réglages en une seule transaction : valeurs[i] NULL supprime la clé cles[i].
+ * Rien n'est écrit en cas d'échec. SM_ERR_ARGUMENT, SM_ERR_BD. */
+int stockage_ecrire_reglages(Stockage *s, const char *const *cles, const char *const *valeurs, size_t nb);
+
+/* ---- Rattrapage du classement (e-mails enregistrés avant la phase 3) ---- */
+
+/* E-mail jamais classé (aucune ligne classifications), relu depuis la base. */
+typedef struct {
+    int64_t id;
+    char   *expediteur, *expediteur_nom, *domaine, *objet;
+    char   *extrait;      /* extrait nettoyé et masqué tel qu'enregistré ("" si vidé) */
+    char   *statut;
+    int     suspect;
+} EmailNonClasse;
+
+/* Au plus n (1 à 1000) e-mails jamais classés d'id > apres, par id croissant. SM_ERR_ARGUMENT. */
+int stockage_non_classes(Stockage *s, int64_t apres, int n, Arene *a, EmailNonClasse **t, size_t *nb);
+
+/* Classe un e-mail jamais classé, en une transaction : classification c (source « regle »), statut
+ * (« quarantaine » et « a_verifier » restent ; sinon il devient statut), utilisations des règles
+ * regles[0..nb_regles-1] augmentées de 1. SM_ERR_DOUBLON s'il est déjà classé (rien n'est écrit) ;
+ * SM_ERR_INTROUVABLE ; SM_ERR_ARGUMENT (classification ou statut invalide). */
+int stockage_classer(Stockage *s, int64_t id, const Classification *c, const char *statut,
+                     const int64_t *regles, size_t nb_regles);
 
 /* ---- Cache de l'IA (§9 cache_ia, phase 4) ---- */
 
