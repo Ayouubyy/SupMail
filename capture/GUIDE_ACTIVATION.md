@@ -121,6 +121,36 @@ ce qui arrêtait le rattrapage. La nouvelle version la refuse : `capture.log` re
 actuelle. Les e-mails reçus Outlook fermé avant cette mise à jour s'exportent avec
 *Exporter des e-mails déjà reçus*.
 
+### Changements de la version actuelle
+
+Seul `SupMailCapture.bas` change : il faut le **réimporter** et le **signer de nouveau** (étapes 1 à 3
+et 5 à 8 ci-dessus). `ThisOutlookSession.txt` n'a pas changé : l'étape 4 n'est utile que si votre
+**ThisOutlookSession** n'a pas encore la procédure `supMailSynchro_SyncEnd`. Le format des fichiers
+`.eml` ne change pas.
+
+- **Copies de travail dans le dossier de SupMail.** Pendant une capture, les pièces jointes, les
+  e-mails transférés comme pièce jointe et les invitations sont copiés dans
+  `%LOCALAPPDATA%\SupMail\tmp` au lieu de `%TEMP%\SupMail` : toutes les données restent dans un seul
+  dossier. `supmail` ne lit pas `tmp` (il ne lit que `depot`). L'ancien dossier `%TEMP%\SupMail`
+  peut garder des copies d'e-mails laissées par l'ancienne version : le rattrapage au démarrage
+  d'Outlook y efface encore les copies de plus d'un jour, mais **supprimez ce dossier** vous-même
+  une fois Outlook fermé, il ne sert plus.
+- **En-têtes d'origine précédés de lignes blanches ou d'une bannière** (« Microsoft Mail Internet
+  Headers Version 2.0 », Exchange sur site, fichiers PST) : le fichier commence maintenant toujours
+  par un champ d'en-tête ; une ligne blanche ou un morceau de ligne placé avant le premier champ est
+  retiré.
+
+Tests après la mise à jour, en plus de ceux de l'étape 6 :
+
+1. Envoyez-vous un e-mail avec une pièce jointe PDF. Une fois capturé, `%LOCALAPPDATA%\SupMail\tmp`
+   existe et est vide, et `%TEMP%\SupMail` n'a pas été recréé (s'il avait été supprimé).
+2. Ouvrez le fichier capturé dans le Bloc-notes : la première ligne est un champ (`Received:`,
+   `From:`…), jamais une ligne vide ou qui commence par un espace. `supmail analyser` donne
+   `resultat: SM_OK`. Si vous avez un PST ou un compte Exchange sur site, faites de même avec un
+   e-mail de ce compte (*Exporter la sélection*).
+3. Refaites le test **Erreur pendant une capture** de *À vérifier dans Outlook* : après l'erreur,
+   `%LOCALAPPDATA%\SupMail\tmp` ne garde aucune copie.
+
 ## Rattrapage au démarrage
 
 `NewMailEx` ne signale que les e-mails qui arrivent pendant qu'Outlook est ouvert, et pas toujours
@@ -210,8 +240,8 @@ indiqué entre parenthèses. Tant que ce n'est pas fait, le point reste ouvert.
 - **Erreur pendant une capture** (PH1-macro-gestion-erreur). Outlook ouvert et `supmail surveiller`
   arrêté, renommez `%LOCALAPPDATA%\SupMail\depot` en `depot-essai` et créez à sa place un fichier vide
   nommé `depot` (sans extension). Envoyez-vous un e-mail : `capture.log` reçoit `erreur … (etape
-  enregistrement, type MailItem)`, aucune fenêtre ne s'ouvre et `%TEMP%\SupMail` ne garde aucune
-  copie. Supprimez le fichier `depot`, renommez `depot-essai` en `depot`, puis lancez
+  enregistrement, type MailItem)`, aucune fenêtre ne s'ouvre et `%LOCALAPPDATA%\SupMail\tmp` ne garde
+  aucune copie. Supprimez le fichier `depot`, renommez `depot-essai` en `depot`, puis lancez
   **SupMail_Rattraper** (Alt+F8) : l'e-mail est exporté, car une capture ratée ne déplace pas le
   point de départ.
 - **Pièces jointes de plus de 25 Mo au total** (PH1-macro-budget-pj). Le fichier reste sous 25 Mo,
@@ -223,7 +253,7 @@ indiqué entre parenthèses. Tant que ce n'est pas fait, le point reste ouvert.
   (UTF-8). S'il est vide ou absent, la macro ne tourne pas : vérifiez les étapes 3 à 5 (signature et
   paramètres des macros), puis redémarrez Outlook.
 - **`capture.log` contient `erreur N (etape …, type …)`** : la capture de cet élément a échoué.
-  La macro a retiré son fichier `.tmp` et ses copies de travail dans `%TEMP%\SupMail` ; le journal
+  La macro a retiré son fichier `.tmp` et ses copies de travail dans `tmp` ; le journal
   ne cite jamais l'objet ni l'expéditeur. Exportez l'e-mail de nouveau avec *Exporter la sélection*.
 - **`capture.log` contient `element joint garde en .msg (…)`** : un élément Outlook joint n'a pas pu
   être rouvert et réécrit ; il est joint tel quel au format Outlook (`.msg`), sans que `supmail` lise
@@ -254,8 +284,27 @@ commandes (Git Bash, à la racine du dépôt) ne doivent rien afficher :
 ```
 grep -n -i -E 'MsgBox|CallByName|\.Save\b|\.(Delete|Move)\b|UnRead *=' capture/SupMailCapture.bas
 tr -d '\000-\177' < capture/SupMailCapture.bas | wc -c     # doit afficher 0 (ASCII pur)
-grep -L $'\r' capture/SupMailCapture.bas                    # fins de ligne CRLF
+[ "$(tr -dc '\r' < capture/SupMailCapture.bas | wc -c)" = "$(wc -l < capture/SupMailCapture.bas)" ] \
+  || echo "fins de ligne LF"                                # fins de ligne CRLF
 ```
+
+(Le `grep` de Git pour Windows ignore les retours chariot : `grep -L $'\r'` affichait le nom du
+fichier même en CRLF. Le comptage par `tr` ci-dessus ne dépend pas de `grep`.)
+
+Les fonctions qui n'ont pas besoin d'Outlook (nettoyage des en-têtes, heure UTC à la seconde, dates,
+type selon l'extension, noms des éléments joints, adresses, dossier des copies de travail et
+effacement des vieilles copies, y compris dans l'ancien `%TEMP%\SupMail`, fichiers et journal sous un chemin dont le nom sort de la page de code ANSI) se vérifient sans Outlook. Dans
+PowerShell, à la racine du dépôt :
+
+```
+powershell -ExecutionPolicy Bypass -File tests\macro\verifier-macro.ps1
+```
+
+Le script copie ces fonctions depuis `SupMailCapture.bas`, les adapte à VBScript et les exécute avec
+`cscript` : la dernière ligne doit être `verifier-macro : OK (… verifications)`. Il ne touche ni à
+Outlook ni à vos données (le dossier de données est simulé dans un dossier temporaire). Si `cscript`
+est absent (VBScript désactivé sur ce Windows), il le dit et ne vérifie rien. Pour une nouvelle
+fonction pure, ajoutez son nom à `$noms` et ses cas dans le script.
 
 `\.(Delete|Move)\b` laisse passer `DeleteFile` de FileSystemObject (copies de travail sur le disque)
 et refuse `.Delete` ou `.Move` sur un élément. `CallByName` est refusé, car il permettrait d'appeler
@@ -268,3 +317,5 @@ ces méthodes sans les écrire en clair. Un élément joint rouvert par `OpenSha
 2. Effacez le code collé dans **ThisOutlookSession** (les deux lignes `Private` comprises), puis **Ctrl+S**.
 3. Redémarrez Outlook.
 4. Facultatif : supprimez `%LOCALAPPDATA%\SupMail\journal\derniere-capture.txt`.
+5. Supprimez `%LOCALAPPDATA%\SupMail\tmp` et, s'il existe encore, `%TEMP%\SupMail` (copies de travail
+   de la macro : elles peuvent contenir des e-mails entiers).

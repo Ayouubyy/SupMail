@@ -31,7 +31,7 @@ void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stoc
 
 int intake_preparer_dossiers(const char *dossier_donnees)
 {
-    static const char *const SOUS[] = { "depot", "quarantaine", "traites", "journal" };
+    static const char *const SOUS[] = { "depot", "quarantaine", "traites", "journal", "tmp" };
     for (size_t i = 0; i < sizeof SOUS / sizeof SOUS[0]; i++) {
         char *d = pf_joindre(dossier_donnees, SOUS[i]);
         int code = d ? pf_creer_dossiers(d) : SM_ERR_MEMOIRE;
@@ -62,7 +62,7 @@ char *intake_chemin_depot(const ContexteIntake *ctx)
 
 int intake_depot_hors_supmail(const char *dossier_donnees, const char *depot)
 {
-    static const char *const SOUS[] = { "", "traites", "quarantaine", "journal" };   /* "" : la racine */
+    static const char *const SOUS[] = { "", "traites", "quarantaine", "journal", "tmp" };   /* "" : la racine */
     enum { NB_SOUS = sizeof SOUS / sizeof SOUS[0] };
     if (dossier_donnees == NULL || depot == NULL || depot[0] == '\0')
         return SM_ERR_ARGUMENT;

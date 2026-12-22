@@ -85,7 +85,7 @@ Private Const CAPTURE_OK As Long = 0
 Private Const CAPTURE_IGNOREE As Long = 1
 Private Const CAPTURE_ECHEC As Long = 2
 
-' Une piece jointe a exporter, copiee dans %TEMP%\SupMail.
+' Une piece jointe a exporter, copiee dans le dossier des copies de travail (DossierTemp).
 Private Type PartieAExporter
     Nom As String
     TypeMime As String
@@ -123,7 +123,7 @@ Private rattrapageRedemande As Boolean
 ' Capture un element Outlook (MailItem ou MeetingItem) ; les autres types sont ignores.
 ' Renvoie CAPTURE_OK, CAPTURE_IGNOREE ou CAPTURE_ECHEC. Ne laisse jamais remonter d'erreur
 ' vers Outlook : une erreur est journalisee, puis Resume Nettoyage quitte le gestionnaire
-' avant de retirer le .tmp et les fichiers de %TEMP%\SupMail.
+' avant de retirer le .tmp et les copies de travail (tmp\ du dossier de donnees).
 Public Function SupMail_Capturer(ByVal item As Object) As Long
     Dim typeItem As String, etape As String, reussi As Boolean
     Dim depot As String, nom As String, chemin As String, cheminTemp As String
@@ -425,9 +425,10 @@ End Function
 ' avec leurs lignes de continuation, ainsi que tout en-tete X-SupMail-* venu de l'exterieur
 ' (un expediteur ne doit pas pouvoir les falsifier). typeOrigine recoit l'ancien Content-Type.
 ' Les lignes qui ne sont pas des champs "Nom: valeur" (une banniere comme "Microsoft Mail
-' Internet Headers Version 2.0") sont retirees avec leurs continuations, et les lignes vides
-' du debut sont sautees : sinon supmail.exe refuserait le fichier. aFrom dit si un champ From
-' a ete garde ; s'il n'y en a pas, l'appelant reconstruit les en-tetes.
+' Internet Headers Version 2.0") sont retirees avec leurs continuations ; les lignes vides du
+' debut sont sautees, et les lignes de continuation d'avant le premier champ retirees : le fichier
+' commence par un champ. aFrom dit si un champ From a ete garde ; s'il n'y en a pas, l'appelant
+' reconstruit les en-tetes.
 Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As String, _
                                  ByRef aFrom As Boolean) As String
     Dim lignes() As String, i As Long, ligne As String, nomChamp As String, nomBrut As String
@@ -436,6 +437,7 @@ Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As Stri
     typeOrigine = ""
     aFrom = False
     debut = True
+    ignorer = True                                      ' rien a garder avant le premier champ
     brut = Replace(brut, vbCrLf, vbLf)
     lignes = Split(brut, vbLf)
     For i = LBound(lignes) To UBound(lignes)
@@ -443,8 +445,7 @@ Private Function NettoyerEntetes(ByVal brut As String, ByRef typeOrigine As Stri
         If Len(ligne) = 0 Then
             If Not debut Then Exit For                  ' fin des en-tetes
         ElseIf Left$(ligne, 1) = " " Or Left$(ligne, 1) = vbTab Then
-            debut = False
-            If dansType Then typeOrigine = typeOrigine & " " & Trim$(ligne)
+            If dansType Then typeOrigine = typeOrigine & " " & Trim$(Replace(ligne, vbTab, " "))
             If Not ignorer Then resultat = resultat & ligne & vbCrLf
         Else
             debut = False
@@ -1097,21 +1098,32 @@ Private Sub NettoyerTemporaires(ByRef contenu As ContenuMessage)
     Next i
 End Sub
 
-' Supprime les copies de travail de plus d'un jour restees dans %TEMP%\SupMail (un .msg qu'Outlook
-' tenait encore ouvert, une capture coupee par la fermeture d'Outlook). Seuls les noms que la
-' macro donne sont touches. Ne leve jamais d'erreur.
+' Supprime les copies de travail de plus d'un jour restees dans DossierTemp (un .msg qu'Outlook
+' tenait encore ouvert, une capture coupee par la fermeture d'Outlook), et dans %TEMP%\SupMail ou
+' les mettaient les versions d'avant tmp\ (a retirer quand plus aucune copie n'y reste). Ne leve
+' jamais d'erreur.
 Private Sub NettoyerDossierTemp()
-    Dim dossier As Object, f As Object, anciens As Collection, i As Long
+    Dim racineTemp As String
     On Error Resume Next
-    Set dossier = Fso().GetFolder(DossierTemp())
-    If dossier Is Nothing Then Exit Sub
-    Set anciens = New Collection
+    NettoyerCopiesAnciennes DossierTemp()
+    racineTemp = VariableEnvironnement("TEMP")
+    If Len(racineTemp) > 0 Then NettoyerCopiesAnciennes racineTemp & "\SupMail"   ' pas \SupMail seul
+End Sub
+
+' Supprime les copies de travail de plus d'un jour du dossier (absent : rien). Seuls les noms que
+' la macro donne sont touches. Ne leve jamais d'erreur.
+Private Sub NettoyerCopiesAnciennes(ByVal chemin As String)
+    Dim dossier As Object, f As Object, anciens As Object, p As Variant
+    On Error Resume Next
+    Set dossier = Fso().GetFolder(chemin)
+    If Err.Number <> 0 Then Exit Sub
+    Set anciens = CreateObject("Scripting.Dictionary")  ' liste d'abord : pas de suppression en parcours
     For Each f In dossier.Files
-        If EstCopieDeTravail(f.Name) And f.DateLastModified < Now - 1 Then anciens.Add f.Path
+        If EstCopieDeTravail(f.Name) And f.DateLastModified < Now - 1 Then anciens(f.Path) = True
     Next f
-    For i = 1 To anciens.Count
-        SupprimerFichier anciens(i)
-    Next i
+    For Each p In anciens.Keys
+        SupprimerFichier p
+    Next p
 End Sub
 
 ' Nom d'une copie de travail de la macro : 16 chiffres hexadecimaux puis .bin, .msg, .eml ou .ics.
@@ -1323,12 +1335,11 @@ Private Function PreparerDossiers() As String
     PreparerDossiers = DossierBase() & "\depot"
 End Function
 
-' %TEMP%\SupMail, cree si besoin. Erreur 76 si TEMP manque.
+' Copies de travail : tmp\ du dossier de donnees (tout reste dans le dossier de SupMail), cree si
+' besoin. supmail ne lit que depot\ : il ne voit jamais ces copies. Erreur 76 comme DossierBase.
 Private Function DossierTemp() As String
-    Dim racine As String
-    racine = VariableEnvironnement("TEMP")
-    If Len(racine) = 0 Then Err.Raise 76
-    DossierTemp = racine & "\SupMail"
+    CreerDossier DossierBase()
+    DossierTemp = DossierBase() & "\tmp"
     CreerDossier DossierTemp
 End Function
 

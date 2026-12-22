@@ -291,8 +291,57 @@ static void test_capture_macro_sans_date(void)
     email_liberer(e);
 }
 
+/* Contrat d'analyse seulement : le bloc ci-dessous, déjà nettoyé, donne SM_OK. Ce test ne voit
+ * pas la règle de NettoyerEntetes (lignes vides ou blanches et bannière « Microsoft Mail Internet
+ * Headers Version 2.0 » retirées avant le premier champ, « From : » remis en « From: »,
+ * X-SupMail-Recu forgé retiré) : elle est vérifiée sous VBScript par tests/macro/verifier-macro.ps1
+ * (cas « en-tetes nettoyes », même sortie que les premières lignes d'ici), lancé à la main sous
+ * Windows, pas par make test. La macro ajoute ensuite ses propres lignes, puis le corps. */
+static void test_capture_macro_entetes_banniere(void)
+{
+    const char *s =
+        "Received: from mx.supcom.tn (10.0.0.5) by srv.supcom.tn; Thu, 19 Nov 2026\r\n"
+        " 13:05:02 +0000\r\n"
+        "From: Scolarite SUP'COM <scolarite@supcom.tn>\r\n"
+        "To: etudiant@supcom.tn\r\n"
+        "Subject: Convocation\r\n"
+        "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\n"
+        "Message-ID: <f-banniere@supcom.tn>\r\n"
+        "X-SupMail-Type-Origine: multipart/mixed; boundary=\"orig\"\r\n"
+        "X-SupMail-Capture: 1\r\n"
+        "X-SupMail-Type: mail\r\n"
+        "X-SupMail-Recu: Thu, 19 Nov 2026 13:05:30 +0000\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: multipart/mixed; boundary=\"" FRONTIERE "\"\r\n"
+        "\r\n"
+        "--" FRONTIERE "\r\n"
+        "Content-Type: multipart/alternative; boundary=\"" FRONTIERE "_alt\"\r\n"
+        "\r\n"
+        "--" FRONTIERE "_alt\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        "\r\n"
+        "UsOpdW5pb24gbHVuZGkgw6AgMTBoLCBzYWxsZSBCMTIuDQo=\r\n"
+        "--" FRONTIERE "_alt--\r\n"
+        "\r\n"
+        "--" FRONTIERE "--\r\n";
+    int code;
+    Email *e = analyser(s, strlen(s), &code);
+    VERIFIER_EGAL_ENTIER(code, SM_OK);
+    if (e == NULL)
+        return;
+    VERIFIER_EGAL_TEXTE(e->de_adresse, "scolarite@supcom.tn");
+    VERIFIER_EGAL_TEXTE(e->objet, "Convocation");
+    VERIFIER_EGAL_ENTIER(e->date_envoi, 1795093500);
+    VERIFIER_EGAL_ENTIER(e->date_reception, 1795093530);
+    VERIFIER(e->texte != NULL && strstr(e->texte, "salle B12") != NULL);
+    VERIFIER_EGAL_ENTIER(e->avertissements, 0);
+    email_liberer(e);
+}
+
 void suite_capture_macro(void)
 {
+    LANCER(test_capture_macro_entetes_banniere);
     LANCER(test_capture_macro_element_inclus);
     LANCER(test_capture_macro_element_inclus_repli_msg);
     LANCER(test_capture_macro_destinataires_plafond);
