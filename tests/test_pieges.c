@@ -592,10 +592,14 @@ static int lire_attendu(const char *nom, Attendu *at)
             ligne[lg++] = (char)d[i++];
         }
         i++;
+        if (r != 0) {
+            printf("    %s : ligne trop longue\n", fichier);
+            break;
+        }
         while (lg > 0 && (ligne[lg - 1] == '\r' || ligne[lg - 1] == ' '))
             lg--;
         ligne[lg] = '\0';
-        if (r != 0 || lg == 0 || ligne[0] == '#')
+        if (lg == 0 || ligne[0] == '#')
             continue;
         char *sep = strstr(ligne, ": ");
         if (sep == NULL) {
