@@ -143,12 +143,13 @@ static void test_cli_analyser_saut_de_ligne(void)
     free(d);
 }
 
-/* Importe les fixtures dans un dossier de données neuf ; renvoie ce dossier (à libérer). */
+/* Importe les fixtures dans un dossier de données neuf ; renvoie ce dossier (à libérer). Règles
+ * seules (--sans-ia) : la sortie ne dépend pas d'un llama-server lancé sur la machine. */
 static char *importer_fixtures(Resultat *r)
 {
     char *d = mt_dossier_temp("cli");
-    const char *argv[] = { "supmail", "--donnees", d, "importer", "tests/fixtures" };
-    *r = lancer(5, argv);
+    const char *argv[] = { "supmail", "--donnees", d, "importer", "--sans-ia", "tests/fixtures" };
+    *r = lancer(6, argv);
     return d;
 }
 
@@ -281,8 +282,8 @@ static void test_cli_securite(void)
     ecrire_courriel(source, "c.eml", ENTETES_CLI("Couleurs\x1b[2J\x1b]0;titre\x07 fin", "c"),
                     "Texte \x1b[31mrouge\x1b[0m et \xC2\x9B" "1m gras.", NULL, 0);
     char *d = mt_dossier_temp("cli_securite");
-    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", source };
-    Resultat r = lancer(5, argv_imp);
+    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", "--sans-ia", source };
+    Resultat r = lancer(6, argv_imp);
     VERIFIER_EGAL_ENTIER(r.code, 0);
     VERIFIER(strstr(r.sortie, "2 enregistr\xC3\xA9(s), 0 doublon(s), 1 en quarantaine") != NULL);
     liberer(&r);
@@ -680,8 +681,8 @@ static void test_cli_lister_afficher_classement(void)
         free(src);
     }
     char *d = mt_dossier_temp("cli_classement");
-    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", source };
-    Resultat r = lancer(5, argv_imp);
+    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", "--sans-ia", source };
+    Resultat r = lancer(6, argv_imp);
     VERIFIER_EGAL_ENTIER(r.code, 0);
     liberer(&r);
 
