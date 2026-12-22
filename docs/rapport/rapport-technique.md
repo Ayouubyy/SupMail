@@ -275,8 +275,10 @@ bibliothèque ni CDN, intégrés au programme) :
   en deux clics, Ignorer), Quarantaine (raison de chaque alerte en français, aucun bouton de
   libération), règles proposées (F16) ;
 - Tous les e-mails : 50 par page, filtres par statut et catégorie, détail de chaque e-mail ;
-- Calendrier : mois et semaine, une couleur et un nom par type, fiche d'un événement (date, lieu,
-  priorité, provenance, lien vers l'e-mail), modification, suppression en deux temps, export `.ics` ;
+- Calendrier : mois et semaine (grille horaire de 07:00 à 20:00, journées entières en haut,
+  événements qui se chevauchent côte à côte), une couleur et un nom par type, fiche d'un événement
+  (date, lieu, priorité, provenance, lien vers l'e-mail), modification, suppression en deux temps,
+  export `.ics` ;
 - Réglages : dossier de dépôt, modèle `.gguf`, IA oui ou non, cinq seuils de sécurité bornés (le
   minimum n'est jamais zéro : la page ne peut pas couper une protection), règles de classement,
   journal des alertes.
@@ -430,8 +432,6 @@ Capture et fonctionnement :
 - `evaluer` lit chaque fichier comme une copie importée : un fichier de la macro perd ses en-têtes
   `X-SupMail-*` (date de réception, expéditeur sans adresse SMTP) et peut aller en quarantaine
   pour en-têtes manquants. À écarter du jeu réel ou à compter à part.
-- La vue semaine du calendrier montre sept colonnes d'événements dans l'ordre des heures, sans
-  grille horaire.
 - L'interface en terminal (ncurses), repli prévu du §10, n'existe pas.
 - `make test-linux` (ASan, UBSan, Valgrind) passe sur toute la suite de tests ; `supmail.exe` lui-même (importer, surveiller avec le tableau de bord et un faux
   serveur d'IA) n'a pas encore tourné sous Valgrind sur tout le jeu.

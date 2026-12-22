@@ -1089,6 +1089,140 @@ test("calendrier : semaine, puis précédente, suivante, aujourd'hui et retour a
   verifierAdresses(p);
 });
 
+/* ---- Semaine en grille horaire ---- */
+
+async function ouvrirSemaine(reglages) {
+  const p = await ouvrirCalendrier(reglages);
+  parId(p, "cal-semaine").click();
+  await attendre();
+  return p;
+}
+
+function aClasses(e, ...cs) {
+  return !!e && cs.every((c) => e.classList.contains(c));
+}
+
+/* Ancêtre le plus proche (ou e lui-même) qui porte la classe c. */
+function ancetre(e, c) {
+  for (let x = e; x && x.nodeType === 1; x = x.parentNode) if (x.classList.contains(c)) return x;
+  return null;
+}
+
+/* Placement d'un événement dans la grille : rangées du groupe dans la journée (« gl-9 gh-8 » :
+ * début au quart d'heure 9, soit 09:00, sur 8 quarts) et rangées de l'événement dans son groupe. */
+function placement(p, cleEvt) {
+  const b = exigerCle(p, cleEvt);
+  const groupe = b.parentNode;
+  assert.ok(aClasses(groupe, "cal-groupe"), cleEvt + " : dans un groupe");
+  assert.ok(aClasses(groupe.parentNode, "cal-plage"), cleEvt + " : dans la plage horaire");
+  const rangees = (e) => (e.getAttribute("class") || "").split(/\s+/).filter((c) => /^g[lh]-/.test(c)).join(" ");
+  return { groupe, dans: rangees(groupe), evt: rangees(b) };
+}
+
+function evt(id, titre, debut, fin, champs) {
+  return Object.assign({ id, email_id: null, titre, debut, fin, journee: false, lieu: null, type: "autre",
+    priorite: "basse", source: "ics", annule: false, retenu: false }, champs || {});
+}
+
+test("calendrier : semaine en grille horaire, 07:00 à 20:00, journée entière en haut", async () => {
+  const p = await ouvrirSemaine();
+  const heures = p.doc.trouver((n) => aClasses(n, "cal-heures"));
+  assert.ok(heures, "colonne des heures");
+  assert.equal(heures.getAttribute("aria-hidden"), "true", "les heures sont dans chaque bouton");
+  const libelles = heures.children.map((h) => h.textContent);
+  assert.deepEqual(libelles, ["07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00",
+    "16:00", "17:00", "18:00", "19:00"]);
+  assert.ok(aClasses(heures.children[2], "gl-9", "gh-4"), "09:00 sur la rangée de 09:00");
+  /* Examen du vendredi, 09:00 – 11:00 : début et durée. */
+  const examen = placement(p, "c-12-2026-12-04");
+  assert.equal(examen.dans, "gl-9 gh-8");
+  assert.equal(examen.evt, "gl-1 gh-8");
+  assert.ok(exigerCle(p, "j-2026-12-04").contains(examen.groupe), "dans la colonne du vendredi");
+  assert.ok(aClasses(exigerCle(p, "c-12-2026-12-04"), "evt", "evt-examen"), "couleur du type");
+  assert.equal(placement(p, "c-16-2026-12-03").dans, "gl-29 gh-4", "retenu : 14:00 – 15:00");
+  /* Journée entière : dans le bandeau du haut de chaque jour couvert, jamais dans la plage horaire. */
+  for (const c of ["c-17-2026-11-30", "c-17-2026-12-01"]) {
+    const b = exigerCle(p, c);
+    assert.ok(ancetre(b, "cal-journee"), c + " : bandeau journée entière");
+    assert.equal(ancetre(b, "cal-plage"), null, c);
+    assert.match(b.textContent, /Toute la journée/);
+  }
+  /* Chaque jour : titre, puis bandeau, puis plage horaire (ordre de lecture et de tabulation). */
+  assert.equal(exigerCle(p, "j-2026-12-03").getAttribute("aria-current"), "date");
+  const samedi = exigerCle(p, "j-2026-12-05");
+  assert.ok(samedi.children.some((n) => aClasses(n, "cal-plage")), "grille horaire même un jour sans événement");
+  assert.match(samedi.textContent, /Rien de prévu/);
+  /* Retour au mois : plus de grille horaire. */
+  parId(p, "cal-mois").click();
+  await attendre();
+  assert.equal(p.doc.trouver((n) => aClasses(n, "cal-heures")), null);
+  verifierAdresses(p);
+});
+
+test("calendrier : semaine, événements qui se chevauchent côte à côte, ordre des heures au clavier", async () => {
+  const p = await ouvrirSemaine({ preparer: (api) => {
+    api.evenements = [
+      evt(41, "Cours A", "2026-12-02T08:00:00+01:00", "2026-12-02T10:00:00+01:00"),
+      evt(42, "Réunion B", "2026-12-02T09:00:00+01:00", "2026-12-02T09:30:00+01:00", { type: "atelier" }),
+      evt(43, "TP C", "2026-12-02T09:30:00+01:00", "2026-12-02T11:00:00+01:00", { type: "devoir" }),
+      evt(44, "Club D", "2026-12-02T13:00:00+01:00", "2026-12-02T14:00:00+01:00"),
+      evt(45, "Tôt", "2026-12-02T06:00:00+01:00", "2026-12-02T06:30:00+01:00"),
+      evt(46, "Tard", "2026-12-02T21:00:00+01:00", null),
+      evt(47, "Court", "2026-12-02T15:00:00+01:00", "2026-12-02T15:05:00+01:00"),
+      evt(48, "Nuit", "2026-12-05T18:00:00+01:00", "2026-12-06T09:00:00+01:00", { type: "examen" }),
+      evt(49, "Portes ouvertes", "2026-12-02T00:00:00+01:00", null, { journee: true }),
+      evt(50, "Sans fin", "2026-12-03T16:00:00+01:00", null),
+    ];
+  } });
+  const a = placement(p, "c-41-2026-12-02"), b = placement(p, "c-42-2026-12-02"), c = placement(p, "c-43-2026-12-02");
+  assert.ok(a.groupe === b.groupe && b.groupe === c.groupe, "A, B et C se chevauchent : un seul groupe");
+  assert.equal(a.dans, "gl-5 gh-12", "groupe de 08:00 à 11:00");
+  assert.deepEqual([a.evt, b.evt, c.evt], ["gl-1 gh-8", "gl-5 gh-2", "gl-7 gh-6"]);
+  assert.deepEqual(a.groupe.children.map((n) => n.getAttribute("data-cle")),
+    ["c-41-2026-12-02", "c-42-2026-12-02", "c-43-2026-12-02"], "par heure de début");
+  const d = placement(p, "c-44-2026-12-02");
+  assert.ok(d.groupe !== a.groupe, "D ne chevauche rien : son propre groupe, toute la largeur");
+  assert.equal(d.dans, "gl-25 gh-4");
+  assert.equal(placement(p, "c-45-2026-12-02").dans, "gl-1 gh-2", "avant 07:00 : en haut de la grille");
+  assert.equal(placement(p, "c-46-2026-12-02").dans, "gl-51 gh-2", "après 20:00 : en bas de la grille");
+  assert.match(exigerCle(p, "c-46-2026-12-02").textContent, /21:00/, "avec sa vraie heure");
+  assert.equal(placement(p, "c-47-2026-12-02").dans, "gl-33 gh-2", "5 minutes : au moins une demi-heure");
+  assert.equal(placement(p, "c-50-2026-12-03").dans, "gl-37 gh-4", "sans fin : une heure");
+  assert.equal(placement(p, "c-48-2026-12-05").dans, "gl-45 gh-8", "samedi 18:00 jusqu'au bas");
+  assert.equal(placement(p, "c-48-2026-12-06").dans, "gl-1 gh-8", "dimanche jusqu'à 09:00");
+  /* Ordre du document = ordre de tabulation et de lecture : journée entière, puis par heure. */
+  const ordre = p.doc.tous((n) => n.tagName === "BUTTON" && exigerCle(p, "j-2026-12-02").contains(n))
+    .map((n) => n.getAttribute("data-cle").split("-")[1]);
+  assert.deepEqual(ordre, ["49", "45", "41", "42", "43", "44", "47", "46"]);
+  /* Au clavier : la fiche s'ouvre, et le focus revient sur l'événement de la grille. */
+  const reunion = exigerCle(p, "c-42-2026-12-02");
+  reunion.focus();
+  await ouvrirFiche(p, "c-42-2026-12-02");
+  assert.equal(parId(p, "cal-fiche-titre").textContent, "Réunion B");
+  exigerCle(p, "f-fermer").click();
+  exigerFocus(p, exigerCle(p, "c-42-2026-12-02"), "retour à l'événement de la grille");
+});
+
+test("calendrier : semaine, 300 événements au même moment et dates hostiles, sans erreur", async () => {
+  const p = await ouvrirSemaine({ preparer: (api) => {
+    api.evenements = [];
+    for (let i = 0; i < 300; i++) {
+      api.evenements.push(evt(100 + i, "Réunion " + i, "2026-12-02T10:00:00+01:00", "2026-12-02T11:00:00+01:00"));
+    }
+    api.evenements.push(evt(400, "Fin avant le début", "2026-12-04T12:00:00+01:00", "2026-12-04T11:00:00+01:00"),
+      evt(401, "Fin illisible", "2026-12-04T17:00:00+01:00", "demain"),
+      evt(402, "Jusqu'en 2030", "2026-12-05T19:00:00+01:00", "2030-01-01T00:00:00+01:00"));
+  } });
+  const g = placement(p, "c-100-2026-12-02").groupe;
+  assert.equal(g.children.length, 300, "un seul groupe, 300 boutons côte à côte");
+  assert.ok(g.children.every((b) => aClasses(b, "gl-1", "gh-4")));
+  assert.equal(placement(p, "c-400-2026-12-04").dans, "gl-21 gh-4", "fin avant le début : une heure");
+  assert.equal(placement(p, "c-401-2026-12-04").dans, "gl-41 gh-4", "fin illisible : une heure");
+  assert.equal(placement(p, "c-402-2026-12-05").dans, "gl-49 gh-4");
+  assert.equal(placement(p, "c-402-2026-12-06").dans, "gl-1 gh-52", "le lendemain : toute la grille");
+  verifierAdresses(p);
+});
+
 test("calendrier : chargement occupé, réponse périmée ignorée", async () => {
   const p = ouvrir({ hash: "#calendrier", preparer: (api) => { api.retenir = true; } });
   await attendre();
