@@ -174,15 +174,18 @@ static int statut_valide(int statut)
 /*
  * Écrit une réponse complète (en-têtes de sécurité compris) dans le tampon d'envoi.
  * autorise : valeur de l'en-tête Allow (405), ou NULL. fermer : ajoute « Connection: close ».
+ * fichier : nom proposé au téléchargement (Content-Disposition), déjà vérifié, ou NULL.
  * Marque la réponse comme terminée pour http_cb (pfn_data = NULL).
  */
-static void repondre(struct mg_connection *c, int statut, const char *type, const char *corps,
-                     size_t n, const char *autorise, int fermer)
+static void repondre_fichier(struct mg_connection *c, int statut, const char *type, const char *fichier,
+                             const char *corps, size_t n, const char *autorise, int fermer)
 {
     Chaine r;
     chaine_init(&r);
     chaine_printf(&r, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n",
                   statut, raison(statut), type, n);
+    if (fichier != NULL)
+        chaine_printf(&r, "Content-Disposition: attachment; filename=\"%s\"\r\n", fichier);
     chaine_ajouter_texte(&r, ENTETES_SECURITE);
     if (autorise != NULL)
         chaine_printf(&r, "Allow: %s\r\n", autorise);
@@ -194,6 +197,44 @@ static void repondre(struct mg_connection *c, int statut, const char *type, cons
         c->is_closing = 1;
     chaine_liberer(&r);
     c->pfn_data = NULL;
+}
+
+static void repondre(struct mg_connection *c, int statut, const char *type, const char *corps,
+                     size_t n, const char *autorise, int fermer)
+{
+    repondre_fichier(c, statut, type, NULL, corps, n, autorise, fermer);
+}
+
+/* Content-Type choisi par le gestionnaire : 1 à 128 caractères ASCII imprimables. */
+static int type_valide(const char *t)
+{
+    size_t n = 0;
+    for (; t[n] != '\0'; n++)
+        if ((unsigned char)t[n] < 0x20 || (unsigned char)t[n] > 0x7E || n >= 128)
+            return 0;
+    return n > 0;
+}
+
+/* Nom de fichier proposé : 1 à SERVEUR_MAX_NOM_FICHIER caractères parmi A-Z a-z 0-9 . _ - */
+static int nom_fichier_valide(const char *f)
+{
+    size_t n = 0;
+    for (; f[n] != '\0'; n++) {
+        char o = f[n];
+        int permis = (o >= 'a' && o <= 'z') || (o >= 'A' && o <= 'Z') || (o >= '0' && o <= '9')
+                  || o == '.' || o == '_' || o == '-';
+        if (!permis || n >= SERVEUR_MAX_NOM_FICHIER)
+            return 0;
+    }
+    return n > 0;
+}
+
+/* En-têtes demandés par le gestionnaire : un nom de fichier exige un type. */
+static int entetes_valides(const EntetesReponse *e)
+{
+    if (e->type == NULL)
+        return e->fichier == NULL;
+    return type_valide(e->type) && (e->fichier == NULL || nom_fichier_valide(e->fichier));
 }
 
 /* Répond une erreur puis ferme : plus rien n'est lu ni analysé sur cette connexion. */
@@ -340,11 +381,13 @@ static void servir_api(ServeurWeb *s, struct mg_connection *c, const struct mg_h
     chaine_ajouter(&corps, hm->body.buf, hm->body.len);   /* copie terminée par NUL */
     int statut = 200;
     int code = SM_ERR_MEMOIRE;
+    EntetesReponse entetes = { NULL, NULL };
     if (!corps.echec)
         code = s->gestionnaire(s->contexte, str_vaut(hm->method, "POST") ? "POST" : "GET", cible,
-                               corps.donnees, hm->body.len, &reponse, &statut);
-    if (code == SM_OK && !reponse.echec && statut_valide(statut)) {
-        repondre(c, statut, TYPE_JSON, reponse.donnees, reponse.taille, NULL, 0);
+                               corps.donnees, hm->body.len, &reponse, &statut, &entetes);
+    if (code == SM_OK && !reponse.echec && statut_valide(statut) && entetes_valides(&entetes)) {
+        repondre_fichier(c, statut, entetes.type != NULL ? entetes.type : TYPE_JSON, entetes.fichier,
+                         reponse.donnees, reponse.taille, NULL, 0);
     } else {
         const char *texte = texte_erreur(500);
         repondre(c, 500, TYPE_TEXTE, texte, strlen(texte), NULL, 0);

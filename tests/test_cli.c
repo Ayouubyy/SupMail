@@ -823,8 +823,10 @@ static void test_cli_port_invalide(void)
 }
 
 static int gestionnaire_vide(void *contexte, const char *methode, const char *chemin, const char *corps,
-                             size_t n, Chaine *reponse_json, int *statut_http)
+                             size_t n, Chaine *reponse_json, int *statut_http,
+                             EntetesReponse *entetes)
 {
+    (void)entetes;
     (void)contexte;
     (void)methode;
     (void)chemin;

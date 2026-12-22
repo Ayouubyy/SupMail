@@ -41,10 +41,11 @@ void api_date_iso(int64_t utc, char sortie[26])
 /* ---- Écriture du JSON (cJSON) : une allocation ratée lève q->echec, qui donne un 500 ---- */
 
 typedef struct {
-    ContexteApi *ctx;
-    Arene       *a;
-    int64_t      maintenant;
-    int          echec;
+    ContexteApi    *ctx;
+    Arene          *a;
+    int64_t         maintenant;
+    int             echec;
+    EntetesReponse *entetes;   /* pour une réponse qui n'est pas du JSON (calendrier .ics) */
 } Requete;
 
 static void j_verifier(Requete *q, const void *p)
@@ -702,14 +703,15 @@ static int traiter(Requete *q, const char *methode, const char *chemin, const ch
 }
 
 int api_gerer(void *contexte, const char *methode, const char *chemin, const char *corps, size_t n,
-              Chaine *reponse_json, int *statut_http)
+              Chaine *reponse_json, int *statut_http, EntetesReponse *entetes)
 {
     ContexteApi *ctx = contexte;
     if (ctx == NULL || ctx->stockage == NULL || methode == NULL || chemin == NULL || reponse_json == NULL
-        || statut_http == NULL || (corps == NULL && n > 0))
+        || statut_http == NULL || entetes == NULL || (corps == NULL && n > 0))
         return SM_ERR_ARGUMENT;
     Requete q;
     q.ctx = ctx;
+    q.entetes = entetes;
     q.maintenant = ctx->maintenant > 0 ? ctx->maintenant : pf_maintenant();
     q.echec = 0;
     q.a = arene_creer(0);

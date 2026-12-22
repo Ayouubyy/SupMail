@@ -119,10 +119,13 @@ typedef struct {
     int         code;       /* valeur renvoyée */
     int         statut;     /* 0 : laisser le statut par défaut */
     const char *reponse;    /* NULL : {"ok":true} */
+    const char *type;       /* en-têtes de réponse demandés (NULL : JSON) */
+    const char *fichier;
 } FauxGestionnaire;
 
 static int faux_gestionnaire(void *contexte, const char *methode, const char *chemin,
-                             const char *corps, size_t n, Chaine *reponse_json, int *statut_http)
+                             const char *corps, size_t n, Chaine *reponse_json, int *statut_http,
+                             EntetesReponse *entetes)
 {
     FauxGestionnaire *f = contexte;
     f->appels++;
@@ -132,6 +135,8 @@ static int faux_gestionnaire(void *contexte, const char *methode, const char *ch
     f->n = n;
     if (f->statut != 0)
         *statut_http = f->statut;
+    entetes->type = f->type;
+    entetes->fichier = f->fichier;
     chaine_ajouter_texte(reponse_json, f->reponse != NULL ? f->reponse : "{\"ok\":true}");
     return f->code;
 }
@@ -526,6 +531,72 @@ static void test_serveur_statut_du_gestionnaire(void)
         return;
     echanger_texte(s, requete(get, s), &e);
     VERIFIER_EGAL_ENTIER(e.statut, 404);
+    liberer(&e);
+    serveur_arreter(s);
+}
+
+/* Téléchargement (10.2-ics) : le gestionnaire choisit le type et le nom du fichier ; les en-têtes
+ * de sécurité restent ; un type ou un nom qui pourrait injecter un en-tête donne 500. */
+static void test_serveur_telechargement(void)
+{
+    FauxGestionnaire f = { 0 };
+    ServeurWeb *s = demarrer(&f);
+    if (s == NULL)
+        return;
+    const char *get = "GET /api/calendrier.ics HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-SupMail-Jeton: %s\r\n\r\n";
+    Echange e;
+    f.reponse = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+    f.type = "text/calendar; charset=utf-8";
+    f.fichier = "supmail.ics";
+    echanger_texte(s, requete(get, s), &e);
+    VERIFIER_EGAL_ENTIER(e.statut, 200);
+    VERIFIER(entete_vaut(&e, "Content-Type", "text/calendar; charset=utf-8"));
+    VERIFIER(entete_vaut(&e, "Content-Disposition", "attachment; filename=\"supmail.ics\""));
+    VERIFIER(entete_vaut(&e, "Content-Security-Policy", CSP_ATTENDUE));
+    VERIFIER(entete_vaut(&e, "X-Content-Type-Options", "nosniff"));
+    VERIFIER(entete_vaut(&e, "Cache-Control", "no-store"));
+    VERIFIER_EGAL_TEXTE(e.corps.donnees, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
+    liberer(&e);
+
+    /* Type seul : pas de Content-Disposition. Sans rien : JSON, comme avant. */
+    f.fichier = NULL;
+    echanger_texte(s, requete(get, s), &e);
+    VERIFIER_EGAL_ENTIER(e.statut, 200);
+    VERIFIER(entete_vaut(&e, "Content-Type", "text/calendar; charset=utf-8"));
+    VERIFIER(strstr(e.tete, "Content-Disposition") == NULL);
+    liberer(&e);
+    f.type = NULL;
+    f.reponse = NULL;
+    echanger_texte(s, requete(get, s), &e);
+    VERIFIER(entete_vaut(&e, "Content-Type", "application/json; charset=utf-8"));
+    liberer(&e);
+
+    /* Valeurs refusées : 500 générique, sans le corps. */
+    const char *types[] = { "text/html\r\nSet-Cookie: x=1", "", "text/\x7F", "t\xC3\xA9xt/plain" };
+    const char *fichiers[] = { "a\"b.ics", "a\r\nb", "../x.ics", "", "a b.ics", "x\\y.ics",
+                               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ics" };
+    f.reponse = "secret";
+    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++) {
+        f.type = types[i];
+        f.fichier = NULL;
+        echanger_texte(s, requete(get, s), &e);
+        VERIFIER_EGAL_ENTIER(e.statut, 500);
+        VERIFIER(strstr(e.corps.donnees != NULL ? e.corps.donnees : "", "secret") == NULL);
+        liberer(&e);
+    }
+    for (size_t i = 0; i < sizeof fichiers / sizeof fichiers[0]; i++) {
+        f.type = "text/calendar";
+        f.fichier = fichiers[i];
+        echanger_texte(s, requete(get, s), &e);
+        VERIFIER_EGAL_ENTIER(e.statut, 500);
+        VERIFIER(strstr(e.tete, "Set-Cookie") == NULL);
+        liberer(&e);
+    }
+    /* Un nom sans type : refusé aussi (un fichier JSON ne se télécharge pas). */
+    f.type = NULL;
+    f.fichier = "supmail.ics";
+    echanger_texte(s, requete(get, s), &e);
+    VERIFIER_EGAL_ENTIER(e.statut, 500);
     liberer(&e);
     serveur_arreter(s);
 }
@@ -1113,6 +1184,7 @@ void suite_serveur(void)
     LANCER(test_serveur_origine_refusee);
     LANCER(test_serveur_get_api);
     LANCER(test_serveur_statut_du_gestionnaire);
+    LANCER(test_serveur_telechargement);
     LANCER(test_serveur_requetes_hostiles);
     LANCER(test_serveur_limites_exactes);
     LANCER(test_serveur_corps_tronque);

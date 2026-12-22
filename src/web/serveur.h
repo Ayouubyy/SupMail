@@ -47,6 +47,21 @@
 typedef struct ServeurWeb ServeurWeb;
 
 /*
+ * En-têtes d'une réponse qui n'est pas du JSON (téléchargement), remplis par le gestionnaire
+ * (tous deux NULL au départ ; les textes doivent survivre à l'appel : constantes).
+ *   type     Content-Type (NULL : JSON) : 1 à 128 caractères ASCII imprimables ;
+ *   fichier  nom proposé, envoyé en « Content-Disposition: attachment; filename="…" » (NULL :
+ *            aucun) : 1 à SERVEUR_MAX_NOM_FICHIER caractères parmi A-Z a-z 0-9 . _ - ; seulement
+ *            avec un type.
+ * Une valeur hors de ces règles donne une réponse 500 générique (pas d'en-tête injecté).
+ */
+#define SERVEUR_MAX_NOM_FICHIER 64
+typedef struct {
+    const char *type;
+    const char *fichier;
+} EntetesReponse;
+
+/*
  * Traite une requête /api/ déjà vérifiée.
  *   methode  "GET" ou "POST" ;
  *   chemin   cible reçue, avec l'éventuelle chaîne de requête et sans décodage %XX
@@ -55,10 +70,12 @@ typedef struct ServeurWeb ServeurWeb;
  * Le gestionnaire écrit du JSON dans reponse_json et peut changer *statut_http (200 au départ ;
  * entre 200 et 599, sauf 204, 205 et 304 qui n'ont pas de corps). Il renvoie SM_OK ; tout
  * autre code, un statut refusé ou un échec d'allocation dans reponse_json donnent une réponse
- * 500 générique, sans son contenu. Il ne doit pas appeler serveur_arreter.
+ * 500 générique, sans son contenu. Pour répondre autre chose que du JSON, il remplit entetes (le
+ * corps est alors écrit tel quel dans reponse_json). Il ne doit pas appeler serveur_arreter.
  */
 typedef int (*GestionnaireApi)(void *contexte, const char *methode, const char *chemin,
-                               const char *corps, size_t n, Chaine *reponse_json, int *statut_http);
+                               const char *corps, size_t n, Chaine *reponse_json, int *statut_http,
+                               EntetesReponse *entetes);
 
 /* Démarre le serveur sur http://127.0.0.1:<port>. port : 1 à 65535 sauf 80, ou 0 pour un port
  * libre choisi par le système (tests). Le port 80 est refusé (SM_ERR_ARGUMENT) : le navigateur

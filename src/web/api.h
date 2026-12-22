@@ -53,6 +53,7 @@
 
 #include "storage/stockage.h"
 #include "util/chaine.h"
+#include "web/serveur.h"
 
 #define API_MAX_CORPS        4096          /* octets */
 #define API_PAR_PAGE         50
@@ -71,7 +72,7 @@ void api_contexte_defaut(ContexteApi *c, Stockage *s);
 /* GestionnaireApi (serveur.h) ; contexte est un ContexteApi. SM_OK, ou SM_ERR_ARGUMENT si un
  * argument est NULL (le serveur répond alors 500). */
 int api_gerer(void *contexte, const char *methode, const char *chemin, const char *corps, size_t n,
-              Chaine *reponse_json, int *statut_http);
+              Chaine *reponse_json, int *statut_http, EntetesReponse *entetes);
 
 /* "2026-12-03T09:00:00+01:00" (heure de Tunis) pour utc en secondes. */
 void api_date_iso(int64_t utc, char sortie[26]);

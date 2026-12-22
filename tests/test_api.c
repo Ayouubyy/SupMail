@@ -48,9 +48,10 @@ static void banc_fermer(BancApi *b)
 }
 
 typedef struct {
-    int    statut;
-    char  *texte;
-    cJSON *json;
+    int            statut;
+    char          *texte;
+    cJSON         *json;      /* NULL pour une réponse qui n'est pas du JSON (entetes.type) */
+    EntetesReponse entetes;
 } Reponse;
 
 /* Appelle l'API avec un corps de n octets (suivi d'un NUL, comme le serveur le garantit). */
@@ -60,19 +61,20 @@ static Reponse appeler_n(BancApi *b, const char *methode, const char *chemin, co
     Chaine c;
     chaine_init(&c);
     r.statut = 200;
+    r.entetes.type = r.entetes.fichier = NULL;
     char *copie = malloc(n + 1);
     if (n > 0)
         memcpy(copie, corps, n);
     copie[n] = '\0';
-    VERIFIER_EGAL_ENTIER(api_gerer(&b->ctx, methode, chemin, copie, n, &c, &r.statut), SM_OK);
+    VERIFIER_EGAL_ENTIER(api_gerer(&b->ctx, methode, chemin, copie, n, &c, &r.statut, &r.entetes), SM_OK);
     free(copie);
     r.texte = malloc(c.taille + 1);
     if (c.taille > 0)
         memcpy(r.texte, c.donnees, c.taille);
     r.texte[c.taille] = '\0';
     chaine_liberer(&c);
-    r.json = cJSON_Parse(r.texte);
-    VERIFIER(r.json != NULL);
+    r.json = r.entetes.type == NULL ? cJSON_Parse(r.texte) : NULL;
+    VERIFIER(r.json != NULL || r.entetes.type != NULL);
     return r;
 }
 
@@ -854,11 +856,13 @@ static void test_api_erreurs(void)
     Chaine ch;
     chaine_init(&ch);
     int statut = 200;
-    VERIFIER_EGAL_ENTIER(api_gerer(NULL, "GET", "/api/tableau", "", 0, &ch, &statut), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, NULL, "/api/tableau", "", 0, &ch, &statut), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, "GET", NULL, "", 0, &ch, &statut), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, "GET", "/api/tableau", "", 0, NULL, &statut), SM_ERR_ARGUMENT);
-    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, "GET", "/api/tableau", "", 0, &ch, NULL), SM_ERR_ARGUMENT);
+    EntetesReponse en = { NULL, NULL };
+    VERIFIER_EGAL_ENTIER(api_gerer(NULL, "GET", "/api/tableau", "", 0, &ch, &statut, &en), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, NULL, "/api/tableau", "", 0, &ch, &statut, &en), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, "GET", NULL, "", 0, &ch, &statut, &en), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, "GET", "/api/tableau", "", 0, NULL, &statut, &en), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, "GET", "/api/tableau", "", 0, &ch, NULL, &en), SM_ERR_ARGUMENT);
+    VERIFIER_EGAL_ENTIER(api_gerer(&b.ctx, "GET", "/api/tableau", "", 0, &ch, &statut, NULL), SM_ERR_ARGUMENT);
     chaine_liberer(&ch);
     banc_fermer(&b);
 }
