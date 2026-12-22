@@ -729,7 +729,12 @@ static void test_cli_lister_afficher_classement(void)
     VERIFIER(strstr(r.sortie, "\xC3\x89tiquettes : ") != NULL);
     VERIFIER(strstr(r.sortie, "Justification : ") != NULL);
     /* La date du texte, trouvée par l'agent c (extracteur à règles sans IA). */
-    VERIFIER(strstr(r.sortie, "\xC3\x89v\xC3\xA9nements :\n  - 2027-01-04 08:30  ") != NULL);
+    /* 4 janvier 2027 à 8h30 à Tunis, affiché dans le fuseau de la machine comme le reste de la CLI. */
+    char debut_exa[17], attendu_exa[64];
+    temps_local_court(temps_jours_depuis_epoque(2027, 1, 4) * 86400 + 8 * 3600 + 30 * 60 - TEMPS_DECALAGE_TUNIS,
+                      debut_exa);
+    snprintf(attendu_exa, sizeof attendu_exa, "\xC3\x89v\xC3\xA9nements :\n  - %s  ", debut_exa);
+    VERIFIER(strstr(r.sortie, attendu_exa) != NULL);
     VERIFIER(strstr(r.sortie, "(examen, priorit\xC3\xA9 ") != NULL);
     liberer(&r);
 
