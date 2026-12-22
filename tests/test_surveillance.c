@@ -191,7 +191,7 @@ static void test_passe_depot_regle(void)
 }
 
 /* Revue p5-serveur : un dossier_depot qui est le dossier de données, ou traites/, quarantaine/,
- * journal/ ou l'un de leurs sous-dossiers, est refusé (sinon chaque copie gardée serait relue,
+ * journal/, tmp/ (copies de travail de la macro) ou l'un de leurs sous-dossiers, est refusé (sinon chaque copie gardée serait relue,
  * prise pour un doublon et supprimée) ; aucun fichier de traites/ n'est touché, rien n'est créé. */
 static void test_depot_dossier_supmail_refuse(void)
 {
@@ -199,7 +199,7 @@ static void test_depot_dossier_supmail_refuse(void)
     banc_ouvrir(&b, "depot_supmail_refuse");
     char *traites = pf_joindre(b.dossier, "traites");
     deposer_frais(traites, "01-texte-simple.eml", "a.eml");
-    static const char *const INTERDITS[] = { "", ".", "traites", "quarantaine", "journal", "traites/sous",
+    static const char *const INTERDITS[] = { "", ".", "traites", "quarantaine", "journal", "tmp", "traites/sous",
                                              "journal/a/b", "depot/../traites",
 #if defined(_WIN32)
                                              "TRAITES", "Quarantaine\\x",   /* casse ignorée par Windows */

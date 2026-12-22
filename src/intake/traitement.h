@@ -70,8 +70,9 @@ void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stoc
  * mémoire manque. */
 char *intake_chemin_depot(const ContexteIntake *ctx);
 
-/* SM_ERR_ARGUMENT si depot est le dossier de données, ou traites/, quarantaine/, journal/ ou un de
- * leurs sous-dossiers : chaque copie gardée y serait relue, prise pour un doublon et supprimée.
+/* SM_ERR_ARGUMENT si depot est le dossier de données, ou traites/, quarantaine/, journal/, tmp/ ou un de
+ * leurs sous-dossiers : chaque copie gardée y serait relue, prise pour un doublon et supprimée (dans
+ * tmp/, une copie de travail de la macro Outlook, emportée pendant qu'elle l'écrit).
  * Comparé par le système de fichiers (casse de Windows, liens, « .. ») grâce à un témoin .tmp posé
  * un instant dans chacun de ces dossiers ; depot n'a pas besoin d'exister et n'est pas créé.
  * SM_OK si permis ; SM_ERR_ES (un témoin n'a pas pu être écrit), SM_ERR_MEMOIRE. */
@@ -83,7 +84,7 @@ int intake_depot_hors_supmail(const char *dossier_donnees, const char *depot);
  * mis en quarantaine serait réessayé sans fin). SM_OK, SM_ERR_ARGUMENT, SM_ERR_ES, SM_ERR_MEMOIRE. */
 int intake_verifier_depot(const char *dossier_donnees, const char *depot);
 
-/* Crée depot/, quarantaine/, traites/ et journal/ dans le dossier de données. */
+/* Crée depot/, quarantaine/, traites/, journal/ et tmp/ dans le dossier de données. */
 int intake_preparer_dossiers(const char *dossier_donnees);
 
 typedef enum { RES_ENREGISTRE, RES_DOUBLON, RES_QUARANTAINE, RES_REESSAYER } ResultatTraitement;
