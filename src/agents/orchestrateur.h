@@ -27,8 +27,10 @@
  *      expéditeur. Puis l'agent c (crochet `evenements`) : les dates écrites dans le texte, sauf
  *      celles qu'un .ics de l'e-mail invite ou annule (même début, ou même jour si l'une est sans
  *      heure) et celles d'une phrase qui annonce une annulation sans nouvelle date (titre avec
- *      « annul », sans « report », « repouss », « remplac », « décal » ni « rattrap »). Un
- *      e-mail en quarantaine n'ajoute et n'annule AUCUN événement (ses .ics ne sont pas lus, le
+ *      « annul », sans « report », « repouss », « remplac », « décal » ni « rattrap »). L'ancienne
+ *      date d'un report écrit dans le texte (« L'examen du 16 décembre est reporté au 18 »,
+ *      dates_texte.h) est enregistrée annulée (EnregistrementEvenement.annule), la nouvelle
+ *      active. Un e-mail en quarantaine n'ajoute et n'annule AUCUN événement (ses .ics ne sont pas lus, le
  *      crochet n'est pas appelé). Les événements d'un e-mail SUSPECT, classé SUSPECT ou signalé par une alerte au
  *      moins moyenne de l'intake (doublon au contenu différent) sont RETENUS
  *      (evenements_retenus = 1, stockage.h) : gardés inactifs (annule = 1, retenu = 1), hors de

@@ -70,6 +70,20 @@ static void test_dates_formes(void)
     verifier_date("  Thu, 19 Nov 2026 07:35:00 -0530  ", 1795093500);
 }
 
+/* PH1-date-sans-fuseau : une date sans fuseau est lue à l'heure de Tunis (+0100), d'où écrivent
+ * les systèmes de SUP'COM, et non en UTC. */
+static void test_dates_sans_fuseau(void)
+{
+    verifier_date("Thu, 19 Nov 2026 14:05:00", 1795093500);
+    verifier_date("19 Nov 2026 14:05", 1795093500);
+    verifier_date("Thu, 19 Nov 2026 14:05:00 (heure locale)", 1795093500);
+    /* L'empreinte cherche aussi l'ancienne lecture (UTC) de ces dates-là seulement. */
+    VERIFIER(date_rfc5322_sans_fuseau("Thu, 19 Nov 2026 14:05:00 (heure locale)"));
+    VERIFIER(!date_rfc5322_sans_fuseau("Thu, 19 Nov 2026 13:05:00 -0000"));
+    VERIFIER(!date_rfc5322_sans_fuseau("Thu, 19 Nov 2026 14:05:00 +0100"));
+    VERIFIER(!date_rfc5322_sans_fuseau("Thu, 31 Nov 2026 14:05:00"));
+}
+
 static void test_dates_invalides(void)
 {
     int64_t utc = 0;
@@ -103,5 +117,6 @@ void suite_adresses_dates(void)
     LANCER(test_adresse_formes);
     LANCER(test_adresse_plusieurs_et_invalide);
     LANCER(test_dates_formes);
+    LANCER(test_dates_sans_fuseau);
     LANCER(test_dates_invalides);
 }

@@ -41,6 +41,8 @@ typedef struct {
     int           sequence;   /* SEQUENCE du .ics (0 sinon) */
     int           exception;  /* 1 : une occurrence d'une série (RECURRENCE-ID du .ics) */
     int64_t       occurrence; /* si exception : instant de l'occurrence visée, secondes UTC */
+    int           annule;     /* 1 : enregistré annulé, jamais retenu ni rendu actif (ancienne
+                                 date d'un report écrit dans le texte) */
 } EnregistrementEvenement;
 
 /* Annulation portée par un e-mail (METHOD:CANCEL, STATUS:CANCELLED…). */
@@ -204,6 +206,8 @@ int stockage_empreinte_contenu(Stockage *s, const char *message_id, const char *
  *     retenue n'est jamais « plus récente » pour une mise à jour ; une vraie mise à jour ou
  *     annulation du même expéditeur qui la vise la rend définitivement inactive (retenu = 0).
  *     stockage_corriger_categorie et stockage_confirmer les rendent actifs.
+ *   - Un événement avec annule = 1 (ancienne date d'un report) est enregistré annulé, jamais
+ *     retenu : aucune correction ne le rend actif.
  *   - Statut et catégorie : ceux de e, tels quels (l'orchestrateur les décide).
  * SM_ERR_DOUBLON si (message_id, empreinte) existe déjà ; SM_ERR_ARGUMENT (catégorie, type,
  * priorité ou source invalide) ; SM_ERR_BD sinon. En cas d'échec, rien n'est écrit.

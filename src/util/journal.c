@@ -16,7 +16,15 @@ int journal_ouvrir(const char *chemin_fichier)
     if (chemin_fichier == NULL)
         return SM_OK;
     fichier = pf_fopen(chemin_fichier, "ab");
-    return fichier ? SM_OK : SM_ERR_ES;
+    if (fichier == NULL)
+        return SM_ERR_ES;
+    /* Fichier neuf : BOM UTF-8, sans quoi le Bloc-notes et PowerShell 5.1 liraient les lignes
+     * accentuées dans la page de code ANSI. */
+    if (fseek(fichier, 0, SEEK_END) == 0 && ftell(fichier) == 0) {
+        fwrite("\xEF\xBB\xBF", 1, 3, fichier);
+        fflush(fichier);
+    }
+    return SM_OK;
 }
 
 void journal_fermer(void)

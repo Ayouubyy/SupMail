@@ -161,7 +161,8 @@ static int contient(const char *s, const char *mot)
 /* Titre (la phrase de la date) qui annonce une annulation sans nouvelle date (« L'examen du 16
  * décembre est annulé ») : ce n'est pas un rendez-vous. Avec « reporté », « décalé »,
  * « remplacé », « rattrapage »…, toutes les dates de la phrase restent : mieux vaut l'ancienne en
- * trop que la nouvelle perdue. */
+ * trop que la nouvelle perdue. L'ancienne date d'un report que dates_texte reconnaît arrive déjà
+ * marquée (annule) et sera enregistrée annulée. */
 static int annonce_annulation(const char *titre)
 {
     static const char *const NOUVELLE_DATE[] = { "report", "repouss", "remplac", "decal",
@@ -356,6 +357,7 @@ static int borner_evenement_texte(EnregistrementEvenement *ev)
     ev->exception = 0;
     ev->occurrence = 0;
     ev->journee = ev->journee ? 1 : 0;
+    ev->annule = ev->annule ? 1 : 0;
     if (ev->debut < INSTANT_MIN || ev->debut > INSTANT_MAX)
         return 0;
     if (ev->fin <= ev->debut || ev->fin > INSTANT_MAX)

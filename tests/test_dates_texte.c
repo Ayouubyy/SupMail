@@ -411,6 +411,178 @@ static void test_dates_texte_plage_jours(void)
     }
 }
 
+/* Le texte donne l'ancienne date d'un report puis la nouvelle : l'ancienne est marquée, la
+   nouvelle reste. */
+static void report(int ligne, const char *texte, int64_t ancienne, int64_t nouvelle)
+{
+    DateTexte d[NB_MAX];
+    size_t nb = extraire(ligne, texte, NOV25, d, NB_MAX);
+    mt_egal_entier((long long)nb, 2, texte, "nombre de dates", __FILE__, ligne);
+    if (nb != 2)
+        return;
+    mt_egal_entier(d[0].debut, ancienne, texte, "ancienne date", __FILE__, ligne);
+    mt_egal_entier(d[0].reportee, 1, texte, "ancienne reportee", __FILE__, ligne);
+    mt_egal_entier(d[1].debut, nouvelle, texte, "nouvelle date", __FILE__, ligne);
+    mt_egal_entier(d[1].reportee, 0, texte, "nouvelle reportee", __FILE__, ligne);
+}
+#define REPORT(...) report(__LINE__, __VA_ARGS__)
+
+/* Aucune date du texte n'est marquée reportée ; nb dates attendues. */
+static void sans_report(int ligne, const char *texte, size_t attendu)
+{
+    DateTexte d[NB_MAX];
+    size_t nb = extraire(ligne, texte, NOV25, d, NB_MAX);
+    mt_egal_entier((long long)nb, (long long)attendu, texte, "nombre de dates", __FILE__, ligne);
+    for (size_t i = 0; i < nb; i++)
+        mt_egal_entier(d[i].reportee, 0, texte, "reportee", __FILE__, ligne);
+}
+#define SANS_REPORT(...) sans_report(__LINE__, __VA_ARGS__)
+
+/* Phase 4 : « L'examen du 16 décembre est reporté au 18 » gardait les deux dates actives (et
+   perdait le 18, sans mois). */
+static void test_dates_texte_reports(void)
+{
+    REPORT("L'examen du 16 décembre est reporté au 18.", minuit(2026, 12, 16), minuit(2026, 12, 18));
+    REPORT("Le DS prévu le 16/12 est reporté au 18/12 à 10h.", minuit(2026, 12, 16),
+           tunis(2026, 12, 18, 10, 0));
+    REPORT("L'examen est reporté du 16 au 18 décembre.", minuit(2026, 12, 16), minuit(2026, 12, 18));
+    REPORT("Le TP du lundi 14 décembre est repoussé au jeudi 17 décembre.", minuit(2026, 12, 14),
+           minuit(2026, 12, 17));
+    REPORT("La réunion du 16 décembre est décalée au 18 décembre à 14h, salle B12.",
+           minuit(2026, 12, 16), tunis(2026, 12, 18, 14, 0));
+    REPORT("L'examen du 21 décembre est annulé et reporté au 23 décembre à 9h.", minuit(2026, 12, 21),
+           tunis(2026, 12, 23, 9, 0));
+    REPORT("Le DS du 16 decembre est reporte au 18 decembre.", minuit(2026, 12, 16),
+           minuit(2026, 12, 18));
+    REPORT("L'examen du 16 décembre est reporté au vendredi 18 à 10h.", minuit(2026, 12, 16),
+           tunis(2026, 12, 18, 10, 0));
+    REPORT("Le DS du 16 décembre à 9h a été reporté, à cause de la grève, au 18 décembre à 9h.",
+           tunis(2026, 12, 16, 9, 0), tunis(2026, 12, 18, 9, 0));
+    REPORT("L'examen du 16 décembre est reporté au 16 décembre à 14h.", minuit(2026, 12, 16),
+           tunis(2026, 12, 16, 14, 0));
+    REPORT("Les cours du 14 au 16 décembre sont reportés au 21 décembre.", minuit(2026, 12, 14),
+           minuit(2026, 12, 21));
+    /* Jour seul : le mois de l'ancienne date, ou le suivant (report), ou le précédent (avancé). */
+    REPORT("Le DS du 30 décembre est reporté au 4.", minuit(2026, 12, 30), minuit(2027, 1, 4));
+    REPORT("L'examen du 18 décembre est avancé au 16.", minuit(2026, 12, 18), minuit(2026, 12, 16));
+    REPORT("Le DS du 2 janvier est avancé au 30.", minuit(2027, 1, 2), minuit(2026, 12, 30));
+
+    /* « au lieu du » : la nouvelle date d'abord. */
+    DateTexte d[NB_MAX];
+    size_t nb = extraire(__LINE__, "Le DS aura lieu le 18 décembre au lieu du 16 décembre.", NOV25, d,
+                         NB_MAX);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    if (nb == 2) {
+        VERIFIER_EGAL_ENTIER(d[0].debut, minuit(2026, 12, 18));
+        VERIFIER_EGAL_ENTIER(d[0].reportee, 0);
+        VERIFIER_EGAL_ENTIER(d[1].debut, minuit(2026, 12, 16));
+        VERIFIER_EGAL_ENTIER(d[1].reportee, 1);
+    }
+
+    /* Le titre perd « au 18 » comme les autres dates. */
+    nb = extraire(__LINE__, "L'examen du 16 décembre est reporté au 18.", NOV25, d, NB_MAX);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    for (size_t i = 0; i < nb; i++)
+        VERIFIER_EGAL_TEXTE(d[i].titre, "L'examen est reporté");
+    nb = extraire(__LINE__, "L'examen est reporté du 16 au 18 décembre.", NOV25, d, NB_MAX);
+    VERIFIER_EGAL_ENTIER(nb, 2);
+    for (size_t i = 0; i < nb; i++) {
+        VERIFIER_EGAL_TEXTE(d[i].titre, "L'examen est reporté");
+        VERIFIER_EGAL_ENTIER(d[i].fin, 0);
+    }
+
+    /* La même date, plus loin, pour un autre rendez-vous : une autre entrée, active. */
+    nb = extraire(__LINE__, "Le DS du 16 décembre est reporté au 18 décembre. Le TP du 16 décembre "
+                            "est maintenu.", NOV25, d, NB_MAX);
+    VERIFIER_EGAL_ENTIER(nb, 3);
+    if (nb == 3) {
+        VERIFIER_EGAL_ENTIER(d[0].reportee, 1);
+        VERIFIER_EGAL_ENTIER(d[1].reportee, 0);
+        VERIFIER_EGAL_ENTIER(d[2].debut, minuit(2026, 12, 16));
+        VERIFIER_EGAL_ENTIER(d[2].reportee, 0);
+        VERIFIER_EGAL_TEXTE(d[2].titre, "Le TP est maintenu");
+    }
+
+    /* Sans nouvelle date, l'ancienne reste : mieux vaut une date en trop qu'une perdue. */
+    SANS_REPORT("Le DS est reporté au 18 décembre.", 1);
+    SANS_REPORT("Le DS du 16 décembre est reporté à une date ultérieure.", 1);
+    SANS_REPORT("Le DS du 30 novembre est reporté au 31.", 1);
+    /* Report dans une autre phrase ; jour seul sans date dans la phrase. */
+    SANS_REPORT("Le DS du 16 décembre est maintenu. Le TP est reporté au 18 décembre.", 2);
+    SANS_REPORT("Le DS du 16 décembre est maintenu. Le TP est reporté au 18.", 1);
+    /* Ni report ni « au N » d'un report. */
+    SANS_REPORT("L'équipe se déplace le 16 décembre et revient le 18 décembre.", 2);
+    SANS_REPORT("Venez en avance le 16 décembre pour le DS du 18 décembre.", 2);
+    SANS_REPORT("Le DS du 16 décembre et le TP du 18 décembre.", 2);
+    SANS_REPORT("Les cours du 16 décembre au 18 décembre sont maintenus.", 1);
+    SANS_REPORT("Le DS du 16 décembre est reporté au 2e semestre.", 1);
+    REPORT("Le DS du 28 décembre est reporté au 1er.", minuit(2026, 12, 28), minuit(2027, 1, 1));
+
+    /* Répétée sans fin : au plus max dates, une ancienne et une nouvelle par phrase. */
+    static char longue[200 * 48];
+    size_t lg = 0;
+    for (int i = 0; i < 200; i++)
+        lg += (size_t)snprintf(longue + lg, sizeof longue - lg, "Le DS du %d décembre est reporté au %d. ",
+                               1 + i % 10, 15 + i % 10);
+    nb = extraire(__LINE__, longue, NOV25, d, NB_MAX);
+    VERIFIER_EGAL_ENTIER(nb, NB_MAX);
+    for (size_t i = 0; i + 1 < nb; i += 2)
+        VERIFIER(d[i].reportee == 1 && d[i + 1].reportee == 0);
+}
+
+/* Le texte donne une seule plage [debut, fin), non reportée. */
+static void une_plage(int ligne, const char *texte, int64_t debut, int64_t fin)
+{
+    DateTexte d[NB_MAX];
+    size_t nb = extraire(ligne, texte, NOV25, d, NB_MAX);
+    mt_egal_entier((long long)nb, 1, texte, "nombre de dates", __FILE__, ligne);
+    if (nb != 1)
+        return;
+    mt_egal_entier(d[0].debut, debut, texte, "debut", __FILE__, ligne);
+    mt_egal_entier(d[0].fin, fin, texte, "fin", __FILE__, ligne);
+    mt_egal_entier(d[0].reportee, 0, texte, "reportee", __FILE__, ligne);
+}
+#define UNE_PLAGE(...) une_plage(__LINE__, __VA_ARGS__)
+
+/* Revue p7-coeur : un mot de report nié, d'une autre proposition ou adjectif ne fait pas d'une date
+   active une ancienne date (annulée, invisible dans « À faire »). */
+static void test_dates_texte_reports_douteux(void)
+{
+    SANS_REPORT("Contrairement à ce qui a été annoncé, l'examen du 16 décembre n'est pas reporté au "
+                "18 décembre.", 2);
+    SANS_REPORT("L'examen du 16 décembre ne sera pas reporté malgré la grève du 15 décembre.", 2);
+    SANS_REPORT("L'examen du 16 décembre n'est pas reporté au 18.", 1);
+    SANS_REPORT("La remise des rapports est fixée au 14 décembre, sans report possible, et les "
+                "soutenances auront lieu le 18 décembre.", 2);
+    SANS_REPORT("Le DS du 16 décembre est maintenu, mais le TP est reporté au 18 décembre.", 2);
+    SANS_REPORT("Le DS du 16 décembre est maintenu et le TP est reporté au 18 décembre.", 2);
+    SANS_REPORT("Séance du 14 décembre pour le groupe avancé, séance du 16 décembre pour les "
+                "débutants.", 2);
+    SANS_REPORT("La séance du 14 décembre est pour le groupe avancé, celle du 16 décembre pour les "
+                "débutants.", 2);
+
+    /* « avancé », « décalés » adjectifs devant « du X au Y » : la plage reste entière. */
+    UNE_PLAGE("Formation Python niveau avancé du 14 au 18 décembre en salle B12.", minuit(2026, 12, 14),
+              minuit(2026, 12, 19));
+    UNE_PLAGE("Semaine des examens avancée du 4 au 8 janvier, salle B12.", minuit(2027, 1, 4),
+              minuit(2027, 1, 9));
+    UNE_PLAGE("Bibliothèque : horaires décalés du 14 au 18 décembre.", minuit(2026, 12, 14),
+              minuit(2026, 12, 19));
+    UNE_PLAGE("L'examen n'est pas reporté du 16 au 18 décembre.", minuit(2026, 12, 16),
+              minuit(2026, 12, 19));
+    /* « avancé du 14 au 18 » irait à rebours : jamais un report. */
+    UNE_PLAGE("Le stage est avancé du 14 au 18 décembre.", minuit(2026, 12, 14), minuit(2026, 12, 19));
+
+    /* Les reports écrits comme un verbe ou un nom restent vus. */
+    REPORT("DS du 16 décembre reporté au 18 décembre.", minuit(2026, 12, 16), minuit(2026, 12, 18));
+    REPORT("Report du 16 au 18 décembre pour le DS.", minuit(2026, 12, 16), minuit(2026, 12, 18));
+    REPORT("La séance est décalée du 14 au 16 décembre.", minuit(2026, 12, 14), minuit(2026, 12, 16));
+    REPORT("Le DS du 16 décembre, prévu en amphi A, est reporté au 18 décembre.", minuit(2026, 12, 16),
+           minuit(2026, 12, 18));
+    REPORT("Le DS du 16 décembre sera de nouveau reporté au 18 décembre.", minuit(2026, 12, 16),
+           minuit(2026, 12, 18));
+}
+
 static void test_dates_texte_plusieurs(void)
 {
     const char *t = "DS le 3 décembre à 9h en amphi A. TP le 4 décembre à 14h, salle B12.\n"
@@ -850,6 +1022,8 @@ void suite_dates_texte(void)
     LANCER(test_dates_texte_lieux);
     LANCER(test_dates_texte_titres);
     LANCER(test_dates_texte_plage_jours);
+    LANCER(test_dates_texte_reports);
+    LANCER(test_dates_texte_reports_douteux);
     LANCER(test_dates_texte_plusieurs);
     LANCER(test_dates_texte_citations);
     LANCER(test_dates_texte_faux_positifs);

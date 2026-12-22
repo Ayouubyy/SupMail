@@ -122,6 +122,7 @@ static void depuis_regle(const DateTexte *d, const char *titre_objet, const char
     ev->journee = d->journee != 0;
     ev->type = evenement_type(ev->titre, objet);
     ev->par_regles = 1;
+    ev->reportee = d->reportee != 0;
 }
 
 /* Le résultat des règles seul (sans la part de l'IA). */

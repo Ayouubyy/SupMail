@@ -385,7 +385,8 @@ static void test_traitement_doublon_non_supprimable(void)
 }
 
 /* Revue : supmail.log doit rester lisible dans PowerShell 5.1 et cmd, qui ne lisent pas l'UTF-8
- * sans BOM : les lignes du journal sont en ASCII (« -> » et non « → »). */
+ * sans BOM : les lignes de l'intake sont en ASCII (« -> » et non « → »), après le BOM UTF-8 du
+ * fichier neuf (journal.h), le seul octet non ASCII permis. */
 static void test_traitement_journal_ascii(void)
 {
     Banc b;
@@ -403,8 +404,9 @@ static void test_traitement_journal_ascii(void)
     unsigned char *o = NULL;
     size_t n = 0;
     VERIFIER_EGAL_ENTIER(pf_lire_fichier(log, 1 << 20, &o, &n), SM_OK);
+    VERIFIER(n >= 3 && memcmp(o, "\xEF\xBB\xBF", 3) == 0);
     size_t non_ascii = 0;
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 3; i < n; i++)
         non_ascii += o[i] >= 0x80;
     VERIFIER_EGAL_ENTIER(non_ascii, 0);
     VERIFIER(o != NULL && strstr((const char *)o, " a.eml -> enregistre\n") != NULL);
@@ -901,6 +903,92 @@ static void test_traitement_doublon_sans_empreinte_contenu(void)
     banc_fermer(&b);
 }
 
+/* PH1-empreinte-champs-bruts : une base d'avant l'empreinte v2 garde ses lignes sous la clé v1 ;
+ * le même e-mail redéposé y est encore reconnu comme doublon (pas de seconde ligne). */
+static void test_traitement_doublon_empreinte_v1(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_doublon_v1");
+    Chaine c;
+    chaine_init(&c);
+    VERIFIER_EGAL_ENTIER(mt_courriel(&c, ENTETES_FACTURE("v1"), "Facture.", NULL, NULL, 0), 0);
+    Email *e = NULL;
+    VERIFIER_EGAL_ENTIER(mime_analyser((const unsigned char *)c.donnees, c.taille, &e), SM_OK);
+    char empreinte[65] = "";
+    if (e != NULL)
+        VERIFIER_EGAL_ENTIER(empreinte_calculer_v1(e, empreinte), SM_OK);
+    EnregistrementEmail r;
+    memset(&r, 0, sizeof r);
+    r.message_id = "v1@supcom.tn";
+    r.empreinte = empreinte;
+    r.expediteur = "scolarite@supcom.tn";
+    r.statut = "recu";
+    VERIFIER_EGAL_ENTIER(stockage_enregistrer(b.stockage, &r, NULL, 0, NULL), SM_OK);
+    email_liberer(e);
+    chaine_liberer(&c);
+
+    deposer_entetes(&b, "a.eml", ENTETES_FACTURE("v1"), "Facture.", NULL, 0);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_DOUBLON);
+    VERIFIER(!present(&b, "depot", "a.eml"));
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    lignes(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 1);
+    arene_liberer(a);
+
+    /* Un autre e-mail (autre Message-ID) n'est pas pris pour un doublon de la ligne v1. */
+    deposer_entetes(&b, "b.eml", ENTETES_FACTURE("v1bis"), "Facture.", NULL, 0);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_ENREGISTRE);
+    banc_fermer(&b);
+}
+
+/* Revue p7-coeur : une Date sans fuseau se lisait en UTC avant PH1-date-sans-fuseau, d'où une clé
+ * v2 décalée de 3600 s. Une ligne enregistrée sous cette ancienne clé reconnaît encore le même
+ * e-mail redéposé (une seule ligne) ; avec un fuseau écrit, l'ancienne clé n'est pas cherchée. */
+static void test_traitement_doublon_date_sans_fuseau(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "tr_doublon_sans_fuseau");
+    const char *sans = "From: a@b.tn\r\nTo: e@supcom.tn\r\nSubject: S\r\n"
+                       "Date: Thu, 19 Nov 2026 14:05:00\r\nMessage-ID: <z@x>\r\n";
+    const char *avec = "From: a@b.tn\r\nTo: e@supcom.tn\r\nSubject: S\r\n"
+                       "Date: Thu, 19 Nov 2026 13:05:00 +0000\r\nMessage-ID: <y@x>\r\n";
+    for (int i = 0; i < 2; i++) {
+        Chaine c;
+        chaine_init(&c);
+        VERIFIER_EGAL_ENTIER(mt_courriel(&c, i == 0 ? sans : avec, "Bonjour.", NULL, NULL, 0), 0);
+        Email *e = NULL;
+        VERIFIER_EGAL_ENTIER(mime_analyser((const unsigned char *)c.donnees, c.taille, &e), SM_OK);
+        char ancienne[65] = "", contenu[65] = "";
+        if (e != NULL) {
+            e->date_envoi += 3600;   /* lecture d'avant : 14:05 UTC */
+            VERIFIER_EGAL_ENTIER(empreinte_calculer(e, ancienne), SM_OK);
+            VERIFIER_EGAL_ENTIER(empreinte_contenu(e, contenu), SM_OK);
+        }
+        EnregistrementEmail r;
+        memset(&r, 0, sizeof r);
+        r.message_id = i == 0 ? "z@x" : "y@x";
+        r.empreinte = ancienne;
+        r.empreinte_contenu = contenu;
+        r.expediteur = "a@b.tn";
+        r.statut = "recu";
+        VERIFIER_EGAL_ENTIER(stockage_enregistrer(b.stockage, &r, NULL, 0, NULL), SM_OK);
+        email_liberer(e);
+        chaine_liberer(&c);
+    }
+
+    deposer_entetes(&b, "a.eml", sans, "Bonjour.", NULL, 0);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "a.eml"), RES_DOUBLON);
+    deposer_entetes(&b, "b.eml", avec, "Bonjour.", NULL, 0);
+    VERIFIER_EGAL_ENTIER(intake_traiter_fichier(&b.ctx, "b.eml"), RES_ENREGISTRE);
+    Arene *a = arene_creer(0);
+    size_t nb = 0;
+    lignes(&b, a, &nb);
+    VERIFIER_EGAL_ENTIER(nb, 3);
+    arene_liberer(a);
+    banc_fermer(&b);
+}
+
 /* Les règles actives de la base classent l'e-mail, et leur usage est compté (F12). */
 static void test_traitement_regles_de_la_base(void)
 {
@@ -926,6 +1014,8 @@ void suite_traitement(void)
     LANCER(test_traitement_doublon_contenu_different);
     LANCER(test_traitement_doublon_reunion_differente);
     LANCER(test_traitement_doublon_sans_empreinte_contenu);
+    LANCER(test_traitement_doublon_empreinte_v1);
+    LANCER(test_traitement_doublon_date_sans_fuseau);
     LANCER(test_traitement_regles_de_la_base);
     LANCER(test_traitement_journal_ascii);
     LANCER(test_traitement_sans_message_id_distincts);

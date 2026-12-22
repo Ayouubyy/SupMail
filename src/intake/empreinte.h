@@ -18,9 +18,11 @@
  *
  * La v2 (revue de la phase 1) ne dépend plus du pliage des en-têtes Date et Subject ni de
  * l'écriture de la date : la macro et un export Outlook Web du même e-mail donnent la même
- * empreinte. Les lignes déjà enregistrées gardent leur empreinte v1 et ne sont pas recalculées
- * (base d'essai en phase 1) : un e-mail enregistré avant la v2 puis recapturé peut donner une
- * seconde ligne, jamais une perte.
+ * empreinte. Les lignes déjà enregistrées gardent leur empreinte v1 (elle ne se recalcule pas
+ * sans le fichier d'origine) : l'intake cherche aussi la clé v1 quand la v2 est inconnue
+ * (traitement.h), si bien qu'une base d'avant la v2 reconnaît encore ses doublons. De même, les
+ * lignes v2 d'une Date sans fuseau, lue en UTC avant PH1-date-sans-fuseau, sont cherchées sous
+ * leur ancienne clé (empreinte_calculer_utc).
  *
  * La clé unique d'un e-mail est le couple (message_id, empreinte).
  */
@@ -34,6 +36,17 @@
 
 /* Empreinte canonique (64 caractères hexadécimaux). SM_OK ou SM_ERR_MEMOIRE. */
 int empreinte_calculer(const Email *e, char hex[65]);
+
+/* Empreinte v1, celle des lignes enregistrées avant la v2 : comme la v2, avec la ligne
+ * "supmail-empreinte-v1", l'en-tête Date brut (pliage compris), l'objet décodé tel quel et toutes
+ * les pièces jointes (invitation.ics comprise). SM_OK ou SM_ERR_MEMOIRE. */
+int empreinte_calculer_v1(const Email *e, char hex[65]);
+
+/* Empreinte v2 des lignes enregistrées quand une Date sans fuseau se lisait en UTC (avant
+ * PH1-date-sans-fuseau, qui la lit à l'heure de Tunis) : la v2 avec la date d'envoi + 3600 s.
+ * SM_ERR_INTROUVABLE si la Date écrit un fuseau ou ne se lit pas (la clé n'a pas changé) ;
+ * sinon SM_OK ou SM_ERR_MEMOIRE. */
+int empreinte_calculer_utc(const Email *e, char hex[65]);
 
 /*
  * Empreinte du contenu (64 caractères hexadécimaux), enregistrée avec l'e-mail (schéma v3) : quand
