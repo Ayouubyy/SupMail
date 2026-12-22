@@ -8,7 +8,7 @@ Mis à jour par la phase 6, documents (branche p6-docs : rapport technique, scri
 
 ## functional
 
-done 28 · partial 35 · missing 6
+done 29 · partial 34 · missing 6
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -40,7 +40,7 @@ done 28 · partial 35 · missing 6
 | F3 | P1 | semaines 1–2 fondations | done | S |  |  |
 | PH1-parseur-cas-limites | minor | semaines 1–2 (deferred minor) | partial | S |  | Accept whitespace before ':' (obsolete syntax), treat an unclosed '<' as text, map NUL to U+FFFD, and use size_t or ptrdiff_t offsets. |
 | PH1-message-rfc822 | minor | semaines 1–2 (design call 11) | done | M |  |  |
-| PH1-charsets | minor | semaines 1–2 (design §13) | partial | S |  | Add windows-1256 / iso-8859-6 (Arabic) if the real test corpus needs them. |
+| PH1-charsets | minor | semaines 1–2 (design §13) | done | S |  | Done in 783d124: windows-1256, iso-8859-6, windows-1250, iso-8859-2 and their aliases (tests/test_charset.c). Any other charset still decodes to replacement characters; check on the real set (13-jeu-reel). |
 | F4 | P2 | semaines 1–2 fondations | done | S |  |  |
 | PH1-import-x-supmail | phase1-leftover | semaines 1–2 (deferred minor) | done | S |  |  |
 | PH1-import-date-reception | phase1-leftover | semaines 1–2 | missing | S |  | Fall back to the newest Received: header date, then to Date:. Otherwise the F18 summary and the dashboard 'new since last visit' counts are wrong for imported mail. |
