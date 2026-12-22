@@ -34,8 +34,8 @@ l'orchestrateur reste celui de la v1 (règles seules, sans dates du texte). Le c
 reçoit de quoi refaire la sécurité une fois (`sentinelle_controler`) ; le crochet classer reçoit le
 drapeau « règle très sûre » de l'agent a ; le crochet evenements est appelé aussi pour un e-mail
 SUSPECT (`EntreeAgents.suspect`), qui n'envoie rien à l'IA et dont les dates du texte sont
-retenues comme ses `.ics`. Une date du texte au même début qu'une invitation `.ics` du même
-e-mail n'est pas ajoutée. Ce que rendent les crochets est borné (revue p3-core) : chacun écrit ses alertes
+retenues comme ses `.ics`. Une date du texte au même moment qu'un événement que le `.ics` du même
+e-mail invite ou annule, ou d'une phrase qui annonce une annulation, n'est pas ajoutée. Ce que rendent les crochets est borné (revue p3-core) : chacun écrit ses alertes
 dans une liste vide à part, ajoutée ensuite à celle de l'e-mail, et les gravités déjà là sont
 remises au maximum de l'avant et de l'après (un crochet ne peut ni retirer ni abaisser une
 alerte) ; les événements de l'agent c sont forcés en source `texte`, sans UID ni SEQUENCE, dates
@@ -203,7 +203,7 @@ par démarrage (GET compris), Origin, en-têtes de sécurité, limites HTTP.
 | `tests/test_cli.c` | colonnes de `lister` et `afficher`, ports refusés, port pris, `surveiller` avec et sans tableau de bord, `tableau` à côté d'une surveillance |
 | `tests/test_serveur.c` | `serveur_attendre` (durée, requêtes servies pendant l'attente) |
 | `tests/test_bout_en_bout.c` | fixtures → intake → orchestrateur → base → API, puis le vrai serveur avec le client mongoose |
-| `tests/test_agents_ia.c` | (phase 4) intake → orchestrateur avec les agents → base → API, contre le faux llama-server : réponse invalide, serveur arrêté, injection cachée, « DS … le 3 décembre à 9h, amphi A », cache, accord, règle très sûre, réglages `ia_*`, `--sans-ia`, SUSPECT retenu, `.ics` et texte, sentinelle, coût du branchement sans IA |
+| `tests/test_agents_ia.c` | (phase 4) intake → orchestrateur avec les agents → base → API, contre le faux llama-server : réponse invalide, serveur arrêté, injection cachée, « DS … le 3 décembre à 9h, amphi A », cache, accord, règle très sûre, réglages `ia_*`, `--sans-ia`, SUSPECT retenu, `.ics` et texte, annulations (`.ics` et texte), titres masqués, réception après l'an 9999, sentinelle, coût du branchement sans IA |
 
 Les invitations de `tests/fixtures/invitations/` (voir son README) suivent un examen : convocation
 Outlook, report, annulation d'un autre expéditeur (ignorée), annulation usurpée avec une pièce

@@ -325,7 +325,10 @@ cinq dernières corrections de l'étudiant (changement de catégorie au tableau 
 montrées à l'agent b comme exemples. Un texte de l'IA ne peut nommer que les domaines de confiance
 de la sécurité (`domaines_confiance`, `supcom.tn` par défaut), jamais celui de l'expéditeur. Les
 dates relatives (« demain », « jeudi ») partent de la date d'envoi, sinon de la réception. Une
-date du texte déjà donnée par l'invitation `.ics` jointe n'est pas ajoutée une seconde fois.
+date du texte déjà donnée ou annulée par l'invitation `.ics` jointe n'est pas ajoutée, ni celle
+d'une phrase qui annonce une annulation (« l'examen du 16 décembre est annulé »). Les agents
+lisent le texte masqué (l'extrait enregistré, 1 500 caractères) : les titres des dates du texte ne
+montrent ni adresse ni téléphone.
 
 Cache : chaque réponse acceptée est gardée dans la table `cache_ia`, sous l'empreinte SHA-256 du
 prompt (agent, version du prompt, messages et schéma, délimiteur aléatoire mis à part). Le même
