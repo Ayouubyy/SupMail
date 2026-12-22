@@ -162,7 +162,9 @@ Points à retenir :
 
 ### 4.2 Décisions de revue (R1 à R12)
 
-Ces décisions ont été prises pendant les revues de code ; chacune est appliquée et testée.
+Ces décisions ont été prises pendant les revues de code ; chacune est appliquée et testée. Le
+tableau les résume ; leur texte complet, avec les fichiers qui les appliquent, est dans
+[docs/decisions.md](../decisions.md).
 
 | | Décision | Raison | Coût si elle est fausse |
 |---|---|---|---|
@@ -195,7 +197,7 @@ les 23 pièges sont décrits dans [tests/fixtures/pieges/LISEZMOI.md](../../test
 | **7.4 Expéditeur** (`expediteur.c`, `levenshtein.c`) | SPF, DKIM, DMARC et `compauth` lus dans `Authentication-Results` ; usurpation d'un domaine de confiance (R5) ; domaines sosies par distance de Levenshtein et normalisation (`supc0m.tn`, `supcom-tn.com`) ; nom protégé affiché par une adresse extérieure (R4) | `test_expediteur` (41), pièges 07 (`supc0m.tn`), 19 (`supcom-tn.com`), 20 (« Scolarité SUP'COM » sur Gmail), 21 (DMARC en échec sur `supcom.tn`) |
 | **7.5 Masquage** (`masquage.c`) | téléphones, CIN, numéros d'inscription et adresses e-mail remplacés par `[TEL_1]`, `[CIN_1]`… dans l'extrait enregistré et dans le prompt ; le journal ne contient ni objet, ni corps, ni adresse | `test_masquage` (8, dont l'absence de faux positifs et une entrée hostile) ; l'extrait masqué est vérifié de bout en bout dans `test_agents_ia_evenement_masque` |
 | **7.6 Garde-fou de sortie** (`garde_fou.c`) | la réponse de l'IA doit être un objet JSON strict : champs obligatoires, catégorie et étiquettes de la liste, confiance entre 0 et 1, dates possibles et à moins d'un an, justification de 120 caractères au plus sans lien ni nom de domaine (sauf ceux de l'école), profondeur et taille bornées ; un rejet donne une seule nouvelle tentative (nouveau délimiteur), puis le résultat des règles, « à vérifier », avec une alerte `ia_rejet` | `test_garde_fou` (19, dont des réponses aléatoires), `test_prompt` (19), `test_agents_ia_reponse_invalide` (le cas du §13), troncatures et mutations de réponses dans `test_robustesse_garde_fou` |
-| **7.7 Moindre privilège** | l'IA n'a ni outil, ni fichier, ni réseau ; SupMail lit des copies et n'écrit jamais dans Outlook ; le tableau de bord n'écoute que sur 127.0.0.1, vérifie l'en-tête Host et l'Origin, exige un jeton tiré au démarrage sur toute requête `/api/`, envoie une politique CSP `default-src 'self'`, n'affiche jamais le HTML d'un e-mail ; le client de l'IA refuse toute adresse qui n'est pas de bouclage | `test_serveur` (24, dont `test_serveur_ecoute_locale_seulement`, Host et Origin refusés, requêtes hostiles), `test_api` (24), `test_client_ia_url` (33 adresses refusées), `make test-ui` (91 tests de la page) |
+| **7.7 Moindre privilège** | l'IA n'a ni outil, ni fichier, ni réseau ; SupMail lit des copies et n'écrit jamais dans Outlook ; le tableau de bord n'écoute que sur 127.0.0.1, vérifie l'en-tête Host et l'Origin, exige un jeton tiré au démarrage sur toute requête `/api/`, envoie une politique CSP `default-src 'self'`, n'affiche jamais le HTML d'un e-mail ; le client de l'IA refuse toute adresse qui n'est pas de bouclage | `test_serveur` (24, dont `test_serveur_ecoute_locale_seulement`, Host et Origin refusés, requêtes hostiles), `test_api` (24), `test_client_ia_url` (33 adresses refusées), `make test-ui` (94 tests de la page) |
 
 La **sentinelle** (agent e) vérifie ensuite que les cinq couches ont bien été appliquées ; sinon
 elle relance l'analyse une fois, puis met l'e-mail en quarantaine (`test_sentinelle`, 6 tests).
@@ -275,8 +277,10 @@ bibliothèque ni CDN, intégrés au programme) :
   en deux clics, Ignorer), Quarantaine (raison de chaque alerte en français, aucun bouton de
   libération), règles proposées (F16) ;
 - Tous les e-mails : 50 par page, filtres par statut et catégorie, détail de chaque e-mail ;
-- Calendrier : mois et semaine, une couleur et un nom par type, fiche d'un événement (date, lieu,
-  priorité, provenance, lien vers l'e-mail), modification, suppression en deux temps, export `.ics` ;
+- Calendrier : mois et semaine (grille horaire de 07:00 à 20:00, journées entières en haut,
+  événements qui se chevauchent côte à côte), une couleur et un nom par type, fiche d'un événement
+  (date, lieu, priorité, provenance, lien vers l'e-mail), modification, suppression en deux temps,
+  export `.ics` ;
 - Réglages : dossier de dépôt, modèle `.gguf`, IA oui ou non, cinq seuils de sécurité bornés (le
   minimum n'est jamais zéro : la page ne peut pas couper une protection), règles de classement,
   journal des alertes.
@@ -290,7 +294,7 @@ de large.
 | Commande | Résultat dans cette branche |
 |---|---|
 | `make test` | **727 tests, 0 échec**, 55 suites, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) ; aussi sur un clone neuf : `make` en 1 min 30 s, `make test` en 1 min 16 s |
-| `make test-ui` (Node.js v24.13.1) | **91 tests de l'interface, 0 échec** (`app.js` dans un faux navigateur, face à une fausse API) |
+| `make test-ui` (Node.js v24.13.1) | **94 tests de l'interface, 0 échec** (`app.js` dans un faux navigateur, face à une fausse API) |
 | `make test-linux` | ASan + UBSan puis Valgrind (`--leak-check=full`) sur la même suite, dans un conteneur Debian 12. Résultat après la fusion (22/12/2026) : 727 tests, 0 échec sous ASan + UBSan, puis 727 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed »). |
 
 Fichiers les plus fournis : `test_pieces` 49, `test_stockage` 42, `test_expediteur` 41,
@@ -430,8 +434,6 @@ Capture et fonctionnement :
 - `evaluer` lit chaque fichier comme une copie importée : un fichier de la macro perd ses en-têtes
   `X-SupMail-*` (date de réception, expéditeur sans adresse SMTP) et peut aller en quarantaine
   pour en-têtes manquants. À écarter du jeu réel ou à compter à part.
-- La vue semaine du calendrier montre sept colonnes d'événements dans l'ordre des heures, sans
-  grille horaire.
 - L'interface en terminal (ncurses), repli prévu du §10, n'existe pas.
 - `make test-linux` (ASan, UBSan, Valgrind) passe sur toute la suite de tests ; `supmail.exe` lui-même (importer, surveiller avec le tableau de bord et un faux
   serveur d'IA) n'a pas encore tourné sous Valgrind sur tout le jeu.

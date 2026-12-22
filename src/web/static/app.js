@@ -1836,9 +1836,71 @@
     return table;
   }
 
+  /* Semaine : grille de 07:00 à 20:00 par quarts d'heure, 52 rangées ; les classes gl-N (début à la
+   * rangée N) et gh-N (sur N rangées) de style.css placent heures, groupes et événements. */
+  const GRILLE_DEBUT = 7 * 60, GRILLE_FIN = 20 * 60, QUART = 15;
+  const QUARTS = (GRILLE_FIN - GRILLE_DEBUT) / QUART;
+  const DUREE_SANS_FIN = 60;                         /* minutes, quand la fin manque ou précède le début */
+
+  function rangeesCss(a, b) {
+    return "gl-" + (a + 1) + " gh-" + (b - a);
+  }
+
+  /* Quarts [a, b) d'un événement à l'heure le jour n : coupé à 07:00 et à 20:00 (hors de la plage, il
+   * va au bord ; son heure reste écrite dans le bouton), deux quarts au moins pour rester lisible. */
+  function rangees(evt, n) {
+    const d = lireDate(evt.debut), f = lireDate(evt.fin);
+    const fin = f && f.instant > d.instant ? f.instant : d.instant + DUREE_SANS_FIN * 60000;
+    const minuit = n * JOUR_MS - DECALAGE_TUNIS_MS;
+    const quart = (instant, arrondi) =>
+      arrondi((Math.min(Math.max((instant - minuit) / 60000, GRILLE_DEBUT), GRILLE_FIN) - GRILLE_DEBUT) / QUART);
+    const a = Math.min(quart(d.instant, Math.floor), QUARTS - 2);
+    return { evt, a, b: Math.max(quart(fin, Math.ceil), a + 2) };
+  }
+
+  /* Événements à l'heure d'un jour, déjà dans l'ordre des débuts : ceux qui se chevauchent forment un
+   * groupe, où la grille CSS (placement dense) les met côte à côte ; un événement seul garde toute
+   * la largeur. L'ordre du document reste celui des heures (tabulation, lecture d'écran). */
+  function plageHoraire(evts, n) {
+    const plage = el(evts.length ? "ul" : "div", "cal-plage");
+    const groupes = [];
+    for (const evt of evts) {
+      const r = rangees(evt, n), g = groupes[groupes.length - 1];
+      if (g && r.a < g.b) {
+        g.b = Math.max(g.b, r.b);
+        g.evts.push(r);
+      } else {
+        groupes.push({ a: r.a, b: r.b, evts: [r] });
+      }
+    }
+    for (const g of groupes) {
+      const li = el("li", "cal-groupe " + rangeesCss(g.a, g.b));
+      for (const r of g.evts) {
+        const b = puceEvenement(r.evt, n, true);
+        b.className += " " + rangeesCss(r.a - g.a, r.b - g.a);
+        li.appendChild(b);
+      }
+      plage.appendChild(li);
+    }
+    return plage;
+  }
+
+  function colonneHeures() {
+    const c = el("div", "cal-heures");
+    c.setAttribute("aria-hidden", "true");                 /* l'heure est écrite dans chaque bouton */
+    for (let m = GRILLE_DEBUT; m < GRILLE_FIN; m += 60) {
+      c.appendChild(el("span", "cal-heure " + rangeesCss((m - GRILLE_DEBUT) / QUART, (m + 60 - GRILLE_DEBUT) / QUART),
+        deux(m / 60) + ":00"));
+    }
+    return c;
+  }
+
+  /* Chaque jour : titre, bandeau « journée entière », plage horaire ; sous 48rem, style.css en fait
+   * une liste. */
   function grilleSemaine(p, parJour) {
     const auj = maintenant().jour;
     const g = el("div", "cal-semaine");
+    g.appendChild(colonneHeures());
     for (let n = p.debut; n < p.fin; n++) {
       const d = dateDuJour(n), evts = parJour.get(n) || [];
       const s = cle(el("section", "cal-jour" + (n === auj ? " aujourdhui" : "")), "j-" + jourIso(n));
@@ -1847,7 +1909,14 @@
       s.setAttribute("aria-labelledby", titre.id);
       if (n === auj) s.setAttribute("aria-current", "date");
       s.appendChild(titre);
-      s.appendChild(evts.length ? listePuces(evts, n, true) : el("p", "cal-rien", "Rien de prévu"));
+      const journee = evts.filter((e) => e.journee === true);
+      if (journee.length) {
+        const ul = listePuces(journee, n, true);
+        ul.classList.add("cal-journee");
+        s.appendChild(ul);
+      }
+      if (!evts.length) s.appendChild(el("p", "cal-rien", "Rien de prévu"));
+      s.appendChild(plageHoraire(evts.filter((e) => e.journee !== true), n));
       g.appendChild(s);
     }
     return g;

@@ -166,8 +166,13 @@ verdict, alertes, événements détectés, avec les mêmes actions. **Tous les e
 catégorie, le statut, les étiquettes, la confiance et la justification.
 
 **Calendrier.** Les événements détectés, par mois (du lundi au dimanche) ou par semaine, avec
-Précédent, Aujourd'hui et Suivant. Chaque type a sa couleur et son nom écrit en toutes lettres :
-examen en rouge, devoir en orange, atelier en bleu, autre en gris (la légende le rappelle). Un
+Précédent, Aujourd'hui et Suivant. La semaine est une grille horaire de 07:00 à 20:00 : chaque
+événement y tient la hauteur de sa durée (une heure s'il n'a pas de fin ; avant 07:00 ou après
+20:00, il est ramené au bord, sa vraie heure écrite dessus), les journées entières sont dans un
+bandeau en haut, et les événements qui se chevauchent sont côte à côte. Au clavier et au lecteur
+d'écran, chaque jour se lit dans l'ordre des heures. Chaque type a sa couleur et son nom écrit en
+toutes lettres : examen en rouge, devoir en orange, atelier en bleu, autre en gris (la légende le
+rappelle). Un
 événement annulé est barré, en pointillés ; un événement **retenu** (tiré d'un e-mail suspect, en
 attente de vérification) est hachuré. Un clic ouvre sa fiche : date, heures, lieu, priorité,
 provenance (invitation .ics, date lue dans le texte, modifié par vous), lien vers l'e-mail d'origine.
@@ -175,8 +180,8 @@ provenance (invitation .ics, date lue dans le texte, modifié par vous), lien ve
 contrôles du serveur (dates à moins d'un an, fin après le début, 160 caractères au plus) sont faits
 avant l'envoi et une erreur s'affiche à côté du champ concerné. **Supprimer** marche en deux temps,
 comme dans À faire. **Exporter (.ics)** télécharge `supmail.ics`, à importer dans l'agenda du
-téléphone (Google Agenda, Calendrier d'iOS). Sur un petit écran, le mois devient la liste des jours
-qui ont un événement.
+téléphone (Google Agenda, Calendrier d'iOS). Sur un petit écran (moins de 48rem, 768 pixels), le
+mois devient la liste des jours qui ont un événement, et la semaine la liste de ses sept jours.
 
 **Réglages.** Le dossier de dépôt et le modèle d'IA (`.gguf`), en chemins absolus ; l'IA oui ou
 non ; les cinq seuils de sécurité (taille d'un e-mail, taille d'une pièce jointe, nombre de pièces
@@ -533,7 +538,7 @@ dans [docs/rapport/demonstration.md](docs/rapport/demonstration.md).
 | Commande | Résultat |
 |---|---|
 | `make test` | 727 tests, 0 échec, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) |
-| `make test-ui` | 91 tests de l'interface, 0 échec (Node.js v24.13.1) |
+| `make test-ui` | 94 tests de l'interface, 0 échec (Node.js v24.13.1) |
 | `make test-linux` (ASan, UBSan, Valgrind) | 727 tests, 0 échec sous ASan + UBSan, puis 727 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed ») |
 
 Les 23 e-mails piégés du §13 passent par toute la chaîne dans `make test` : chacun a le statut, les
@@ -581,14 +586,17 @@ outils/       embarquer.c : intègre les fichiers de la page au programme
 src/cli/      commandes, évaluation sur un jeu étiqueté et mesures (evaluation.c)
 tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), jeu d'évaluation synthétique
               (evaluation/), conteneur Linux
-docs/         cahier des charges, conception, plans, bibliothèques à valider (bibliotheques.md),
-              rapport technique, démonstration et résultats (rapport/)
+docs/         cahier des charges, conception, plans, décisions de revue R1 à R12 (decisions.md),
+              bibliothèques à valider (bibliotheques.md), rapport technique, démonstration et
+              résultats (rapport/)
 ```
 
 Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md) ;
 phase 3 : [docs/superpowers/specs/2026-12-03-phase3-conception.md](docs/superpowers/specs/2026-12-03-phase3-conception.md) ;
 phase 5 (côté serveur) : [docs/superpowers/specs/2026-12-22-phase5-conception.md](docs/superpowers/specs/2026-12-22-phase5-conception.md) ;
 phase 6 (évaluation et mesures) : [docs/superpowers/specs/2026-12-22-phase6-evaluation.md](docs/superpowers/specs/2026-12-22-phase6-evaluation.md).
+Les décisions prises pendant les revues de code (R1 à R12 : règle, raison, coût si elle est
+fausse), que le code et les tests citent, sont dans [docs/decisions.md](docs/decisions.md).
 
 ## Licence
 

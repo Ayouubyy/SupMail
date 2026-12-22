@@ -1623,23 +1623,44 @@ input[type="checkbox"] {
   color: var(--alerte);
 }
 
-/* Semaine : sept colonnes sur grand écran, une liste de jours sinon. */
+/* Semaine : grille horaire de 07:00 à 20:00, une rangée par quart d'heure. Les heures à gauche, puis
+ * un jour par colonne : titre, bandeau « journée entière », plage horaire ; ces trois rangées
+ * s'alignent d'un jour à l'autre (subgrid). Sous 48rem, une liste de jours (plus bas). */
 .cal-semaine {
+  --quart: 0.75rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 2.75rem repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto auto auto;
+}
+
+.cal-heures {
+  grid-column: 1;
+  grid-row: 3;
+  display: grid;
+  grid-template-rows: repeat(52, var(--quart));
+  border-top: 1px solid var(--bord);
+  color: var(--texte-2);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: right;
+}
+
+.cal-heure {
+  padding: 0.1875rem 0.375rem 0 0;
 }
 
 .cal-semaine > .cal-jour {
+  grid-row: 1 / span 3;
+  display: grid;
+  grid-template-rows: subgrid;
   min-width: 0;
-  padding: 0.625rem 0.75rem 0.75rem;
-}
-
-.cal-semaine > .cal-jour + .cal-jour {
-  border-top: 1px solid var(--bord);
+  border-left: 1px solid var(--bord);
 }
 
 .cal-jour-titre {
-  margin-bottom: 0.375rem;
+  grid-row: 1;
+  padding: 0.5rem 0.375rem 0.375rem;
   font-size: 0.8125rem;
   font-weight: 650;
 }
@@ -1648,9 +1669,13 @@ input[type="checkbox"] {
   color: var(--accent);
 }
 
+.cal-journee {
+  grid-row: 2;
+  padding: 0 0.1875rem 0.25rem;
+}
+
 .cal-semaine .evt {
-  padding: 0.375rem 0.5rem;
-  font-size: 0.8125rem;
+  padding: 0.1875rem 0.3125rem;
 }
 
 .cal-semaine .evt-titre {
@@ -1659,24 +1684,93 @@ input[type="checkbox"] {
 }
 
 .cal-rien {
+  grid-row: 2;
   color: var(--texte-2);
   font-size: 0.8125rem;
 }
 
-@media (min-width: 64rem) {
-  .cal-semaine {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-  }
-
-  .cal-semaine > .cal-jour {
-    min-height: 16rem;
-  }
-
-  .cal-semaine > .cal-jour + .cal-jour {
-    border-top: 0;
-    border-left: 1px solid var(--bord);
-  }
+/* Dans la grille, la plage vide et le bandeau parlent d'eux-mêmes : « Rien de prévu » et « Toute la
+ * journée » restent pour les lecteurs d'écran. */
+.cal-semaine .cal-rien,
+.cal-journee .evt-heure {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
+
+/* Plage horaire : un trait par heure. */
+.cal-plage {
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(52, var(--quart));
+  padding: 0 0.125rem;
+  border-top: 1px solid var(--bord);
+  background: repeating-linear-gradient(to bottom, transparent 0 calc(var(--quart) * 4 - 1px),
+    var(--bord) calc(var(--quart) * 4 - 1px) calc(var(--quart) * 4));
+}
+
+/* Événements qui se chevauchent : chacun sa colonne, attribuée par le placement dense de la grille
+ * (le premier qui commence prend la première colonne libre). */
+.cal-groupe {
+  display: grid;
+  grid-auto-rows: var(--quart);
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: row dense;
+  column-gap: 2px;
+  min-width: 0;
+}
+
+.cal-groupe > .evt {
+  align-content: flex-start;
+  min-height: 0;
+  margin-bottom: 1px;
+  overflow: hidden;
+}
+
+/* Le titre d'abord : c'est lui qui reste visible dans une case courte. */
+.cal-groupe .evt-titre {
+  order: -1;
+}
+
+/* Rangées de la grille horaire : gl-N commence à la rangée N, gh-N en couvre N (app.js). */
+.gl-1 { grid-row-start: 1; } .gl-2 { grid-row-start: 2; } .gl-3 { grid-row-start: 3; }
+.gl-4 { grid-row-start: 4; } .gl-5 { grid-row-start: 5; } .gl-6 { grid-row-start: 6; }
+.gl-7 { grid-row-start: 7; } .gl-8 { grid-row-start: 8; } .gl-9 { grid-row-start: 9; }
+.gl-10 { grid-row-start: 10; } .gl-11 { grid-row-start: 11; } .gl-12 { grid-row-start: 12; }
+.gl-13 { grid-row-start: 13; } .gl-14 { grid-row-start: 14; } .gl-15 { grid-row-start: 15; }
+.gl-16 { grid-row-start: 16; } .gl-17 { grid-row-start: 17; } .gl-18 { grid-row-start: 18; }
+.gl-19 { grid-row-start: 19; } .gl-20 { grid-row-start: 20; } .gl-21 { grid-row-start: 21; }
+.gl-22 { grid-row-start: 22; } .gl-23 { grid-row-start: 23; } .gl-24 { grid-row-start: 24; }
+.gl-25 { grid-row-start: 25; } .gl-26 { grid-row-start: 26; } .gl-27 { grid-row-start: 27; }
+.gl-28 { grid-row-start: 28; } .gl-29 { grid-row-start: 29; } .gl-30 { grid-row-start: 30; }
+.gl-31 { grid-row-start: 31; } .gl-32 { grid-row-start: 32; } .gl-33 { grid-row-start: 33; }
+.gl-34 { grid-row-start: 34; } .gl-35 { grid-row-start: 35; } .gl-36 { grid-row-start: 36; }
+.gl-37 { grid-row-start: 37; } .gl-38 { grid-row-start: 38; } .gl-39 { grid-row-start: 39; }
+.gl-40 { grid-row-start: 40; } .gl-41 { grid-row-start: 41; } .gl-42 { grid-row-start: 42; }
+.gl-43 { grid-row-start: 43; } .gl-44 { grid-row-start: 44; } .gl-45 { grid-row-start: 45; }
+.gl-46 { grid-row-start: 46; } .gl-47 { grid-row-start: 47; } .gl-48 { grid-row-start: 48; }
+.gl-49 { grid-row-start: 49; } .gl-50 { grid-row-start: 50; } .gl-51 { grid-row-start: 51; }
+.gh-2 { grid-row-end: span 2; } .gh-3 { grid-row-end: span 3; } .gh-4 { grid-row-end: span 4; }
+.gh-5 { grid-row-end: span 5; } .gh-6 { grid-row-end: span 6; } .gh-7 { grid-row-end: span 7; }
+.gh-8 { grid-row-end: span 8; } .gh-9 { grid-row-end: span 9; } .gh-10 { grid-row-end: span 10; }
+.gh-11 { grid-row-end: span 11; } .gh-12 { grid-row-end: span 12; } .gh-13 { grid-row-end: span 13; }
+.gh-14 { grid-row-end: span 14; } .gh-15 { grid-row-end: span 15; } .gh-16 { grid-row-end: span 16; }
+.gh-17 { grid-row-end: span 17; } .gh-18 { grid-row-end: span 18; } .gh-19 { grid-row-end: span 19; }
+.gh-20 { grid-row-end: span 20; } .gh-21 { grid-row-end: span 21; } .gh-22 { grid-row-end: span 22; }
+.gh-23 { grid-row-end: span 23; } .gh-24 { grid-row-end: span 24; } .gh-25 { grid-row-end: span 25; }
+.gh-26 { grid-row-end: span 26; } .gh-27 { grid-row-end: span 27; } .gh-28 { grid-row-end: span 28; }
+.gh-29 { grid-row-end: span 29; } .gh-30 { grid-row-end: span 30; } .gh-31 { grid-row-end: span 31; }
+.gh-32 { grid-row-end: span 32; } .gh-33 { grid-row-end: span 33; } .gh-34 { grid-row-end: span 34; }
+.gh-35 { grid-row-end: span 35; } .gh-36 { grid-row-end: span 36; } .gh-37 { grid-row-end: span 37; }
+.gh-38 { grid-row-end: span 38; } .gh-39 { grid-row-end: span 39; } .gh-40 { grid-row-end: span 40; }
+.gh-41 { grid-row-end: span 41; } .gh-42 { grid-row-end: span 42; } .gh-43 { grid-row-end: span 43; }
+.gh-44 { grid-row-end: span 44; } .gh-45 { grid-row-end: span 45; } .gh-46 { grid-row-end: span 46; }
+.gh-47 { grid-row-end: span 47; } .gh-48 { grid-row-end: span 48; } .gh-49 { grid-row-end: span 49; }
+.gh-50 { grid-row-end: span 50; } .gh-51 { grid-row-end: span 51; } .gh-52 { grid-row-end: span 52; }
 
 /* Petit écran : le mois devient la liste des jours qui ont un événement (et aujourd'hui). */
 @media (max-width: 48rem) {
@@ -1734,6 +1828,73 @@ input[type="checkbox"] {
   .cal-mois .evt {
     padding: 0.375rem 0.5rem;
     font-size: 0.8125rem;
+  }
+
+  /* La semaine devient la liste de ses jours, événements dans l'ordre des heures : sans grille, les
+   * classes gl-N et gh-N ne placent plus rien. */
+  .cal-semaine,
+  .cal-semaine > .cal-jour {
+    display: block;
+  }
+
+  .cal-heures {
+    display: none;
+  }
+
+  .cal-semaine > .cal-jour {
+    padding: 0.625rem 0.75rem 0.75rem;
+    border-left: 0;
+  }
+
+  .cal-semaine > .cal-jour + .cal-jour {
+    border-top: 1px solid var(--bord);
+  }
+
+  .cal-jour-titre {
+    margin-bottom: 0.375rem;
+    padding: 0;
+  }
+
+  .cal-journee {
+    margin-bottom: 0.1875rem;
+    padding: 0;
+  }
+
+  .cal-plage,
+  .cal-groupe {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1875rem;
+  }
+
+  .cal-plage {
+    padding: 0;
+    border-top: 0;
+    background: none;
+  }
+
+  .cal-semaine .cal-rien,
+  .cal-journee .evt-heure {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  .cal-semaine .evt {
+    padding: 0.375rem 0.5rem;
+    font-size: 0.8125rem;
+  }
+
+  .cal-groupe > .evt {
+    margin: 0;
+    overflow: visible;
+  }
+
+  .cal-groupe .evt-titre {
+    order: 0;
   }
 }
 
