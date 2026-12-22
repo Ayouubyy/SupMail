@@ -1803,9 +1803,13 @@ static void test_stockage_modifier_evenement(void)
     int64_t id_mail1 = enregistrer_invitation(s, "m1", "Prof@supcom.tn", &v1, 1, NULL, 0);
     VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail1), 1);
     VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail), 0);
+    /* Revue p5-serveur : une annulation (METHOD:CANCEL) d'un tiers ne la touche pas ; celle de
+     * l'organisateur annule aussi l'événement corrigé (un examen annulé ne reste pas au calendrier). */
     const AnnulationEvenement annule[1] = { { "UID-X", 0, 0 } };
-    enregistrer_invitation(s, "m2", "prof@supcom.tn", NULL, 0, annule, 1);
+    enregistrer_invitation(s, "m2t", "farceur@gmail.com", NULL, 0, annule, 1);
     VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail), 0);
+    enregistrer_invitation(s, "m2", "prof@supcom.tn", NULL, 0, annule, 1);
+    VERIFIER_EGAL_ENTIER(annule_de(chemin, id_mail), 1);
 
     /* Sans lieu ni fin, journée entière. */
     m.lieu = "";

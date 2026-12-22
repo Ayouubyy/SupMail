@@ -52,7 +52,7 @@
  *        date seule pour debut : journée entière ; pour fin : ce jour compris), fin après debut,
  *        textes de 160 points de code au plus sans contrôle ni invisible (lieu vide : sans lieu) ;
  *        source devient "utilisateur", priorité recalculée ; une mise à jour de l'invitation
- *        ne remplace plus la correction
+ *        ne remplace plus la correction (une annulation de l'organisateur l'annule toujours)
  *   GET  /api/calendrier.ics        text/calendar, pièce jointe supmail.ics (export_ics.h)
  *   GET  /api/resume?jour=AAAA-MM-JJ  {"jour","total","nouveautes":{11 noms},"echeances":[…]} :
  *        e-mails reçus ce jour-là (Tunis, défaut : aujourd'hui) ; examens et devoirs actifs des

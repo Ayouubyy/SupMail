@@ -402,7 +402,8 @@ int stockage_obtenir_evenement(Stockage *s, int64_t id, Arene *a, FicheEvenement
  * lieu), debut, fin (<= debut : sans fin), journee et priorite de ev remplacent les anciens, et
  * source devient « utilisateur ». uid, type, sequence, exception, occurrence, annule et retenu ne
  * changent pas. Une mise à jour ultérieure de l'invitation (même clé, même expéditeur) ne remplace
- * plus l'événement : elle est enregistrée annulée ; une annulation ne le touche pas non plus.
+ * plus l'événement : elle est enregistrée annulée ; une annulation (METHOD:CANCEL) du même
+ * expéditeur l'annule, elle (un examen annulé ne reste pas au calendrier).
  * SM_ERR_INTROUVABLE ; SM_ERR_ARGUMENT (titre NULL, priorité invalide). */
 int stockage_modifier_evenement(Stockage *s, int64_t id, const EnregistrementEvenement *ev);
 

@@ -656,13 +656,16 @@ static int version_plus_recente(sqlite3 *bd, int64_t id_email, const char *exped
 
 /* Annule les événements « ics » venus d'autres e-mails du même expéditeur : avec toute_serie, tous
  * ceux du UID (la série et ses exceptions) ; sinon ceux de la même clé seulement. Avec
- * sequence_max >= 0, seulement ceux dont la SEQUENCE ne dépasse pas sequence_max. */
+ * sequence_max >= 0 (mise à jour), seulement ceux dont la SEQUENCE ne dépasse pas sequence_max ;
+ * avec sequence_max < 0 (METHOD:CANCEL), aussi ceux que l'étudiant a corrigés (« utilisateur ») :
+ * la correction résiste aux mises à jour (version_plus_recente), pas à l'annulation. */
 static int annuler_cle(sqlite3 *bd, int64_t id_email, const char *expediteur, const CleEvenement *cle,
                        int toute_serie, long long sequence_max, int64_t maintenant)
 {
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(bd, "UPDATE evenements SET annule = 1, retenu = 0, maj_le = ?1 WHERE uid = ?2"
-                               " AND source = 'ics' AND (annule = 0 OR retenu = 1) AND email_id <> ?3"
+                               " AND (source = 'ics' OR (source = 'utilisateur' AND ?4 < 0))"
+                               " AND (annule = 0 OR retenu = 1) AND email_id <> ?3"
                                " AND (?4 < 0 OR sequence <= ?4)"
                                " AND (?5 = 1 OR (exception = ?6 AND occurrence = ?7))"
                                " AND (SELECT expediteur FROM emails WHERE id = evenements.email_id)"

@@ -56,7 +56,8 @@ l'API refuse SUSPECT comme catégorie de règle.
 - `stockage_modifier_evenement` : titre, lieu, début, fin, journée et priorité remplacés, source
   `utilisateur`. `version_plus_recente` traite un événement actif de source `utilisateur` (même clé,
   même expéditeur) comme plus récent que toute mise à jour de l'invitation : celle-ci est
-  enregistrée annulée, et une annulation ne le touche pas.
+  enregistrée annulée. Une annulation (METHOD:CANCEL) du même expéditeur l'annule en revanche
+  (revue p5-serveur : un examen annulé ne doit pas rester au calendrier ni dans l'export).
 - `stockage_evenements_actifs` alimente l'export.
 
 ## 4. Export .ics (F13, `src/agents/export_ics.c`)
