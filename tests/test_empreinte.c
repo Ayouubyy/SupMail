@@ -43,6 +43,32 @@ static void test_empreinte_format_exact(void)
     VERIFIER_EGAL_TEXTE(hex, attendu);
 }
 
+/* PH1-empreinte-champs-bruts : l'empreinte v1 (en-tête Date brut, objet tel quel, toutes les
+ * pièces) reste calculable, pour que les lignes d'une base d'avant la v2 soient encore reconnues. */
+static void test_empreinte_v1_format_exact(void)
+{
+    const char *s = "Message-ID: <ABC@x>\r\nDate: Thu, 19 Nov 2026 13:05:00 +0000\r\n"
+                    "From: Nom <a@B.tn>\r\nSubject: Salut  toi\r\n"
+                    "Content-Type: multipart/mixed; boundary=f\r\n\r\n"
+                    "--f\r\nContent-Type: text/plain\r\n\r\ncorps\r\n"
+                    "--f\r\nContent-Disposition: attachment; filename=b.txt\r\n\r\nabc\r\n"
+                    "--f\r\nContent-Type: text/calendar; method=REQUEST\r\n"
+                    "Content-Disposition: attachment; filename=invitation.ics\r\n\r\nBEGIN:VCALENDAR\r\n--f--\r\n";
+    Email *e = NULL;
+    VERIFIER_EGAL_ENTIER(mime_analyser((const unsigned char *)s, strlen(s), &e), SM_OK);
+    char hex[65] = "", v2[65] = "", attendu[65];
+    if (e != NULL) {
+        VERIFIER_EGAL_ENTIER(empreinte_calculer_v1(e, hex), SM_OK);
+        VERIFIER_EGAL_ENTIER(empreinte_calculer(e, v2), SM_OK);
+    }
+    email_liberer(e);
+    const char *canonique = "supmail-empreinte-v1\nabc@x\nThu, 19 Nov 2026 13:05:00 +0000\na@b.tn\n"
+                            "Salut  toi\nb.txt\t3\ninvitation.ics\t15\n";
+    sha256_hex(canonique, strlen(canonique), attendu);
+    VERIFIER_EGAL_TEXTE(hex, attendu);
+    VERIFIER(strcmp(hex, v2) != 0);
+}
+
 #define ENTETES_EMPREINTE(date, objet)                                                     \
     "Message-ID: <pli@x>\r\nDate: " date "\r\nFrom: a@b.tn\r\nSubject: " objet "\r\n\r\ncorps"
 
@@ -335,6 +361,7 @@ void suite_empreinte(void)
     LANCER(test_empreinte_contenu_invitation_reunion);
     LANCER(test_empreinte_sans_message_id_contenu);
     LANCER(test_empreinte_format_exact);
+    LANCER(test_empreinte_v1_format_exact);
     LANCER(test_empreinte_pliage_et_blancs);
     LANCER(test_empreinte_invitation_regeneree);
     LANCER(test_empreinte_frontieres_differentes);

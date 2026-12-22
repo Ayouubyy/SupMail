@@ -66,7 +66,8 @@ static int comparer_pieces(const void *a, const void *b)
     return (pa->taille > pb->taille) - (pa->taille < pb->taille);
 }
 
-int empreinte_calculer(const Email *e, char hex[65])
+/* v1 : champs bruts (Date tel qu'écrit, objet tel quel, toutes les pièces) ; sinon v2. */
+static int calculer(const Email *e, int v1, char hex[65])
 {
     const PieceJointe **tri = NULL;
     if (e->nb_pieces > 0) {
@@ -80,10 +81,13 @@ int empreinte_calculer(const Email *e, char hex[65])
 
     Sha256 s;
     sha256_init(&s);
-    ajouter(&s, "supmail-empreinte-v2\n");
+    ajouter(&s, v1 ? "supmail-empreinte-v1\n" : "supmail-empreinte-v2\n");
     ajouter_minuscules(&s, e->message_id ? e->message_id : "");
     ajouter(&s, "\n");
-    if (e->date_envoi != 0) {
+    if (v1) {
+        const char *date = entetes_trouver(&e->entetes, "Date");
+        ajouter(&s, date ? date : "");
+    } else if (e->date_envoi != 0) {
         /* Date analysée : le pliage, le jour de la semaine ou le fuseau d'écriture ne comptent plus. */
         char date[32];
         snprintf(date, sizeof date, "%lld", (long long)e->date_envoi);
@@ -96,10 +100,13 @@ int empreinte_calculer(const Email *e, char hex[65])
     ajouter(&s, "\n");
     ajouter_minuscules(&s, e->de_adresse ? e->de_adresse : "");
     ajouter(&s, "\n");
-    ajouter_blancs_reduits(&s, e->objet ? e->objet : "");
+    if (v1)
+        ajouter(&s, e->objet ? e->objet : "");
+    else
+        ajouter_blancs_reduits(&s, e->objet ? e->objet : "");
     ajouter(&s, "\n");
     for (size_t i = 0; i < e->nb_pieces; i++) {
-        if (invitation_regeneree(tri[i]))
+        if (!v1 && invitation_regeneree(tri[i]))
             continue;
         char taille[32];
         snprintf(taille, sizeof taille, "\t%llu\n", (unsigned long long)tri[i]->taille);
@@ -124,6 +131,16 @@ int empreinte_calculer(const Email *e, char hex[65])
     sha256_fin(&s, condensat);
     octets_vers_hex(condensat, 32, hex);
     return SM_OK;
+}
+
+int empreinte_calculer(const Email *e, char hex[65])
+{
+    return calculer(e, 0, hex);
+}
+
+int empreinte_calculer_v1(const Email *e, char hex[65])
+{
+    return calculer(e, 1, hex);
 }
 
 /* Comme ajouter_blancs_reduits, sur n octets, l'espace insécable U+00A0 (C2 A0) comptant aussi
