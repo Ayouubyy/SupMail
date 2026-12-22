@@ -4,14 +4,17 @@
 
 .DESCRIPTION
     La macro (capture\SupMailCapture.bas) ne tourne que dans Outlook. Ses fonctions pures
-    (nettoyage des en-têtes, heure UTC à la seconde, dates, type selon l'extension, noms) et le
-    choix du dossier des copies de travail sont copiés depuis le .bas, adaptés à VBScript (types
-    et suffixes $ retirés) puis exécutés par cscript sur les cas écrits plus bas. Le code vérifié
-    est donc celui du module, pas une copie réécrite à la main.
+    (nettoyage des en-têtes, heure UTC à la seconde, dates, type selon l'extension, noms) et ses
+    fonctions de fichiers (dossiers, copies de travail, écriture UTF-8, renommage, journal) sont
+    copiés depuis le .bas, adaptés à VBScript (types et suffixes $ retirés) puis exécutés par
+    cscript sur les cas écrits plus bas. Le code vérifié est donc celui du module, pas une copie
+    réécrite à la main ; les objets COM (FileSystemObject, ADODB.Stream, WScript.Shell) sont les
+    mêmes que sous Outlook.
 
-    Rien n'est installé. Le dossier de données est simulé dans un dossier temporaire, supprimé à
-    la fin. Code de sortie : 0 si tout passe, 1 sinon, 2 si cscript (VBScript, composant
-    facultatif de Windows) est introuvable.
+    Rien n'est installé. Le dossier de données est simulé dans un dossier temporaire dont le nom
+    sort de la page de code ANSI (comme un nom d'utilisateur Windows en arabe), supprimé à la fin.
+    Code de sortie : 0 si tout passe, 1 sinon, 2 si cscript (VBScript, composant facultatif de
+    Windows) est introuvable.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tests\macro\verifier-macro.ps1
@@ -30,7 +33,9 @@ if ($null -eq $cscript) {
 # Fonctions reprises du module (avec les constantes et variables du module).
 $noms = 'NettoyerEntetes', 'NomChampValide', 'LocalVersUtc', 'DateRfc5322', 'DateIso', 'Deux',
         'TypeSelonExtension', 'NomElementInclus', 'EstAdresseSmtp', 'EstCopieDeTravail',
-        'DossierTemp', 'DossierBase', 'VariableEnvironnement', 'CreerDossier', 'Fso'
+        'DossierTemp', 'DossierBase', 'VariableEnvironnement', 'CreerDossier', 'Fso',
+        'TailleFichier', 'RenommerFichier', 'SupprimerFichier', 'EcrireFichierUtf8', 'LireFichierUtf8',
+        'SauverSansBom', 'Utf8Octets', 'Journaliser'
 
 # VBA -> VBScript : pas de types (As ...), pas de suffixe $ ni #, un tableau se declare sans (),
 # Next sans nom de compteur.
@@ -166,6 +171,24 @@ Verifier "capture", EstCopieDeTravail("20261119-130530-1234abcd.eml"), False
 Verifier "dossier des copies", DossierTemp(), WScript.Arguments(0) & "\SupMail\tmp"
 Verifier "dossier des copies cree", Fso().FolderExists(WScript.Arguments(0) & "\SupMail\tmp"), True
 
+' --- Fichiers sous un chemin hors de la page de code ANSI (LOCALAPPDATA simule) : ecriture UTF-8
+'     sans BOM, relecture, renommage, suppression, journal.
+Dim f, base
+base = WScript.Arguments(0) & "\SupMail"
+f = base & "\tmp\0123456789abcdef.eml"
+EcrireFichierUtf8 f, "Subject: " & ChrW(233) & vbCrLf
+Verifier "taille UTF-8 sans BOM", TailleFichier(f), 13
+Verifier "relu", LireFichierUtf8(f), "Subject: " & ChrW(233) & vbCrLf
+RenommerFichier f, "renomme.eml"
+Verifier "renomme", Fso().FileExists(base & "\tmp\renomme.eml") And Not Fso().FileExists(f), True
+SupprimerFichier base & "\tmp\renomme.eml"
+Verifier "supprime", Fso().FileExists(base & "\tmp\renomme.eml"), False
+' Deux lignes "AAAA-MM-JJ HH:MM:SS message" : la seconde s'ajoute a la premiere.
+Journaliser "essai 1"
+Journaliser "essai 2"
+f = LireFichierUtf8(base & "\journal\capture.log")
+Verifier "journal", Len(f) = 58 And Mid(f, 20, 10) = " essai 1" & vbCrLf And Right(f, 10) = " essai 2" & vbCrLf, True
+
 If nbEchecs > 0 Then
     WScript.Echo "verifier-macro : " & nbEchecs & " echec(s) sur " & nbVerifs
     WScript.Quit 1
@@ -176,7 +199,9 @@ WScript.Quit 0
 $morceaux.Add($cas)
 
 $travail = Join-Path ([IO.Path]::GetTempPath()) ('supmail-macro-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path (Join-Path $travail 'local'), (Join-Path $travail 'temp') | Out-Null
+# « données-علي » : hors de toute page de code ANSI d'Europe occidentale.
+$local = Join-Path $travail ('donn' + [char]0xE9 + 'es-' + [char]0x0639 + [char]0x0644 + [char]0x064A)
+New-Item -ItemType Directory -Path $local, (Join-Path $travail 'temp') | Out-Null
 $vbs = Join-Path $travail 'macro.vbs'
 # Fins de ligne CRLF partout (le .bas peut etre en LF selon la copie de travail).
 $texte = (($morceaux -join "`n") -replace "`r", '') -replace "`n", "`r`n"
@@ -186,7 +211,7 @@ $texte = (($morceaux -join "`n") -replace "`r", '') -replace "`n", "`r`n"
 # elles sont gardees dans la sortie, sans arreter ce script.
 $avant = @{ LOCALAPPDATA = $env:LOCALAPPDATA; TEMP = $env:TEMP }
 try {
-    $env:LOCALAPPDATA = Join-Path $travail 'local'
+    $env:LOCALAPPDATA = $local
     $env:TEMP = Join-Path $travail 'temp'
     $ErrorActionPreference = 'Continue'
     $sortie = & $cscript.Source //nologo $vbs $env:LOCALAPPDATA 2>&1
