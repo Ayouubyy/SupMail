@@ -303,7 +303,7 @@ static int lire_depot_regle(Stockage *s, const char *donnees, Arene *a, const ch
     code = intake_verifier_depot(donnees, r.dossier_depot);
     if (code == SM_ERR_ARGUMENT) {
         fputs("Erreur : le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9 est un dossier de SupMail (donn\xC3\xA9" "es, "
-              "traites, quarantaine ou journal) : choisissez-en un autre dans la page R\xC3\xA9glages.\n", erreurs);
+              "traites, quarantaine, journal ou tmp) : choisissez-en un autre dans la page R\xC3\xA9glages.\n", erreurs);
         return 1;
     }
     if (code != SM_OK) {

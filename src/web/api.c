@@ -1425,7 +1425,7 @@ static const char *lire_reglage(Requete *q, const cJSON *x, const Reglages *avan
          * certain compte : un témoin qui n'a pas pu être écrit n'empêche pas d'enregistrer. */
         if (!modele && q->ctx->dossier_donnees != NULL
             && intake_depot_hors_supmail(q->ctx->dossier_donnees, x->valuestring) == SM_ERR_ARGUMENT)
-            return "dossier de SupMail refus\xC3\xA9 (donn\xC3\xA9" "es, traites, quarantaine ou journal) : ses fichiers "
+            return "dossier de SupMail refus\xC3\xA9 (donn\xC3\xA9" "es, traites, quarantaine, journal ou tmp) : ses fichiers "
                    "y seraient relus et supprim\xC3\xA9s";
         *valeur = arene_strdup(q->a, x->valuestring);
         *change = actuel == NULL || strcmp(actuel, x->valuestring) != 0;
