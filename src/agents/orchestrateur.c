@@ -206,16 +206,18 @@ static int garde_fermer(RapportSecurite *rs, EntreeAgents *entree, GardeCrochet 
     return code;
 }
 
-/* Réponse de la sentinelle, gravités gardées. */
-static int sentinelle_ok(Arene *a, const OptionsOrchestrateur *o, RapportSecurite *rs, int *ok)
+/* Relance de l'agent e : la sécurité refaite sur le même e-mail (sentinelle.h). */
+typedef struct {
+    Arene                      *a;
+    const Email                *e;
+    const OptionsOrchestrateur *o;
+} RelanceSecurite;
+
+static int relancer_securite(void *contexte, RapportSecurite *rs)
 {
-    GravitesAvant g;
-    int code = noter_gravites(a, rs, &g);
-    if (code != SM_OK)
-        return code;
-    *ok = o->agents.sentinelle(o->agents.contexte_sentinelle, rs);
-    retablir_gravites(rs, &g);
-    return SM_OK;
+    const RelanceSecurite *r = contexte;
+    securite_liberer(rs);
+    return securite_analyser(r->a, r->e, r->o->securite, rs);
 }
 
 static int etape_securite(Arene *a, const Email *e, const OptionsOrchestrateur *o, RapportSecurite *rs)
@@ -223,21 +225,8 @@ static int etape_securite(Arene *a, const Email *e, const OptionsOrchestrateur *
     int code = securite_analyser(a, e, o->securite, rs);
     if (code != SM_OK || o->agents.sentinelle == NULL)
         return code;
-    int ok = 0;
-    code = sentinelle_ok(a, o, rs, &ok);
-    if (code != SM_OK || ok)
-        return code;
-    /* Rapport incomplet : la sécurité est refaite une fois. */
-    securite_liberer(rs);
-    code = securite_analyser(a, e, o->securite, rs);
-    if (code == SM_OK)
-        code = sentinelle_ok(a, o, rs, &ok);
-    if (code != SM_OK || ok)
-        return code;
-    code = alertes_ajouter(&rs->alertes, "sentinelle", "rapport_incomplet", GRAV_HAUTE,
-                           "couches appliqu\xC3\xA9" "es : 0x%02x", rs->couches);
-    decider(rs, 0);
-    return code;
+    RelanceSecurite r = { a, e, o };
+    return o->agents.sentinelle(o->agents.contexte_sentinelle, rs, relancer_securite, &r);
 }
 
 static int alertes_amont_valides(const OptionsOrchestrateur *o)
@@ -505,8 +494,9 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     Email nettoye = *e;
     if (rs->texte.objet != NULL)
         nettoye.objet = rs->texte.objet;
-    code = regles_classer_detail(&nettoye, rs->texte.texte, rs->suspect, regles, nb_regles, cl,
-                                 declenchees);
+    int tres_sure = 0;
+    code = regles_classer_sure(&nettoye, rs->texte.texte, rs->suspect, regles, nb_regles, cl,
+                               declenchees, &tres_sure);
     if (code != SM_OK)
         return code;
     r->classement = cl;
@@ -524,7 +514,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
 
     /* Phase 4 : agents b et f (crochet classer). F8 : jamais pour un e-mail SUSPECT. */
     Classification avis = *cl;
-    EntreeAgents entree = { e, rs, &avis, declenchees, reception, NULL };
+    EntreeAgents entree = { e, rs, &avis, declenchees, reception, NULL, tres_sure, 0 };
     GardeCrochet garde;
     if (!rs->suspect && o->agents.classer != NULL) {
         const char *source = "regle";
@@ -543,16 +533,18 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     decider(rs, 0);
     r->statut = statut_final(rs, cl);
 
-    /* 4. Agenda : .ics, puis agent c (crochet evenements, jamais pour un e-mail SUSPECT). Rien pour
-     * un e-mail en quarantaine. Les événements d'un e-mail SUSPECT, classé SUSPECT ou signalé par
-     * une alerte moyenne de l'intake sont retenus (stockage.h) et ses annulations écartées. */
+    /* 4. Agenda : .ics, puis agent c (crochet evenements ; prévenu, sans IA, pour un e-mail
+     * SUSPECT). Rien pour un e-mail en quarantaine. Les événements d'un e-mail SUSPECT, classé
+     * SUSPECT ou signalé par une alerte moyenne de l'intake sont retenus (stockage.h) et ses
+     * annulations écartées. */
     Agenda g;
     memset(&g, 0, sizeof g);
     g.a = a;
-    int retenir = rs->suspect || cl->categorie == CAT_SUSPECT || alerte_amont_moyenne(o);
+    entree.suspect = rs->suspect || cl->categorie == CAT_SUSPECT;
+    int retenir = entree.suspect || alerte_amont_moyenne(o);
     if (strcmp(r->statut, "quarantaine") != 0) {
         code = lire_invitations(a, e, rs, &g);
-        if (code == SM_OK && !rs->suspect && o->agents.evenements != NULL) {
+        if (code == SM_OK && o->agents.evenements != NULL) {
             EnregistrementEvenement *texte = NULL;
             size_t nb_texte = 0;
             code = garde_ouvrir(a, rs, &entree, &garde);
