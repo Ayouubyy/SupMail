@@ -135,7 +135,8 @@ const BOOLEENS = { hidden: "hidden", disabled: "disabled" };
 const CONTROLES = ["BUTTON", "SELECT", "INPUT", "TEXTAREA"];
 /* Attributs dont la modification peut retirer le focus. */
 const ATTRIBUTS_FOCUS = ["disabled", "hidden", "tabindex", "href"];
-const REFLETS = { id: "id", className: "class", type: "type", htmlFor: "for", dir: "dir", title: "title" };
+const REFLETS = { id: "id", className: "class", type: "type", htmlFor: "for", dir: "dir", title: "title",
+  href: "href", download: "download" };
 
 class Element extends Noeud {
   constructor(doc, nom) {

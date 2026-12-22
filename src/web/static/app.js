@@ -21,8 +21,11 @@
   const ACTUALISATION_MS = 30000;
   const ANNONCE_MS = 6000;
   const DESARMEMENT_MS = 6000;
+  const REVOCATION_MS = 30000;      /* adresse blob: du fichier .ics, gardée le temps du téléchargement */
   const DECALAGE_TUNIS_MS = 60 * 60000;
   const JOUR_MS = 86400000;
+  const AN_MS = 365 * JOUR_MS;
+  const TEXTE_MAX = 160;            /* titre et lieu d'un événement, en points de code (contrat) */
 
   const CATEGORIES_DEFAUT = [
     { nom: "COURS", libelle: "Cours" },
@@ -40,6 +43,9 @@
   const STATUTS = { recu: "Reçu", traite: "Traité", a_verifier: "À vérifier", quarantaine: "Quarantaine" };
   const SOURCES = { regle: "classé par les règles", ia: "classé par l'IA", utilisateur: "classé par vous" };
   const TYPES_EVENEMENT = { examen: "Examen", devoir: "Devoir", atelier: "Atelier", autre: "Autre" };
+  const SOURCES_EVENEMENT = {
+    ics: "invitation (.ics)", texte: "date lue dans le texte de l'e-mail", utilisateur: "modifié par vous",
+  };
   const PRIORITES = { haute: "Priorité haute", normale: "Priorité normale", basse: "Priorité basse" };
   const GRAVITES = { haute: "Élevée", moyenne: "Moyenne", basse: "Faible" };
   const VERDICTS = {
@@ -128,6 +134,9 @@
     vue: "tableau",
     liste: { statut: "", categorie: "", page: 1, pages: 1, numero: 0, chargee: false },
     detail: { id: null, origine: null, donnees: null, numero: 0 },
+    /* Calendrier : mode, jour de référence (jours depuis 1970 à Tunis), période affichée, fiche. */
+    cal: { mode: "mois", jour: null, periode: null, evenements: [], numero: 0, chargee: false, fiche: null,
+      origine: null, edition: false },
   };
 
   /* ---- Outils ---- */
@@ -321,15 +330,17 @@
   /* ---- API ---- */
 
   class ErreurApi extends Error {
-    constructor(genre, statut, message) {
+    constructor(genre, statut, message, champ) {
       super(message);
       this.genre = genre;          /* "reseau", "jeton", "http" ou "format" */
       this.statut = statut;
+      this.champ = champ || null;  /* champ refusé (réponse 400 {"erreur","champ"}) */
     }
   }
 
   function messageStatut(statut) {
     if (statut === 404) return "Introuvable.";
+    if (statut === 409) return "Conflit : cet élément existe déjà.";
     if (statut === 413) return "Requête trop grosse.";
     if (statut >= 500) return "Erreur interne du serveur.";
     return "Requête refusée (" + statut + ").";
@@ -356,13 +367,15 @@
       donnees = null;
     }
     if (reponse.status === 403) throw new ErreurApi("jeton", 403, MESSAGES.jeton);
-    if (!reponse.ok) {
-      const message = objet(donnees) && typeof donnees.erreur === "string" && donnees.erreur
-        ? ligne(donnees.erreur) : messageStatut(reponse.status);
-      throw new ErreurApi("http", reponse.status, message);
-    }
+    if (!reponse.ok) throw erreurHttp(reponse.status, donnees);
     if (!objet(donnees)) throw new ErreurApi("format", reponse.status, MESSAGES.format);
     return donnees;
+  }
+
+  function erreurHttp(statut, donnees) {
+    const d = objet(donnees) ? donnees : {};
+    const message = typeof d.erreur === "string" && d.erreur ? ligne(d.erreur) : messageStatut(statut);
+    return new ErreurApi("http", statut, message, typeof d.champ === "string" ? d.champ : null);
   }
 
   /* Adresses : un identifiant n'y entre que s'il est un entier positif. */
@@ -672,7 +685,7 @@
 
   /* Titre de la vue affichée : point de chute du focus quand son élément disparaît. */
   function titreVue() {
-    return $(etat.vue === "emails" ? "titre-emails" : "titre-tableau");
+    return $("titre-" + etat.vue);
   }
 
   /*
@@ -882,7 +895,7 @@
   }
 
   /* Reporte un événement modifié ou supprimé partout où il est affiché : À faire (un événement
-   * annulé en sort), fiche de l'e-mail. */
+   * annulé en sort), fiche de l'e-mail, calendrier. */
   function appliquerEvenement(evt) {
     const actif = evt.annule !== true;
     if (etat.tableau) {
@@ -896,6 +909,7 @@
       d.evenements = tableau(d.evenements).map((e) => (objet(e) && e.id === evt.id ? evt : e));
       dessinerDetail(d);
     }
+    appliquerEvenementCalendrier(evt);
   }
 
   /* ---- Lignes d'e-mail ---- */
@@ -1189,6 +1203,7 @@
 
   function actualiser(auto) {
     if (etat.vue === "emails" && !auto) chargerListe();
+    if (etat.vue === "calendrier" && !auto && !etat.cal.edition) chargerCalendrier();
     return chargerTableau(auto);
   }
 
@@ -1464,27 +1479,685 @@
     chargerListe(page);
   }
 
+  /* ---- Formulaires ---- */
+
+  /* Caractères de contrôle (C0, DEL, C1) : le serveur les refuse dans tout texte saisi. */
+  const CONTROLES = /[\u0000-\u001F\u007F-\u009F]/;
+
+  function longueur(s) {
+    return Array.from(s).length;                      /* points de code, comme le serveur */
+  }
+
+  function erreurTexte(v, nom, obligatoire, max) {
+    if (obligatoire && !v.trim()) return nom + " est vide.";
+    if (longueur(v) > max) return nom + " : " + max + " caractères au plus.";
+    if (CONTROLES.test(v)) return nom + " : caractère de contrôle refusé.";
+    return null;
+  }
+
+  /* Champ étiqueté, avec sa zone d'erreur (citée par aria-describedby). */
+  function champSaisie(parent, id, libelle, type, valeur) {
+    const d = el("div", "champ");
+    const l = el("label", null, libelle);
+    l.htmlFor = id;
+    d.appendChild(l);
+    const i = el("input");
+    i.id = id;
+    i.type = type;
+    i.value = valeur;
+    i.setAttribute("aria-describedby", id + "-erreur");
+    d.appendChild(i);
+    const e = el("p", "erreur-champ");
+    e.id = id + "-erreur";
+    d.appendChild(e);
+    parent.appendChild(d);
+    return i;
+  }
+
+  function caseACocher(parent, id, libelle, coche) {
+    const d = el("div", "champ-case");
+    const i = el("input");
+    i.id = id;
+    i.type = "checkbox";
+    i.checked = coche;
+    i.setAttribute("aria-describedby", id + "-erreur");
+    d.appendChild(i);
+    const l = el("label", null, libelle);
+    l.htmlFor = id;
+    d.appendChild(l);
+    const e = el("p", "erreur-champ");
+    e.id = id + "-erreur";
+    d.appendChild(e);
+    parent.appendChild(d);
+    return i;
+  }
+
+  /* Erreurs { id du champ: message } : texte à côté du champ et aria-invalid ; les autres champs
+   * de la liste sont remis à zéro. */
+  function marquerErreurs(ids, erreurs) {
+    for (const id of ids) {
+      const champ = $(id), zone = $(id + "-erreur");
+      if (!champ || !zone) continue;
+      const m = Object.prototype.hasOwnProperty.call(erreurs, id) ? erreurs[id] : "";
+      zone.textContent = m;
+      if (m) champ.setAttribute("aria-invalid", "true");
+      else champ.removeAttribute("aria-invalid");
+    }
+  }
+
+  /* « AAAA-MM-JJ » (champ date) → jour depuis 1970, ou null si la date n'existe pas. */
+  function lireJourSaisi(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    if (!m) return null;
+    const a = Number(m[1]), mo = Number(m[2]), j = Number(m[3]);
+    if (a < 1970 || mo < 1 || mo > 12 || j < 1 || j > new Date(Date.UTC(a, mo, 0)).getUTCDate()) return null;
+    return Math.floor(Date.UTC(a, mo - 1, j) / JOUR_MS);
+  }
+
+  /* « HH:MM » (champ heure, secondes tolérées) → minutes depuis minuit, ou null. */
+  function lireHeureSaisie(v) {
+    const m = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,3})?)?$/.exec(v);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  /* ---- Calendrier ---- */
+
+  /* Jour depuis 1970 (à Tunis) → { jour, a, mo, j, semaine }. */
+  function dateDuJour(n) {
+    const d = new Date(n * JOUR_MS);
+    return { jour: n, a: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, j: d.getUTCDate(), semaine: d.getUTCDay() };
+  }
+
+  function jourIso(n) {
+    const d = dateDuJour(n);
+    return String(d.a).padStart(4, "0") + "-" + deux(d.mo) + "-" + deux(d.j);
+  }
+
+  /* Instant → « 2026-12-11T08:30:00+01:00 » (heure de Tunis). */
+  function isoTunis(instant) {
+    const d = aTunis(instant);
+    return jourIso(d.jour) + "T" + heure(d) + ":00+01:00";
+  }
+
+  function lundi(n) {
+    return n - ((dateDuJour(n).semaine + 6) % 7);
+  }
+
+  function premierDuMois(a, mo) {
+    return Math.floor(Date.UTC(a, mo - 1, 1) / JOUR_MS);    /* Date.UTC ramène mo = 0 ou 13 */
+  }
+
+  /* « vendredi 4 décembre » (avec l'année si ce n'est pas l'année en cours). */
+  function jourLong(d) {
+    return JOURS_LONGS[d.semaine] + " " + d.j + " " + MOIS_LONGS[d.mo - 1] + (d.a !== maintenant().a ? " " + d.a : "");
+  }
+
+  /* Période affichée : jours [debut, fin) ; le mois commence un lundi et finit un dimanche. */
+  function periodeCalendrier() {
+    const c = etat.cal;
+    if (c.mode === "semaine") {
+      const debut = lundi(c.jour);
+      return { mode: "semaine", debut, fin: debut + 7 };
+    }
+    const d = dateDuJour(c.jour);
+    const premier = premierDuMois(d.a, d.mo), suivant = premierDuMois(d.a, d.mo + 1);
+    return { mode: "mois", debut: lundi(premier), fin: lundi(suivant - 1) + 7, mois: d.mo, annee: d.a };
+  }
+
+  function libellePeriode(p) {
+    if (p.mode === "mois") return majuscule(MOIS_LONGS[p.mois - 1]) + " " + p.annee;
+    const a = dateDuJour(p.debut), b = dateDuJour(p.fin - 1);
+    return "Semaine du " + a.j + " " + MOIS[a.mo - 1] + (a.a !== b.a ? " " + a.a : "") + " au " + b.j + " " +
+      MOIS[b.mo - 1] + " " + b.a;
+  }
+
+  /* Jours couverts : du début au jour de la fin (exclue) ; null si la date de début est illisible. */
+  function joursCouverts(evt) {
+    const d = lireDate(evt.debut);
+    if (!d) return null;
+    const f = lireDate(evt.fin);
+    return { premier: d.jour, dernier: f && f.instant > d.instant ? aTunis(f.instant - 1).jour : d.jour };
+  }
+
+  function typeEvenement(evt) {
+    return Object.prototype.hasOwnProperty.call(TYPES_EVENEMENT, evt.type) ? evt.type : "autre";
+  }
+
+  /* "retenu" (e-mail à vérifier), "annule" ou null (actif). */
+  function etatEvenement(evt) {
+    return evt.retenu === true ? "retenu" : evt.annule === true ? "annule" : null;
+  }
+
+  const ETATS_EVENEMENT = { retenu: "Retenu", annule: "Annulé" };
+
+  function modifiable(evt) {
+    return idValide(evt.id) && (evt.annule !== true || evt.retenu === true);
+  }
+
+  /* Journée entière d'abord, puis par heure de début, puis par titre. */
+  function ordreEvenements(a, b) {
+    const ja = a.journee === true ? 0 : 1, jb = b.journee === true ? 0 : 1;
+    if (ja !== jb) return ja - jb;
+    const da = lireDate(a.debut), db = lireDate(b.debut);
+    const ecart = (da ? da.instant : 0) - (db ? db.instant : 0);
+    return ecart || ligne(a.titre).localeCompare(ligne(b.titre), "fr");
+  }
+
+  /* Morceau de texte d'une puce, séparé du précédent par une espace (lecture d'écran). */
+  function partie(parent, classe, contenu) {
+    if (parent.firstChild) parent.appendChild(document.createTextNode(" "));
+    const s = el("span", classe, contenu);
+    parent.appendChild(s);
+    return s;
+  }
+
+  /* Puce d'un événement, un jour donné : type en toutes lettres (la couleur n'est jamais le seul
+   * repère), heure, état, titre ; et l'horaire complet et le lieu en vue « semaine ». */
+  function puceEvenement(evt, n, detaillee) {
+    const type = typeEvenement(evt), e = etatEvenement(evt);
+    const b = cle(el("button", "evt evt-" + type + (e ? " evt-" + e : "")),
+      "c-" + (idValide(evt.id) ? evt.id : "x") + "-" + jourIso(n));
+    b.type = "button";
+    partie(b, "evt-type", TYPES_EVENEMENT[type]);
+    const debut = lireDate(evt.debut);
+    const h = !debut ? "" : evt.journee === true ? (detaillee ? "Toute la journée" : "")
+      : detaillee ? horaire(evt, debut) : heure(debut);
+    if (h) partie(b, "evt-heure", h);
+    if (e) partie(b, "evt-etat", ETATS_EVENEMENT[e]);
+    partie(b, "evt-titre", ligne(evt.titre) || "(sans titre)").dir = "auto";
+    const lieu = ligne(evt.lieu);
+    if (detaillee && lieu) partie(b, "evt-lieu", lieu).dir = "auto";
+    b.addEventListener("click", () => ouvrirFiche(evt, b.getAttribute("data-cle")));
+    return b;
+  }
+
+  function listePuces(evts, n, detaillee) {
+    const ul = el("ul", "cal-evts");
+    for (const evt of evts) {
+      const li = el("li");
+      li.appendChild(puceEvenement(evt, n, detaillee));
+      ul.appendChild(li);
+    }
+    return ul;
+  }
+
+  const JOURS_SEMAINE = [1, 2, 3, 4, 5, 6, 0];       /* du lundi au dimanche */
+
+  function grilleMois(p, parJour) {
+    const auj = maintenant().jour;
+    const table = el("table", "cal-mois");
+    table.appendChild(el("caption", "visuellement-cache", libellePeriode(p)));
+    const tete = el("thead"), rangee = el("tr");
+    for (const s of JOURS_SEMAINE) {
+      const th = el("th");
+      th.setAttribute("scope", "col");
+      const court = el("span", null, JOURS[s]);
+      court.setAttribute("aria-hidden", "true");
+      th.appendChild(court);
+      th.appendChild(el("span", "visuellement-cache", JOURS_LONGS[s]));
+      rangee.appendChild(th);
+    }
+    tete.appendChild(rangee);
+    table.appendChild(tete);
+    const corps = el("tbody");
+    for (let n = p.debut; n < p.fin; n += 7) {
+      const semaine = el("tr");
+      for (let k = n; k < n + 7; k++) {
+        const d = dateDuJour(k), evts = parJour.get(k) || [];
+        const td = cle(el("td", "cal-jour" + (d.mo !== p.mois ? " hors-mois" : "") + (evts.length ? "" : " cal-vide")),
+          "j-" + jourIso(k));
+        if (k === auj) {
+          td.classList.add("aujourdhui");
+          td.setAttribute("aria-current", "date");
+        }
+        const entete = el("div", "cal-jour-tete");
+        const num = el("span", "cal-num", String(d.j));
+        num.setAttribute("aria-hidden", "true");
+        entete.appendChild(num);
+        entete.appendChild(el("span", "cal-date", majuscule(jourLong(d))));
+        td.appendChild(entete);
+        if (evts.length) td.appendChild(listePuces(evts, k, false));
+        semaine.appendChild(td);
+      }
+      corps.appendChild(semaine);
+    }
+    table.appendChild(corps);
+    return table;
+  }
+
+  function grilleSemaine(p, parJour) {
+    const auj = maintenant().jour;
+    const g = el("div", "cal-semaine");
+    for (let n = p.debut; n < p.fin; n++) {
+      const d = dateDuJour(n), evts = parJour.get(n) || [];
+      const s = cle(el("section", "cal-jour" + (n === auj ? " aujourdhui" : "")), "j-" + jourIso(n));
+      const titre = el("h3", "cal-jour-titre", JOURS[d.semaine] + " " + d.j + " " + MOIS[d.mo - 1]);
+      titre.id = "cal-j-" + jourIso(n);
+      s.setAttribute("aria-labelledby", titre.id);
+      if (n === auj) s.setAttribute("aria-current", "date");
+      s.appendChild(titre);
+      s.appendChild(evts.length ? listePuces(evts, n, true) : el("p", "cal-rien", "Rien de prévu"));
+      g.appendChild(s);
+    }
+    return g;
+  }
+
+  function dessinerCalendrier() {
+    const c = etat.cal, p = c.periode;
+    if (!p) return;
+    const parJour = new Map();
+    let nombre = 0;
+    for (const evt of c.evenements) {
+      const j = joursCouverts(evt);
+      if (!j) continue;
+      const premier = Math.max(j.premier, p.debut), dernier = Math.min(j.dernier, p.fin - 1);
+      if (premier <= dernier) nombre++;
+      for (let n = premier; n <= dernier; n++) {
+        if (!parJour.has(n)) parJour.set(n, []);
+        parJour.get(n).push(evt);
+      }
+    }
+    for (const l of parJour.values()) l.sort(ordreEvenements);
+    redessiner($("cal-grille"), "calendrier", { p, e: c.evenements }, (g) => {
+      if (!nombre) {
+        g.appendChild(el("p", "cal-note", p.mode === "mois" ? "Aucun événement ce mois-ci." : "Aucun événement cette semaine."));
+      }
+      g.appendChild(p.mode === "mois" ? grilleMois(p, parJour) : grilleSemaine(p, parJour));
+    }, "titre-calendrier");
+  }
+
+  /* En-tête : libellé de la période, mode choisi, intitulés de Précédent et Suivant. */
+  function dessinerPeriode() {
+    const c = etat.cal;
+    if (c.jour === null) c.jour = maintenant().jour;
+    const p = periodeCalendrier();
+    $("cal-periode").textContent = libellePeriode(p);
+    $("cal-mois").setAttribute("aria-pressed", String(c.mode === "mois"));
+    $("cal-semaine").setAttribute("aria-pressed", String(c.mode === "semaine"));
+    $("cal-precedent").setAttribute("aria-label", c.mode === "mois" ? "Mois précédent" : "Semaine précédente");
+    $("cal-suivant").setAttribute("aria-label", c.mode === "mois" ? "Mois suivant" : "Semaine suivante");
+    return p;
+  }
+
+  /* Charge la période affichée (si la vue est à l'écran) ; une réponse périmée est ignorée. */
+  async function chargerCalendrier() {
+    const c = etat.cal;
+    const p = dessinerPeriode();
+    if (etat.vue !== "calendrier") {
+      c.chargee = false;
+      return;
+    }
+    const numero = ++c.numero;
+    const grille = $("cal-grille");
+    grille.setAttribute("aria-busy", "true");
+    if (!grille.firstChild) grille.appendChild(el("p", "vide", "Chargement…"));
+    try {
+      const r = await api("GET", "/api/evenements?debut=" + jourIso(p.debut) + "&fin=" + jourIso(p.fin));
+      if (numero !== c.numero) return;
+      masquerBandeau();
+      c.chargee = true;
+      c.periode = p;
+      c.evenements = tableau(r.evenements).filter(objet);
+      dessinerCalendrier();
+      if (c.fiche && !c.edition) {
+        const frais = c.evenements.find((e) => idValide(e.id) && e.id === c.fiche.id);
+        if (frais) {
+          c.fiche = frais;
+          dessinerFiche();
+        }
+      }
+    } catch (e) {
+      if (numero !== c.numero) return;
+      signalerConnexion(e);
+      delete etat.empreintes.calendrier;
+      vider(grille);
+      grille.removeAttribute("aria-busy");
+      grille.appendChild(el("p", "vide", "Le calendrier n'a pas pu être chargé : " + messageErreur(e)));
+    }
+  }
+
+  function changerModeCalendrier(mode) {
+    if (etat.cal.mode === mode) return;
+    etat.cal.mode = mode;
+    chargerCalendrier();
+  }
+
+  function deplacerCalendrier(sens) {
+    const c = etat.cal;
+    if (c.jour === null) c.jour = maintenant().jour;
+    if (c.mode === "semaine") {
+      c.jour += 7 * sens;
+    } else {
+      const d = dateDuJour(c.jour);
+      c.jour = premierDuMois(d.a, d.mo + sens);
+    }
+    chargerCalendrier();
+  }
+
+  function calendrierAujourdhui() {
+    etat.cal.jour = maintenant().jour;
+    chargerCalendrier();
+  }
+
+  /* Un événement modifié ou supprimé ailleurs (À faire, détail, fiche) : calendrier et fiche. */
+  function appliquerEvenementCalendrier(evt) {
+    const c = etat.cal;
+    if (c.fiche && idValide(evt.id) && c.fiche.id === evt.id) {
+      c.fiche = evt;
+      if (!modifiable(evt)) c.edition = false;
+      if (!c.edition) dessinerFiche();
+    }
+    if (!c.chargee) return;
+    c.evenements = c.evenements.map((e) => (e.id === evt.id ? evt : e));
+    dessinerCalendrier();
+  }
+
+  /* ---- Fiche d'un événement (à côté du calendrier) ---- */
+
+  function ouvrirFiche(evt, origine) {
+    const c = etat.cal;
+    c.fiche = evt;
+    c.origine = origine || null;
+    c.edition = false;
+    dessinerFiche();
+    $("cal-fiche-titre").focus();
+  }
+
+  function fermerFiche() {
+    const c = etat.cal;
+    c.fiche = null;
+    c.edition = false;
+    $("cal-fiche").hidden = true;
+    $("vue-calendrier").classList.remove("fiche-ouverte");
+    const cible = c.origine ? parCle($("cal-grille"), c.origine) : null;
+    c.origine = null;
+    (cible || $("titre-calendrier")).focus();
+  }
+
+  function focusFiche(cleControle) {
+    (parCle($("cal-fiche-contenu"), cleControle) || $("cal-fiche-titre")).focus();
+  }
+
+  /* « Vendredi 4 décembre, 09:00 – 11:00 », « Du … au …, toute la journée ». */
+  function quandLong(evt) {
+    const d = lireDate(evt.debut);
+    if (!d) return "Date inconnue";
+    if (evt.journee !== true) return majuscule(jourLong(d)) + ", " + horaire(evt, d);
+    const f = lireDate(evt.fin);
+    const dernier = f && f.instant > d.instant ? aTunis(f.instant - 1) : d;
+    if (dernier.jour > d.jour) return "Du " + jourLong(d) + " au " + jourLong(dernier) + ", toute la journée";
+    return majuscule(jourLong(d)) + ", toute la journée";
+  }
+
+  function dessinerFiche() {
+    const c = etat.cal, evt = c.fiche;
+    const section = $("cal-fiche"), titre = $("cal-fiche-titre"), contenu = $("cal-fiche-contenu");
+    if (!evt) {
+      section.hidden = true;
+      return;
+    }
+    const actif = document.activeElement;
+    const cleFocus = actif && contenu.contains(actif) ? actif.getAttribute("data-cle") || "" : null;
+    vider(contenu);
+    section.hidden = false;
+    $("vue-calendrier").classList.add("fiche-ouverte");
+    titre.textContent = ligne(evt.titre) || "(sans titre)";
+    titre.dir = "auto";
+    const type = typeEvenement(evt), e = etatEvenement(evt);
+    const tete = el("p", "cal-fiche-type");
+    tete.appendChild(el("span", "evt-pastille evt-" + type, TYPES_EVENEMENT[type]));
+    if (e) tete.appendChild(el("span", "marque-ignore", e === "retenu" ? "Retenu : e-mail à vérifier" : "Annulé"));
+    contenu.appendChild(tete);
+    const dl = el("dl", "detail-champs");
+    champ(dl, "Quand", quandLong(evt));
+    const lieu = ligne(evt.lieu);
+    if (lieu) champ(dl, "Lieu", lieu).dir = "auto";
+    if (Object.prototype.hasOwnProperty.call(PRIORITES, evt.priorite)) {
+      champ(dl, "Priorité", el("span", "priorite priorite-" + evt.priorite, PRIORITES[evt.priorite]));
+    }
+    if (Object.prototype.hasOwnProperty.call(SOURCES_EVENEMENT, evt.source)) {
+      champ(dl, "Source", SOURCES_EVENEMENT[evt.source]);
+    }
+    contenu.appendChild(dl);
+    const actions = el("div", "actions cal-fiche-actions");
+    if (idValide(evt.email_id)) {
+      const lien = bouton("Ouvrir l'e-mail d'origine", "", "f-email", () => ouvrirDetail(evt.email_id, lien));
+      actions.appendChild(lien);
+    }
+    if (modifiable(evt)) {
+      if (!c.edition) {
+        actions.appendChild(controleDe(bouton("Modifier", "", "f-modifier", ouvrirEdition), "evt-" + evt.id));
+      }
+      actions.appendChild(boutonSupprimerEvenement(evt, "f-supprimer"));
+    }
+    if (actions.firstChild) contenu.appendChild(actions);
+    if (c.edition && modifiable(evt)) contenu.appendChild(formulaireEvenement(evt));
+    if (cleFocus !== null) focusFiche(cleFocus);
+  }
+
+  function ouvrirEdition() {
+    etat.cal.edition = true;
+    dessinerFiche();
+    $("f-titre").focus();
+  }
+
+  function fermerEdition() {
+    etat.cal.edition = false;
+    dessinerFiche();
+    focusFiche("f-modifier");
+  }
+
+  /* Valeurs du formulaire tirées de l'événement. La fin est exclue : pour une journée entière,
+   * « Fin » montre le dernier jour ; vide quand l'événement tient en un jour. */
+  function valeursFiche(evt) {
+    const d = lireDate(evt.debut), f = lireDate(evt.fin);
+    const journee = evt.journee === true;
+    const v = { titre: ligne(evt.titre), lieu: ligne(evt.lieu), journee, date: d ? jourIso(d.jour) : "",
+      heure: d && !journee ? heure(d) : "", dateFin: "", heureFin: "" };
+    if (d && f && f.instant > d.instant) {
+      if (journee) {
+        const dernier = aTunis(f.instant - 1);
+        if (dernier.jour > d.jour) v.dateFin = jourIso(dernier.jour);
+      } else {
+        if (f.jour !== d.jour) v.dateFin = jourIso(f.jour);
+        v.heureFin = heure(f);
+      }
+    }
+    return v;
+  }
+
+  const CHAMPS_EVENEMENT = ["f-titre", "f-date", "f-heure", "f-date-fin", "f-heure-fin", "f-journee", "f-lieu"];
+
+  function formulaireEvenement(evt) {
+    const v = valeursFiche(evt);
+    const f = el("form", "formulaire cal-formulaire");
+    f.id = "f-formulaire";
+    f.setAttribute("novalidate", "");
+    f.setAttribute("aria-label", "Modifier l'événement");
+    champSaisie(f, "f-titre", "Titre", "text", v.titre).setAttribute("maxlength", String(TEXTE_MAX));
+    const debut = el("div", "rangee");
+    champSaisie(debut, "f-date", "Date", "date", v.date);
+    const heures = [champSaisie(debut, "f-heure", "Heure", "time", v.heure).parentNode];
+    f.appendChild(debut);
+    const fin = el("div", "rangee");
+    champSaisie(fin, "f-date-fin", "Dernier jour (facultatif)", "date", v.dateFin);
+    heures.push(champSaisie(fin, "f-heure-fin", "Heure de fin (facultative)", "time", v.heureFin).parentNode);
+    f.appendChild(fin);
+    const journee = caseACocher(f, "f-journee", "Toute la journée", v.journee);
+    const montrerHeures = () => { for (const h of heures) h.hidden = journee.checked; };
+    journee.addEventListener("change", montrerHeures);
+    montrerHeures();
+    champSaisie(f, "f-lieu", "Lieu (facultatif)", "text", v.lieu).setAttribute("maxlength", String(TEXTE_MAX));
+    const erreur = el("p", "erreur-formulaire");
+    erreur.id = "f-erreur";
+    f.appendChild(erreur);
+    const actions = el("div", "actions");
+    const entite = "evt-" + evt.id;
+    const ok = controleDe(cle(el("button", "bouton principal", "Enregistrer"), "f-enregistrer"), entite);
+    ok.id = "f-enregistrer";
+    ok.type = "submit";
+    actions.appendChild(ok);
+    actions.appendChild(controleDe(bouton("Annuler", "discret", "f-annuler", fermerEdition), entite));
+    f.appendChild(actions);
+    f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!occupe(ok)) enregistrerFiche(evt, v);
+    });
+    return f;
+  }
+
+  /* Contrôles du serveur (contrat de la phase 5), refaits avant l'envoi ; seuls les champs
+   * changés partent (début, fin et journée ensemble). Renvoie { erreurs, corps }. */
+  function verifierFiche(avant) {
+    const erreurs = {}, corps = {};
+    const journee = $("f-journee").checked;
+    const s = { titre: $("f-titre").value, lieu: $("f-lieu").value, date: $("f-date").value.trim(),
+      heure: journee ? "" : $("f-heure").value.trim(), dateFin: $("f-date-fin").value.trim(),
+      heureFin: journee ? "" : $("f-heure-fin").value.trim() };
+    const t = erreurTexte(s.titre, "Le titre", true, TEXTE_MAX);
+    if (t) erreurs["f-titre"] = t;
+    else if (s.titre.trim() !== avant.titre.trim()) corps.titre = s.titre.trim();
+    const l = erreurTexte(s.lieu, "Le lieu", false, TEXTE_MAX);
+    if (l) erreurs["f-lieu"] = l;
+    else if (s.lieu.trim() !== avant.lieu.trim()) corps.lieu = s.lieu.trim() || null;
+    const change = s.date !== avant.date || journee !== avant.journee || s.dateFin !== avant.dateFin ||
+      (!journee && (s.heure !== avant.heure || s.heureFin !== avant.heureFin));
+    if (!change) return { erreurs, corps };
+    const jd = lireJourSaisi(s.date);
+    if (jd === null) erreurs["f-date"] = s.date ? "Date invalide." : "Date manquante.";
+    const md = journee ? 0 : lireHeureSaisie(s.heure);
+    if (md === null) erreurs["f-heure"] = s.heure ? "Heure invalide." : "Heure manquante.";
+    const jf = s.dateFin ? lireJourSaisi(s.dateFin) : null;
+    if (s.dateFin && jf === null) erreurs["f-date-fin"] = "Date invalide.";
+    const mf = s.heureFin ? lireHeureSaisie(s.heureFin) : null;
+    if (s.heureFin && mf === null) erreurs["f-heure-fin"] = "Heure invalide.";
+    else if (!journee && s.dateFin && !s.heureFin) erreurs["f-heure-fin"] = "Heure de fin manquante.";
+    if (Object.keys(erreurs).length) return { erreurs, corps };
+    const debut = jd * JOUR_MS + md * 60000 - DECALAGE_TUNIS_MS;
+    let fin = null;
+    const champFin = jf !== null && jf < jd ? "f-date-fin" : journee ? "f-date-fin" : "f-heure-fin";
+    if (journee && jf !== null && jf !== jd) fin = (jf + 1) * JOUR_MS - DECALAGE_TUNIS_MS;
+    if (!journee && mf !== null) fin = (jf !== null ? jf : jd) * JOUR_MS + mf * 60000 - DECALAGE_TUNIS_MS;
+    if (Math.abs(debut - Date.now()) > AN_MS) erreurs["f-date"] = "La date doit être à moins d'un an d'aujourd'hui.";
+    else if (fin !== null && fin <= debut) erreurs[champFin] = "La fin doit être après le début.";
+    else if (fin !== null && Math.abs(fin - Date.now()) > AN_MS) {
+      erreurs[champFin] = "La fin doit être à moins d'un an d'aujourd'hui.";
+    } else {
+      Object.assign(corps, { debut: isoTunis(debut), fin: fin === null ? null : isoTunis(fin), journee });
+    }
+    return { erreurs, corps };
+  }
+
+  const CHAMPS_SERVEUR_EVENEMENT = { titre: "f-titre", debut: "f-date", journee: "f-journee", lieu: "f-lieu" };
+
+  /* Champ du formulaire désigné par le serveur (400 {"erreur","champ"}), ou null. */
+  function champEvenement(champServeur) {
+    if (champServeur === "fin") return $("f-journee").checked ? "f-date-fin" : "f-heure-fin";
+    return Object.prototype.hasOwnProperty.call(CHAMPS_SERVEUR_EVENEMENT, champServeur)
+      ? CHAMPS_SERVEUR_EVENEMENT[champServeur] : null;
+  }
+
+  function enregistrerFiche(evt, avant) {
+    const { erreurs, corps } = verifierFiche(avant);
+    marquerErreurs(CHAMPS_EVENEMENT, erreurs);
+    $("f-erreur").textContent = "";
+    const premier = CHAMPS_EVENEMENT.find((id) => erreurs[id]);
+    if (premier) {
+      $(premier).focus();
+      return;
+    }
+    if (!Object.keys(corps).length) {
+      fermerEdition();
+      annoncer("Aucune modification.");
+      return;
+    }
+    enAction("evt-" + evt.id, async () => {
+      try {
+        const r = await api("POST", adresseId("/api/evenement/", evt.id), corps);
+        if (!objet(r.evenement) || r.evenement.id !== evt.id) throw new ErreurApi("format", 200, MESSAGES.format);
+        etat.cal.edition = false;
+        appliquerEvenement(r.evenement);
+        focusFiche("f-modifier");
+        annoncer("Événement modifié : " + (ligne(r.evenement.titre) || "sans titre") + ".");
+      } catch (e) {
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+        if (!$("f-formulaire")) return;                /* fiche fermée entre-temps */
+        const id = e instanceof ErreurApi && e.genre === "http" ? champEvenement(e.champ) : null;
+        marquerErreurs(CHAMPS_EVENEMENT, id ? { [id]: e.message } : {});
+        $("f-erreur").textContent = id ? "" : messageErreur(e);
+        if (id) $(id).focus();
+      }
+    });
+  }
+
+  /* « Exporter (.ics) » : GET /api/calendrier.ics avec le jeton (un lien simple ne peut pas le
+   * porter), puis téléchargement du Blob reçu sous le nom supmail.ics. */
+  async function exporterCalendrier() {
+    const b = $("cal-exporter");
+    if (occupe(b) || etat.arrete) return;
+    occuper([b], true);
+    try {
+      let reponse;
+      try {
+        reponse = await fetch("/api/calendrier.ics", { method: "GET", credentials: "same-origin", cache: "no-store",
+          headers: { "X-SupMail-Jeton": etat.jeton, "Accept": "text/calendar" } });
+      } catch (e) {
+        throw new ErreurApi("reseau", 0, MESSAGES.reseau);
+      }
+      if (reponse.status === 403) throw new ErreurApi("jeton", 403, MESSAGES.jeton);
+      if (!reponse.ok) {
+        let donnees = null;
+        try {
+          donnees = JSON.parse(await reponse.text());
+        } catch (e) {
+          donnees = null;
+        }
+        throw erreurHttp(reponse.status, donnees);
+      }
+      const fichier = await reponse.blob();
+      const lien = document.createElement("a");
+      lien.href = URL.createObjectURL(fichier);
+      lien.download = "supmail.ics";
+      lien.hidden = true;
+      document.body.appendChild(lien);
+      lien.click();
+      lien.remove();
+      const adresse = lien.getAttribute("href");
+      setTimeout(() => URL.revokeObjectURL(adresse), REVOCATION_MS);
+      annoncer("Calendrier exporté : supmail.ics, à importer dans l'agenda du téléphone.");
+    } catch (e) {
+      signalerConnexion(e);
+      annoncer(messageErreur(e), true);
+    } finally {
+      occuper([b], false);
+    }
+  }
+
   /* ---- Vues ---- */
+
+  const VUES = { tableau: "Tableau de bord", emails: "Tous les e-mails", calendrier: "Calendrier" };
 
   function vueDemandee() {
     const h = window.location.hash;
-    if (h === "#emails") return "emails";
-    if (h === "#tableau" || h === "" || h === "#") return "tableau";
-    return null;                                      /* « #contenu » (lien d'évitement)… */
+    if (h === "" || h === "#") return "tableau";
+    const v = h.slice(1);
+    return Object.prototype.hasOwnProperty.call(VUES, v) ? v : null;   /* « #contenu » (évitement)… */
   }
 
   function afficherVue() {
     const vue = vueDemandee();
     if (vue === null) return;
     etat.vue = vue;
-    $("vue-tableau").hidden = vue !== "tableau";
-    $("vue-emails").hidden = vue !== "emails";
-    for (const [id, v] of [["lien-tableau", "tableau"], ["lien-emails", "emails"]]) {
-      if (v === vue) $(id).setAttribute("aria-current", "page");
-      else $(id).removeAttribute("aria-current");
+    for (const v of Object.keys(VUES)) {
+      $("vue-" + v).hidden = v !== vue;
+      if (v === vue) $("lien-" + v).setAttribute("aria-current", "page");
+      else $("lien-" + v).removeAttribute("aria-current");
     }
-    document.title = (vue === "emails" ? "Tous les e-mails" : "Tableau de bord") + " – SupMail";
+    document.title = VUES[vue] + " – SupMail";
     if (vue === "emails" && !etat.liste.chargee) chargerListe();
+    if (vue === "calendrier" && !etat.cal.chargee) chargerCalendrier();
     if (vue === "tableau") enregistrerVisite();
   }
 
@@ -1511,10 +2184,22 @@
     $("filtre-categorie").addEventListener("change", changerFiltre);
     $("page-precedente").addEventListener("click", () => changerPage(-1, $("page-precedente")));
     $("page-suivante").addEventListener("click", () => changerPage(1, $("page-suivante")));
+    $("cal-mois").addEventListener("click", () => changerModeCalendrier("mois"));
+    $("cal-semaine").addEventListener("click", () => changerModeCalendrier("semaine"));
+    $("cal-precedent").addEventListener("click", () => deplacerCalendrier(-1));
+    $("cal-suivant").addEventListener("click", () => deplacerCalendrier(1));
+    $("cal-aujourdhui").addEventListener("click", calendrierAujourdhui);
+    $("cal-exporter").addEventListener("click", exporterCalendrier);
+    $("cal-fiche-fermer").addEventListener("click", fermerFiche);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !$("detail").hidden) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (!$("detail").hidden) {
         e.preventDefault();
         fermerDetail();
+      } else if (etat.vue === "calendrier" && !$("cal-fiche").hidden) {
+        e.preventDefault();
+        if (etat.cal.edition) fermerEdition();
+        else fermerFiche();
       }
     });
     window.addEventListener("hashchange", afficherVue);

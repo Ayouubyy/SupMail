@@ -16,6 +16,7 @@
   <nav class="navigation" aria-label="Vues">
     <a id="lien-tableau" href="#tableau" aria-current="page">Tableau de bord</a>
     <a id="lien-emails" href="#emails">Tous les e-mails</a>
+    <a id="lien-calendrier" href="#calendrier">Calendrier</a>
   </nav>
   <div class="etat-maj">
     <span id="maj" class="maj">Chargement…</span>
@@ -86,6 +87,42 @@
       <span id="page-etat" class="page-etat"></span>
       <button id="page-suivante" class="bouton" type="button">Suivante</button>
     </nav>
+  </div>
+  <div id="vue-calendrier" class="vue-calendrier" hidden>
+    <div class="cal-tete">
+      <h1 id="titre-calendrier" tabindex="-1">Calendrier</h1>
+      <p id="cal-periode" class="cal-periode" aria-live="polite"></p>
+      <div class="cal-commandes">
+        <div class="segment" role="group" aria-label="Affichage">
+          <button id="cal-mois" class="bouton" type="button" aria-pressed="true">Mois</button>
+          <button id="cal-semaine" class="bouton" type="button" aria-pressed="false">Semaine</button>
+        </div>
+        <div class="cal-navigation" role="group" aria-label="Période">
+          <button id="cal-precedent" class="bouton" type="button">Précédent</button>
+          <button id="cal-aujourdhui" class="bouton" type="button">Aujourd'hui</button>
+          <button id="cal-suivant" class="bouton" type="button">Suivant</button>
+        </div>
+        <button id="cal-exporter" class="bouton" type="button">Exporter (.ics)</button>
+      </div>
+    </div>
+    <ul id="cal-legende" class="cal-legende" aria-label="Légende">
+      <li><span class="evt-pastille evt-examen">Examen</span></li>
+      <li><span class="evt-pastille evt-devoir">Devoir</span></li>
+      <li><span class="evt-pastille evt-atelier">Atelier</span></li>
+      <li><span class="evt-pastille evt-autre">Autre</span></li>
+      <li><span class="evt-pastille evt-annule">Annulé</span></li>
+      <li><span class="evt-pastille evt-retenu">Retenu</span> e-mail à vérifier</li>
+    </ul>
+    <div class="cal-corps">
+      <div id="cal-grille" class="cal-grille"></div>
+      <section id="cal-fiche" class="cal-fiche" aria-labelledby="cal-fiche-titre" hidden>
+        <div class="cal-fiche-tete">
+          <h2 id="cal-fiche-titre" tabindex="-1"></h2>
+          <button id="cal-fiche-fermer" class="bouton" type="button" data-cle="f-fermer">Fermer</button>
+        </div>
+        <div id="cal-fiche-contenu" class="cal-fiche-contenu"></div>
+      </section>
+    </div>
   </div>
 </main>
 <aside id="detail" class="detail" aria-labelledby="detail-titre" hidden>

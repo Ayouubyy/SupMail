@@ -976,6 +976,383 @@ test("actions : deux lignes en cours, la première réponse ne réactive pas la 
   assert.match(parId(p, "a-verifier-liste").textContent, /Rien à vérifier/);
 });
 
+/* ---- Calendrier ---- */
+
+function ouvrirCalendrier(reglages) {
+  return ouvrirEtAttendre(Object.assign({ hash: "#calendrier" }, reglages || {}));
+}
+
+async function ouvrirFiche(p, cleEvenement) {
+  exigerCle(p, cleEvenement).click();
+  await attendre();
+}
+
+test("calendrier : mois, événements colorés par type et nommés en texte, légende, aujourd'hui", async () => {
+  const p = await ouvrirCalendrier();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2027-01-04").length, 1);
+  assert.equal(requetes(p, "GET", /evenements/)[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(parId(p, "cal-periode").textContent, "Décembre 2026");
+  assert.equal(parId(p, "cal-mois").getAttribute("aria-pressed"), "true");
+  assert.equal(parId(p, "cal-semaine").getAttribute("aria-pressed"), "false");
+  const examen = exigerCle(p, "c-12-2026-12-04");
+  assert.equal(examen.tagName, "BUTTON");
+  assert.ok(examen.classList.contains("evt-examen"));
+  assert.match(examen.textContent, /Examen/);
+  assert.match(examen.textContent, /09:00/);
+  assert.match(examen.textContent, /Examen de traitement du signal/);
+  for (const [c, type, libelle] of [["c-13-2026-12-08", "devoir", /Devoir/], ["c-14-2026-12-10", "atelier", /Atelier/],
+    ["c-17-2026-11-30", "autre", /Autre/]]) {
+    assert.ok(exigerCle(p, c).classList.contains("evt-" + type), c);
+    assert.match(exigerCle(p, c).textContent, libelle, c);
+  }
+  assert.ok(exigerCle(p, "c-17-2026-12-01"), "événement de deux jours : aussi le lendemain");
+  assert.equal(parCle(p, "c-17-2026-12-02"), null, "fin exclue");
+  const legende = parId(p, "cal-legende").textContent;
+  for (const m of [/Examen/, /Devoir/, /Atelier/, /Autre/, /Annulé/, /Retenu/]) assert.match(legende, m);
+  assert.equal(exigerCle(p, "j-2026-12-03").getAttribute("aria-current"), "date");
+  assert.ok(exigerCle(p, "j-2026-11-30").classList.contains("hors-mois"));
+  assert.ok(!exigerCle(p, "j-2026-12-31").classList.contains("hors-mois"));
+  assert.ok(exigerCle(p, "j-2027-01-03"), "la grille finit un dimanche");
+  assert.equal(parCle(p, "j-2027-01-04"), null);
+  verifierAdresses(p);
+});
+
+test("calendrier : annulé et retenu visiblement distincts, avec leur état en texte", async () => {
+  const p = await ouvrirCalendrier();
+  const annule = exigerCle(p, "c-15-2026-12-15");
+  assert.ok(annule.classList.contains("evt-annule"));
+  assert.match(annule.textContent, /Annulé/);
+  const retenu = exigerCle(p, "c-16-2026-12-03");
+  assert.ok(retenu.classList.contains("evt-retenu"));
+  assert.ok(!retenu.classList.contains("evt-annule"), "retenu : pas présenté comme annulé");
+  assert.match(retenu.textContent, /Retenu/);
+  assert.ok(!exigerCle(p, "c-12-2026-12-04").classList.contains("evt-annule"));
+  await ouvrirFiche(p, "c-16-2026-12-03");
+  assert.match(parId(p, "cal-fiche").textContent, /e-mail à vérifier/);
+});
+
+test("calendrier : titres et lieux hostiles restent du texte", async () => {
+  const p = await ouvrirCalendrier();
+  const c = exigerCle(p, "c-16-2026-12-03");
+  assert.match(c.textContent, /<img src=x onerror=alert\(1\)>\[U\+202E\]fdp\.exe/);
+  assert.ok(!c.textContent.includes("\u202E"));
+  await ouvrirFiche(p, "c-16-2026-12-03");
+  const fiche = parId(p, "cal-fiche").textContent;
+  assert.match(fiche, /<b>Salle<\/b>/);
+  assert.ok(!fiche.includes("\u202E"));
+  exigerCle(p, "f-modifier").click();
+  assert.equal(parId(p, "f-titre").value, "<img src=x onerror=alert(1)>[U+202E]fdp.exe");
+  for (const balise of ["IMG", "SCRIPT", "IFRAME", "B"]) assert.ok(!p.doc.creations.includes(balise), balise);
+});
+
+test("calendrier : semaine, puis précédente, suivante, aujourd'hui et retour au mois", async () => {
+  const p = await ouvrirCalendrier();
+  const semaine = parId(p, "cal-semaine");
+  semaine.focus();
+  semaine.click();
+  await attendre();
+  exigerFocus(p, semaine, "le bouton garde le focus");
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2026-12-07").length, 1);
+  assert.equal(semaine.getAttribute("aria-pressed"), "true");
+  assert.equal(parId(p, "cal-mois").getAttribute("aria-pressed"), "false");
+  assert.equal(parId(p, "cal-periode").textContent, "Semaine du 30 nov. au 6 déc. 2026");
+  const examen = exigerCle(p, "c-12-2026-12-04");
+  assert.match(examen.textContent, /09:00 – 11:00/);
+  assert.match(examen.textContent, /Amphi A/);
+  assert.match(exigerCle(p, "c-17-2026-11-30").textContent, /Toute la journée/);
+  assert.equal(parCle(p, "c-13-2026-12-08"), null, "hors de la semaine");
+  assert.match(exigerCle(p, "j-2026-12-03").textContent, /jeu\. 3 déc\./);
+  assert.match(exigerCle(p, "j-2026-12-05").textContent, /Rien de prévu/);
+  const suivant = parId(p, "cal-suivant");
+  suivant.focus();
+  suivant.click();
+  await attendre();
+  exigerFocus(p, suivant);
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-12-07&fin=2026-12-14").length, 1);
+  assert.ok(exigerCle(p, "c-13-2026-12-08"));
+  parId(p, "cal-precedent").click();
+  await attendre();
+  parId(p, "cal-precedent").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-23&fin=2026-11-30").length, 1);
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2026-12-07").length, 2);
+  parId(p, "cal-aujourdhui").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2026-12-07").length, 3);
+  parId(p, "cal-mois").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2027-01-04").length, 2);
+  parId(p, "cal-suivant").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-12-28&fin=2027-02-01").length, 1);
+  assert.equal(parId(p, "cal-periode").textContent, "Janvier 2027");
+  verifierAdresses(p);
+});
+
+test("calendrier : chargement occupé, réponse périmée ignorée", async () => {
+  const p = ouvrir({ hash: "#calendrier", preparer: (api) => { api.retenir = true; } });
+  await attendre();
+  assert.equal(parId(p, "cal-grille").getAttribute("aria-busy"), "true");
+  parId(p, "cal-suivant").click();
+  await attendre();
+  p.api.liberer();                                   /* décembre répond avant janvier */
+  await attendre();
+  assert.equal(parId(p, "cal-grille").getAttribute("aria-busy"), null);
+  assert.equal(parId(p, "cal-periode").textContent, "Janvier 2027");
+  assert.equal(parCle(p, "c-12-2026-12-04"), null, "réponse de décembre arrivée trop tard");
+});
+
+test("calendrier : la fiche d'un événement mène à l'e-mail d'origine ; le focus revient", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  const fiche = parId(p, "cal-fiche");
+  assert.equal(fiche.hidden, false);
+  assert.equal(parId(p, "cal-fiche-titre").textContent, "Examen de traitement du signal");
+  exigerFocus(p, parId(p, "cal-fiche-titre"));
+  const t = fiche.textContent;
+  assert.match(t, /Vendredi 4 décembre/);
+  assert.match(t, /09:00 – 11:00/);
+  assert.match(t, /Priorité haute/);
+  assert.match(t, /Amphi A/);
+  assert.match(t, /invitation \(\.ics\)/);
+  exigerCle(p, "f-email").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/email/5").length, 1);
+  assert.equal(parId(p, "detail").hidden, false);
+  parId(p, "detail-fermer").click();
+  exigerFocus(p, exigerCle(p, "f-email"), "retour au bouton de la fiche");
+  exigerCle(p, "f-fermer").click();
+  assert.equal(fiche.hidden, true);
+  exigerFocus(p, exigerCle(p, "c-12-2026-12-04"), "retour à l'événement");
+  await ouvrirFiche(p, "c-17-2026-11-30");
+  assert.equal(parCle(p, "f-email"), null, "sans e-mail d'origine, pas de lien");
+});
+
+test("calendrier : modifier le titre et le lieu n'envoie que ces champs", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  exigerFocus(p, parId(p, "f-titre"));
+  assert.equal(parId(p, "f-titre").value, "Examen de traitement du signal");
+  assert.equal(parId(p, "f-titre").getAttribute("maxlength"), "160");
+  assert.equal(parId(p, "f-date").value, "2026-12-04");
+  assert.equal(parId(p, "f-heure").value, "09:00");
+  assert.equal(parId(p, "f-date-fin").value, "");
+  assert.equal(parId(p, "f-heure-fin").value, "11:00");
+  assert.equal(parId(p, "f-journee").checked, false);
+  assert.equal(parId(p, "f-lieu").value, "Amphi A");
+  for (const id of ["f-titre", "f-date", "f-heure", "f-date-fin", "f-heure-fin", "f-journee", "f-lieu"]) {
+    assert.ok(p.doc.trouver((n) => n.tagName === "LABEL" && n.getAttribute("for") === id), "étiquette de " + id);
+  }
+  saisir(parId(p, "f-titre"), "Examen de traitement du signal (rattrapage)");
+  saisir(parId(p, "f-lieu"), "  ");
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/evenement/12");
+  assert.equal(r.length, 1);
+  assert.deepEqual(JSON.parse(r[0].corps), { titre: "Examen de traitement du signal (rattrapage)", lieu: null });
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(r[0].entetes["content-type"], "application/json");
+  assert.match(exigerCle(p, "c-12-2026-12-04").textContent, /rattrapage/);
+  assert.equal(p.doc.getElementById("f-titre"), null, "formulaire refermé");
+  assert.match(parId(p, "cal-fiche").textContent, /modifié par vous/);
+  assert.match(parId(p, "annonce").textContent, /Événement modifié/);
+  exigerFocus(p, exigerCle(p, "f-modifier"));
+});
+
+test("calendrier : changer la date et les heures, puis passer en journée entière", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-date"), "2026-12-11");
+  saisir(parId(p, "f-heure"), "08:30");
+  saisir(parId(p, "f-heure-fin"), "10:00");
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  let r = requetes(p, "POST", "/api/evenement/12");
+  assert.deepEqual(JSON.parse(r[0].corps),
+    { debut: "2026-12-11T08:30:00+01:00", fin: "2026-12-11T10:00:00+01:00", journee: false });
+  assert.equal(parCle(p, "c-12-2026-12-04"), null);
+  assert.ok(exigerCle(p, "c-12-2026-12-11"));
+  exigerCle(p, "f-modifier").click();
+  parId(p, "f-journee").click();
+  assert.ok(!parId(p, "f-heure").peutPrendreLeFocus(), "heures masquées en journée entière");
+  saisir(parId(p, "f-date-fin"), "2026-12-12");
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  r = requetes(p, "POST", "/api/evenement/12");
+  assert.deepEqual(JSON.parse(r[1].corps),
+    { debut: "2026-12-11T00:00:00+01:00", fin: "2026-12-13T00:00:00+01:00", journee: true });
+  assert.ok(exigerCle(p, "c-12-2026-12-12"), "deux jours, fin exclue");
+  assert.match(parId(p, "cal-fiche").textContent, /toute la journée/i);
+  exigerCle(p, "f-modifier").click();
+  assert.equal(parId(p, "f-date-fin").value, "2026-12-12", "dernier jour, fin exclue retirée");
+});
+
+test("calendrier : contrôles avant envoi, message à côté du champ, focus sur le champ", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  const cas = [
+    ["f-titre", "   ", /titre/i],
+    ["f-titre", "x".repeat(161), /160/],
+    ["f-titre", "a\u0007b", /caractère/i],
+    ["f-lieu", "y".repeat(161), /160/],
+    ["f-date", "2028-01-10", /un an/],
+    ["f-date", "2026-02-31", /date/i],
+    ["f-date", "", /date/i],
+    ["f-heure", "25:00", /heure/i],
+    ["f-heure-fin", "08:00", /après le début/],
+    ["f-date-fin", "2026-12-01", /après le début/],
+  ];
+  for (const [id, valeur, message] of cas) {
+    const champ = parId(p, id);
+    const avant = champ.value;
+    saisir(champ, valeur);
+    parId(p, "f-enregistrer").click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/evenement/12").length, 0, id + " « " + valeur + " » : rien envoyé");
+    assert.equal(champ.getAttribute("aria-invalid"), "true", id);
+    assert.match(parId(p, id + "-erreur").textContent, message, id);
+    assert.ok(champ.getAttribute("aria-describedby").split(" ").includes(id + "-erreur"), id);
+    exigerFocus(p, champ, id);
+    saisir(champ, avant);
+  }
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/12").length, 0);
+  assert.match(parId(p, "annonce").textContent, /Aucune modification/);
+  assert.equal(p.doc.getElementById("f-titre"), null);
+});
+
+test("calendrier : l'erreur du serveur s'affiche à côté du champ désigné, ou du formulaire", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => {
+      api.erreurs["POST /api/evenement/12"] = [400, { erreur: "Date refusée par le serveur.", champ: "debut" }];
+    },
+  });
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-heure"), "10:00");
+  const enregistrer = parId(p, "f-enregistrer");
+  enregistrer.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/12").length, 1);
+  assert.match(parId(p, "f-date-erreur").textContent, /Date refusée par le serveur/);
+  assert.equal(parId(p, "f-date").getAttribute("aria-invalid"), "true");
+  exigerFocus(p, parId(p, "f-date"));
+  assert.equal(enregistrer.getAttribute("aria-disabled"), null, "le bouton est rendu");
+  p.api.erreurs["POST /api/evenement/12"] = [500, { erreur: "Base de données indisponible." }];
+  enregistrer.click();
+  await attendre();
+  assert.match(parId(p, "f-erreur").textContent, /Base de données indisponible/);
+  assert.equal(parId(p, "f-date").getAttribute("aria-invalid"), null);
+  assert.ok(parId(p, "f-titre"), "le formulaire reste ouvert");
+});
+
+test("calendrier : Enregistrer pendant la requête n'envoie qu'une fois", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-14-2026-12-10");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-titre"), "Atelier Git avancé");
+  p.api.retenir = true;
+  parId(p, "f-enregistrer").click();
+  parId(p, "f-enregistrer").click();
+  evenement(parId(p, "f-formulaire"), "submit");
+  await attendre();
+  p.api.liberer();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/14").length, 1);
+});
+
+test("calendrier : supprimer depuis la fiche, en deux temps ; l'événement apparaît annulé", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-14-2026-12-10");
+  const b = exigerCle(p, "f-supprimer");
+  b.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", /supprimer/).length, 0);
+  assert.match(b.textContent, /Confirmer la suppression/);
+  b.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/14/supprimer").length, 1);
+  const c = exigerCle(p, "c-14-2026-12-10");
+  assert.ok(c.classList.contains("evt-annule"));
+  assert.match(c.textContent, /Annulé/);
+  assert.equal(parCle(p, "f-supprimer"), null, "plus de suppression");
+  assert.equal(parCle(p, "f-modifier"), null, "ni de modification");
+  exigerFocus(p, parId(p, "cal-fiche-titre"));
+  assert.match(parId(p, "annonce").textContent, /Événement supprimé/);
+});
+
+test("calendrier : Exporter (.ics) télécharge /api/calendrier.ics avec le jeton, par un Blob", async () => {
+  const p = await ouvrirCalendrier();
+  const ancres = espionnerAncres(p);
+  p.api.retenir = true;
+  const exporter = parId(p, "cal-exporter");
+  assert.match(exporter.textContent, /Exporter \(\.ics\)/);
+  exporter.click();
+  exporter.click();
+  await attendre();
+  p.api.liberer();
+  await attendre();
+  const r = requetes(p, "GET", "/api/calendrier.ics");
+  assert.equal(r.length, 1, "un seul téléchargement");
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(p.telechargements.objets.length, 1);
+  assert.equal(await p.telechargements.objets[0].text(), ICS);
+  assert.equal(ancres.length, 1);
+  assert.equal(ancres[0].download, "supmail.ics");
+  assert.equal(ancres[0].href, "blob:supmail/1");
+  assert.ok(ancres[0].clique, "lien actionné");
+  assert.ok(!p.doc.contains(ancres[0]), "lien retiré du document");
+  assert.match(parId(p, "annonce").textContent, /supmail\.ics/);
+  lancerMinuteries(p);
+  assert.deepEqual(p.telechargements.revoques, ["blob:supmail/1"]);
+  verifierAdresses(p);
+});
+
+test("calendrier : export refusé par le serveur, message et rien de téléchargé", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => { api.erreurs["GET /api/calendrier.ics"] = [500, { erreur: "Base de données indisponible." }]; },
+  });
+  const exporter = parId(p, "cal-exporter");
+  exporter.focus();
+  exporter.click();
+  await attendre();
+  assert.equal(p.telechargements.objets.length, 0);
+  assert.match(parId(p, "annonce").textContent, /Base de données indisponible/);
+  exigerFocus(p, exporter);
+  assert.equal(exporter.getAttribute("aria-disabled"), null);
+  p.api.erreurs = {};
+  p.api.panne = 403;
+  exporter.click();
+  await attendre();
+  assert.match(parId(p, "bandeau").textContent, /Rechargez la page/);
+});
+
+test("calendrier : période refusée (400), serveur arrêté, puis retour à la normale", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => { api.erreurs["GET /api/evenements"] = [400, { erreur: "Période de 62 jours au plus." }]; },
+  });
+  assert.match(parId(p, "cal-grille").textContent, /Période de 62 jours au plus/);
+  p.api.erreurs = {};
+  p.api.panne = "reseau";
+  parId(p, "cal-suivant").click();
+  await attendre();
+  assert.match(parId(p, "bandeau").textContent, /ne répond pas/);
+  p.api.panne = null;
+  parId(p, "cal-precedent").click();
+  await attendre();
+  assert.ok(exigerCle(p, "c-12-2026-12-04"));
+  assert.equal(parId(p, "bandeau").hidden, true);
+});
+
+test("calendrier : mois sans événement, message", async () => {
+  const p = await ouvrirCalendrier({ preparer: (api) => { api.evenements = []; } });
+  assert.match(parId(p, "cal-grille").textContent, /Aucun événement/);
+});
+
 /* ---- Lancement ---- */
 
 (async () => {
