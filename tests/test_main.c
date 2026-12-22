@@ -58,6 +58,7 @@ void suite_relecteur(void);
 void suite_agents_ia(void);
 void suite_export_ics(void);
 void suite_reglages(void);
+void suite_evaluation(void);
 
 int main(int argc, char **argv)
 {
@@ -118,6 +119,7 @@ int main(int argc, char **argv)
     suite_agents_ia();
     suite_export_ics();
     suite_reglages();
+    suite_evaluation();
 
     return mt_resume();
 }
