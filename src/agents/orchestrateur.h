@@ -24,7 +24,10 @@
  *      (evenement_type). Un événement annulé (METHOD:CANCEL, STATUS:CANCELLED, method=CANCEL)
  *      devient l'annulation de son UID : de toute la série, ou de la seule occurrence visée si
  *      c'est une exception (RECURRENCE-ID) ; stockage.h : seulement les événements du même
- *      expéditeur. Puis l'agent c (crochet `evenements`) : les dates écrites dans le texte. Un
+ *      expéditeur. Puis l'agent c (crochet `evenements`) : les dates écrites dans le texte, sauf
+ *      celles qu'un .ics de l'e-mail invite ou annule (même début, ou même jour si l'une est sans
+ *      heure) et celles d'une phrase qui annonce une annulation sans nouvelle date (titre avec
+ *      « annul », sans « report », « repouss », « remplac », « décal » ni « rattrap »). Un
  *      e-mail en quarantaine n'ajoute et n'annule AUCUN événement (ses .ics ne sont pas lus, le
  *      crochet n'est pas appelé). Les événements d'un e-mail SUSPECT, classé SUSPECT ou signalé par une alerte au
  *      moins moyenne de l'intake (doublon au contenu différent) sont RETENUS

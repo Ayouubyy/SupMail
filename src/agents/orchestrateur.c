@@ -81,11 +81,18 @@ static int agrandir(Arene *a, void **t, size_t nb, size_t *cap, size_t taille, s
 }
 
 typedef struct {
+    int64_t debut;
+    int     journee;
+} Moment;
+
+typedef struct {
     Arene                   *a;
     EnregistrementEvenement *evts;
     size_t                   nb, cap;
     AnnulationEvenement     *annulations;
     size_t                   nb_annulations, cap_annulations;
+    Moment                  *annules;   /* débuts des événements annulés par les .ics de l'e-mail */
+    size_t                   nb_annules, cap_annules;
 } Agenda;
 
 static int ajouter_evenement(Agenda *g, const EnregistrementEvenement *ev)
@@ -99,15 +106,72 @@ static int ajouter_evenement(Agenda *g, const EnregistrementEvenement *ev)
     return SM_OK;
 }
 
-/* Rendez-vous déjà donné par une invitation .ics du même e-mail (même début) : la phrase du texte
- * qui l'annonce n'en fait pas un second. */
-static int deja_invite(const Agenda *g, const EnregistrementEvenement *ev)
+static int ajouter_annule(Agenda *g, int64_t debut, int journee)
+{
+    void *t = g->annules;
+    int code = agrandir(g->a, &t, g->nb_annules, &g->cap_annules, sizeof *g->annules,
+                        ORCHESTRATEUR_ANNULATIONS_MAX);
+    if (code != SM_OK)
+        return code == SM_ERR_LIMITE ? SM_OK : code;
+    g->annules = t;
+    g->annules[g->nb_annules++] = (Moment){ debut, journee };
+    return SM_OK;
+}
+
+static int64_t jour_tunis(int64_t t)   /* Africa/Tunis : UTC+1 toute l'année */
+{
+    int64_t x = t + 3600;
+    return x >= 0 ? x / 86400 : -((-x + 86399) / 86400);
+}
+
+/* Même rendez-vous : même début, ou même jour à Tunis quand l'un des deux est sans heure. */
+static int meme_moment(int64_t debut, int journee, const EnregistrementEvenement *ev)
+{
+    return debut == ev->debut || ((journee || ev->journee) && jour_tunis(debut) == jour_tunis(ev->debut));
+}
+
+/* Rendez-vous déjà donné par une invitation .ics du même e-mail, ou annulé par elle : la phrase
+ * du texte qui l'annonce n'en fait pas un second, ni ne fait revenir l'examen annulé. */
+static int deja_dans_ics(const Agenda *g, const EnregistrementEvenement *ev)
 {
     for (size_t i = 0; i < g->nb; i++)
         if (g->evts[i].source != NULL && strcmp(g->evts[i].source, "ics") == 0
-            && g->evts[i].debut == ev->debut)
+            && meme_moment(g->evts[i].debut, g->evts[i].journee, ev))
+            return 1;
+    for (size_t i = 0; i < g->nb_annules; i++)
+        if (meme_moment(g->annules[i].debut, g->annules[i].journee, ev))
             return 1;
     return 0;
+}
+
+/* mot (minuscules ASCII) dans s, casse ASCII ignorée. */
+static int contient(const char *s, const char *mot)
+{
+    size_t m = strlen(mot);
+    for (; s != NULL && *s != '\0'; s++) {
+        size_t i = 0;
+        while (i < m && s[i] != '\0' && (s[i] >= 'A' && s[i] <= 'Z' ? s[i] - 'A' + 'a' : s[i]) == mot[i])
+            i++;
+        if (i == m)
+            return 1;
+    }
+    return 0;
+}
+
+/* Titre (la phrase de la date) qui annonce une annulation sans nouvelle date (« L'examen du 16
+ * décembre est annulé ») : ce n'est pas un rendez-vous. Avec « reporté », « décalé »,
+ * « remplacé », « rattrapage »…, toutes les dates de la phrase restent : mieux vaut l'ancienne en
+ * trop que la nouvelle perdue. */
+static int annonce_annulation(const char *titre)
+{
+    static const char *const NOUVELLE_DATE[] = { "report", "repouss", "remplac", "decal",
+                                                 "d\xC3\xA9" "cal", "rattrap" };
+    if (!contient(titre, "annul"))
+        return 0;
+    for (size_t i = 0; i < sizeof NOUVELLE_DATE / sizeof NOUVELLE_DATE[0]; i++)
+        if (contient(titre, NOUVELLE_DATE[i]))
+            return 0;
+    return 1;
 }
 
 /* Annulation de l'UID : de toute la série, ou de la seule occurrence visée (exception). */
@@ -367,6 +431,8 @@ static int lire_invitations(Arene *a, const Email *e, RapportSecurite *rs, Agend
             const EvenementIcs *x = &evts[i];
             if (x->annule) {
                 code = ajouter_annulation(g, x->uid, x->exception, x->occurrence);
+                if (code == SM_OK)
+                    code = ajouter_annule(g, x->debut, x->journee);
             } else {
                 EnregistrementEvenement ev;
                 memset(&ev, 0, sizeof ev);
@@ -570,7 +636,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
                     break;
                 }
                 EnregistrementEvenement ev = texte[i];
-                if (borner_evenement_texte(&ev) && !deja_invite(&g, &ev))
+                if (borner_evenement_texte(&ev) && !deja_dans_ics(&g, &ev) && !annonce_annulation(ev.titre))
                     code = ajouter_evenement(&g, &ev);
             }
             /* Le crochet a pu ajouter des alertes : statut décidé de nouveau. En quarantaine,

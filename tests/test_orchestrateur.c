@@ -354,6 +354,52 @@ static void test_orchestrateur_annulation(void)
     email_liberer(e);
 }
 
+/* Dates du texte rendues par le crochet evenements (contexte : EnregistrementEvenement[3]). */
+static int trois_evenements(void *contexte, Arene *a, const EntreeAgents *entree,
+                            EnregistrementEvenement **evts, size_t *nb)
+{
+    (void)a;
+    (void)entree;
+    *evts = contexte;
+    *nb = 3;
+    return SM_OK;
+}
+
+/* Revue p4-integ : une date du texte au jour (ou à l'heure) d'un événement que le .ics de l'e-mail
+ * annule n'en fait pas revenir un ; une autre date reste. */
+static void test_orchestrateur_annulation_texte(void)
+{
+    static const char ics[] = ICS_DS("CANCEL", "CANCELLED", "1");
+    MtPiece p = { "invitation.ics", "text/calendar; method=CANCEL; charset=utf-8", ics, sizeof ics - 1 };
+    Email *e = email_de(ENTETES_PROF, "Changement de programme.", NULL, &p, 1);
+    EnregistrementEvenement t[3];
+    memset(t, 0, sizeof t);
+    t[0].titre = "DS de traitement du signal";
+    t[0].debut = utc(2026, 12, 4, 23, 0);   /* le 5 décembre à Tunis, sans heure */
+    t[0].journee = 1;
+    t[1].titre = "DS";
+    t[1].debut = utc(2026, 12, 5, 8, 0);    /* 9 h à Tunis : le début annulé */
+    t[2].titre = "TP de r\xC3\xA9seaux";
+    t[2].debut = utc(2026, 12, 6, 23, 0);   /* le 7 décembre */
+    t[2].journee = 1;
+    for (int i = 0; i < 3; i++) {
+        t[i].type = EVT_EXAMEN;
+        t[i].source = "texte";
+    }
+    OptionsOrchestrateur o;
+    options(&o, utc(2026, 12, 3, 8, 0));
+    o.agents.evenements = trois_evenements;
+    o.agents.contexte_evenements = t;
+    ResultatOrchestrateur r;
+    VERIFIER_EGAL_ENTIER(orchestrateur_analyser(e->arene, e, &o, &r), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.nb_annulations, 1);
+    VERIFIER_EGAL_ENTIER(r.nb_evenements, 1);
+    if (r.nb_evenements == 1)
+        VERIFIER_EGAL_TEXTE(r.evenements[0].titre, "TP de r\xC3\xA9seaux");
+    orchestrateur_liberer(&r);
+    email_liberer(e);
+}
+
 /* Un .ics illisible : alerte basse, statut inchangé, aucun événement. */
 static void test_orchestrateur_ics_illisible(void)
 {
@@ -1021,6 +1067,7 @@ void suite_orchestrateur(void)
     LANCER(test_orchestrateur_invitations);
     LANCER(test_orchestrateur_partie_calendrier);
     LANCER(test_orchestrateur_annulation);
+    LANCER(test_orchestrateur_annulation_texte);
     LANCER(test_orchestrateur_ics_illisible);
     LANCER(test_orchestrateur_crochets);
     LANCER(test_orchestrateur_crochets_bornes);

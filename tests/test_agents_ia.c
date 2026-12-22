@@ -146,11 +146,9 @@ static int64_t deposer_courriel(Banc *b, const char *nom, const char *entetes, c
     return id;
 }
 
-/* GET /api/email/<id> (à libérer avec cJSON_Delete, jamais NULL). */
-static cJSON *api_email(Banc *b, int64_t id)
+/* GET chemin (à libérer avec cJSON_Delete, jamais NULL). */
+static cJSON *api_lire(Banc *b, const char *chemin)
 {
-    char chemin[64];
-    snprintf(chemin, sizeof chemin, "/api/email/%lld", (long long)id);
     Chaine c;
     chaine_init(&c);
     int statut = 0;
@@ -161,6 +159,14 @@ static cJSON *api_email(Banc *b, int64_t id)
     VERIFIER(j != NULL);
     chaine_liberer(&c);
     return j != NULL ? j : cJSON_CreateObject();
+}
+
+/* GET /api/email/<id>. */
+static cJSON *api_email(Banc *b, int64_t id)
+{
+    char chemin[64];
+    snprintf(chemin, sizeof chemin, "/api/email/%lld", (long long)id);
+    return api_lire(b, chemin);
 }
 
 static const char *texte(const cJSON *o, const char *nom)
@@ -509,6 +515,61 @@ static void test_agents_ia_ics_et_texte(void)
     banc_fermer(&b);
 }
 
+static int nb_evenements(Banc *b, int64_t id)
+{
+    cJSON *j = api_email(b, id);
+    int n = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(j, "evenements"));
+    cJSON_Delete(j);
+    return n;
+}
+
+/* 1 si l'e-mail a un événement qui commence par debut (« 2026-12-18T09:00 »…). */
+static int a_evenement(Banc *b, int64_t id, const char *debut)
+{
+    cJSON *j = api_email(b, id);
+    int trouve = 0;
+    const cJSON *ev;
+    cJSON_ArrayForEach(ev, cJSON_GetObjectItemCaseSensitive(j, "evenements"))
+        trouve |= strncmp(texte(ev, "debut"), debut, strlen(debut)) == 0;
+    cJSON_Delete(j);
+    return trouve;
+}
+
+/* Revue p4-integ : la convocation (.ics et texte), puis son annulation (.ics METHOD:CANCEL et
+ * « L'examen … du 16 décembre est annulé ») : la phrase de l'annulation ne fait pas revenir
+ * l'examen dans « À faire ». */
+static void test_agents_ia_annulation_ics(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "agia_annulation_ics", 1);
+    deposer(&b, "01.eml", "invitations/01-examen-convocation.eml", NULL);
+    int64_t id = deposer(&b, "03.eml", "invitations/03-examen-annulation.eml", NULL);
+    VERIFIER_EGAL_ENTIER(nb_evenements(&b, id), 0);
+    b.api.maintenant = utc(2026, 12, 14, 0, 0);
+    cJSON *j = api_lire(&b, "/api/tableau");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(j, "a_faire")), 0);
+    cJSON_Delete(j);
+    banc_fermer(&b);
+}
+
+/* Annulation écrite sans .ics : la date annulée n'est pas un rendez-vous ; les autres dates de
+ * l'e-mail, et la nouvelle date d'un examen reporté, restent. */
+static void test_agents_ia_annulation_texte(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "agia_annulation_texte", 1);
+    int64_t id = deposer_courriel(&b, "a.eml", ENTETES_DS "Message-ID: <annule1@supcom.tn>\r\n",
+                                  "L'examen de traitement du signal du 16 d\xC3\xA9" "cembre est annul\xC3\xA9.\n"
+                                  "Le TP 3 aura lieu le 18 d\xC3\xA9" "cembre \xC3\xA0 9h.");
+    VERIFIER_EGAL_ENTIER(nb_evenements(&b, id), 1);
+    VERIFIER(a_evenement(&b, id, "2026-12-18T09:00"));
+    id = deposer_courriel(&b, "b.eml", ENTETES_DS "Message-ID: <annule2@supcom.tn>\r\n",
+                          "L'examen du 21 d\xC3\xA9" "cembre est annul\xC3\xA9 et report\xC3\xA9 au 23 d\xC3\xA9"
+                          "cembre \xC3\xA0 9h.");
+    VERIFIER(a_evenement(&b, id, "2026-12-23T09:00"));
+    banc_fermer(&b);
+}
+
 /* Agent e branché : couche manquante → la relance refait la sécurité ; manquante encore →
  * quarantaine, suspect, alerte sentinelle/couches_manquantes. */
 static int relance_complete(void *contexte, RapportSecurite *r)
@@ -673,6 +734,8 @@ void suite_agents_ia(void)
     LANCER(test_agents_ia_reglages);
     LANCER(test_agents_ia_suspect_evenement_retenu);
     LANCER(test_agents_ia_ics_et_texte);
+    LANCER(test_agents_ia_annulation_ics);
+    LANCER(test_agents_ia_annulation_texte);
     LANCER(test_agents_ia_sentinelle);
     LANCER(test_agents_ia_cout_sans_ia);
 }
