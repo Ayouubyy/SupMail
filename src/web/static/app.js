@@ -2179,18 +2179,20 @@
       annoncer("Aucune modification.");
       return;
     }
+    /* La fiche a pu être fermée, ou celle d'un autre événement ouverte, pendant la requête. */
+    const memeFiche = () => !!etat.cal.fiche && etat.cal.fiche.id === evt.id;
     enAction("evt-" + evt.id, async () => {
       try {
         const r = await api("POST", adresseId("/api/evenement/", evt.id), corps);
         if (!objet(r.evenement) || r.evenement.id !== evt.id) throw new ErreurApi("format", 200, MESSAGES.format);
-        etat.cal.edition = false;
+        if (memeFiche()) etat.cal.edition = false;
         appliquerEvenement(r.evenement);
-        focusFiche("f-modifier");
+        if (memeFiche()) focusFiche("f-modifier");
         annoncer("Événement modifié : " + (ligne(r.evenement.titre) || "sans titre") + ".");
       } catch (e) {
         signalerConnexion(e);
         annoncer(messageErreur(e), true);
-        if (!$("f-formulaire")) return;                /* fiche fermée entre-temps */
+        if (!memeFiche() || !etat.cal.edition || !$("f-formulaire")) return;
         const id = e instanceof ErreurApi && e.genre === "http" ? champEvenement(e.champ) : null;
         marquerErreurs(CHAMPS_EVENEMENT, id ? { [id]: e.message } : {});
         $("f-erreur").textContent = id ? "" : messageErreur(e);

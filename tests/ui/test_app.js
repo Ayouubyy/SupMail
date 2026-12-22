@@ -1265,6 +1265,27 @@ test("calendrier : Enregistrer pendant la requête n'envoie qu'une fois", async 
   assert.equal(requetes(p, "POST", "/api/evenement/14").length, 1);
 });
 
+test("calendrier : la réponse d'une modification ne touche pas la fiche ouverte entre-temps", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => { api.erreurs["POST /api/evenement/12"] = [400, { erreur: "Titre refusé.", champ: "titre" }]; },
+  });
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-titre"), "Examen reporté");
+  p.api.retenir = true;
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  await ouvrirFiche(p, "c-14-2026-12-10");
+  exigerCle(p, "f-modifier").click();
+  exigerFocus(p, parId(p, "f-titre"));
+  p.api.liberer();
+  await attendre();
+  assert.equal(parId(p, "f-titre").value, "Atelier Git", "fiche de l'atelier");
+  assert.equal(parId(p, "f-titre-erreur").textContent, "", "l'erreur de l'examen n'y est pas");
+  assert.equal(parId(p, "f-titre").getAttribute("aria-invalid"), null);
+  exigerFocus(p, parId(p, "f-titre"), "le focus reste dans la fiche ouverte");
+});
+
 test("calendrier : supprimer depuis la fiche, en deux temps ; l'événement apparaît annulé", async () => {
   const p = await ouvrirCalendrier();
   await ouvrirFiche(p, "c-14-2026-12-10");
