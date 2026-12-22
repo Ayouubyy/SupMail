@@ -287,7 +287,7 @@ static void test_decision_mode_sans_ia(void)
     if (texte != NULL) {
         VERIFIER(strstr(texte, " INFO IA locale : disponible, classement avec l'IA\n") != NULL);
         VERIFIER(strstr(texte, " INFO IA locale : mode sans IA (serveur indisponible : connexion)\n") != NULL);
-        VERIFIER(strstr(texte, " INFO IA locale : mode sans IA (d\xC3\xA9sactiv\xC3\xA9" "e dans les r\xC3\xA9glages)\n") != NULL);
+        VERIFIER(strstr(texte, " INFO IA locale : mode sans IA (d\xC3\xA9sactiv\xC3\xA9" "e : --sans-ia ou r\xC3\xA9glages)\n") != NULL);
         VERIFIER(strstr(texte, "delai") == NULL);
     }
     free(texte);

@@ -13,19 +13,29 @@ depot/x.eml
   ├─ lecture, analyse MIME
   ├─ doublons : empreinte + empreinte du contenu (§3)
   ├─ orchestrateur_analyser (src/agents/orchestrateur.c)
-  │    1. sécurité §7.1–§7.5 (+ alertes de l'intake : doublon_different)
-  │    2. agent a : regles_classer (objet et texte nettoyés, règles de la base)
+  │    1. sécurité §7.1–§7.5, puis agent e (crochet sentinelle, une relance)
+  │       (+ alertes de l'intake : doublon_different)
+  │    2. agent a : regles_classer_sure (objet et texte nettoyés, règles de la base),
+  │       puis agents b et f et la décision du §8 (crochet classer, jamais pour SUSPECT)
   │    3. F8 / F9 : SUSPECT, statut final
-  │    4. agenda : parties text/calendar et pièces .ics → ics_analyser
+  │    4. agenda : parties text/calendar et pièces .ics → ics_analyser, puis agent c et f
+  │       (crochet evenements ; sans IA et retenus pour un e-mail SUSPECT)
   │    5. agent d : priorité de chaque événement
   ├─ quarantaine : copie nettoyée dans quarantaine/ (avant l'écriture en base)
   └─ orchestrateur_enregistrer : une seule transaction stockage_enregistrer
        e-mail, pièces, alertes, classification, événements, annulations, usage des règles
 ```
 
-Les crochets de la phase 4 (`CrochetsAgents` : sentinelle, classer, evenements) valent NULL en v1 :
-`ContexteIntake.agents` reste NULL tant que la phase 4 ne les branche pas. L'enchaînement ne
-changera pas. Ce que rendent les crochets est borné (revue p3-core) : chacun écrit ses alertes
+Les crochets de la phase 4 (`CrochetsAgents` : sentinelle, classer, evenements) valaient NULL en
+v1. En phase 4, `surveiller` et `importer` mettent dans `ContexteIntake.agents` ceux de
+`src/agents/agents_ia.c` (un `AgentsIa` par processus : client de llama-server, cache sur la table
+`cache_ia`, réglages `ia_url` et `ia_active` relus à chaque e-mail, mode sans IA) ; sans crochets,
+l'orchestrateur reste celui de la v1 (règles seules, sans dates du texte). Le crochet sentinelle
+reçoit de quoi refaire la sécurité une fois (`sentinelle_controler`) ; le crochet classer reçoit le
+drapeau « règle très sûre » de l'agent a ; le crochet evenements est appelé aussi pour un e-mail
+SUSPECT (`EntreeAgents.suspect`), qui n'envoie rien à l'IA et dont les dates du texte sont
+retenues comme ses `.ics`. Une date du texte au même moment qu'un événement que le `.ics` du même
+e-mail invite ou annule, ou d'une phrase qui annonce une annulation, n'est pas ajoutée. Ce que rendent les crochets est borné (revue p3-core) : chacun écrit ses alertes
 dans une liste vide à part, ajoutée ensuite à celle de l'e-mail, et les gravités déjà là sont
 remises au maximum de l'avant et de l'après (un crochet ne peut ni retirer ni abaisser une
 alerte) ; les événements de l'agent c sont forcés en source `texte`, sans UID ni SEQUENCE, dates
@@ -160,11 +170,16 @@ par démarrage (GET compris), Origin, en-têtes de sécurité, limites HTTP.
 
 ## 7. Ligne de commande
 
-- `surveiller [--conserver] [--port N] [--sans-web]` : une seule boucle. Chaque passe dure une
+- `surveiller [--conserver] [--port N] [--sans-web] [--sans-ia]` : une seule boucle. Chaque passe dure une
   seconde, découpée en dix tranches de 100 ms ; dans chaque tranche, `serveur_attendre` sert les
   requêtes jusqu'à l'échéance. (`serveur_poll` rend la main dès qu'un événement arrive : sous trafic
   web, des tranches de `serveur_poll(100)` raccourcissaient la passe. `serveur_attendre`, ajouté à
   `serveur.c`, attend jusqu'à l'heure fixée.) `intake_surveiller_avec` reçoit cette attente.
+  Le client de l'IA partage cette boucle (`serveur_boucle`) : pendant un appel à llama-server, le
+  tableau de bord répond toujours. Les passes tournent entre deux tranches, jamais dans un
+  gestionnaire mongoose (le client n'est pas réentrant).
+- `importer [--sans-ia] <dossier>` : le client de l'IA a sa propre boucle. `--sans-ia` (aussi pour
+  `surveiller`) : règles seules, réglages `ia_*` non lus.
 - `tableau [--port N]` : le serveur seul, sans le verrou de `surveiller` (il ne fait que lire et
   corriger ; SQLite en WAL laisse lire pendant une écriture).
 - Port : 1024–65535, ou 0 (port libre, adresse affichée). Ports privilégiés (dont 80) refusés avant
@@ -188,6 +203,7 @@ par démarrage (GET compris), Origin, en-têtes de sécurité, limites HTTP.
 | `tests/test_cli.c` | colonnes de `lister` et `afficher`, ports refusés, port pris, `surveiller` avec et sans tableau de bord, `tableau` à côté d'une surveillance |
 | `tests/test_serveur.c` | `serveur_attendre` (durée, requêtes servies pendant l'attente) |
 | `tests/test_bout_en_bout.c` | fixtures → intake → orchestrateur → base → API, puis le vrai serveur avec le client mongoose |
+| `tests/test_agents_ia.c` | (phase 4) intake → orchestrateur avec les agents → base → API, contre le faux llama-server : réponse invalide, serveur arrêté, injection cachée, « DS … le 3 décembre à 9h, amphi A », cache, accord, règle très sûre, réglages `ia_*`, `--sans-ia`, SUSPECT retenu, `.ics` et texte, annulations (`.ics` et texte), titres masqués, réception après l'an 9999, sentinelle, coût du branchement sans IA |
 
 Les invitations de `tests/fixtures/invitations/` (voir son README) suivent un examen : convocation
 Outlook, report, annulation d'un autre expéditeur (ignorée), annulation usurpée avec une pièce
@@ -198,5 +214,6 @@ montrent que les annulations ignorées le sont bien à cause de l'expéditeur et
 
 - L'interface (`index.html`, `app.js`, `style.css`) est écrite à part (branche `p3-ui`) sur ce
   contrat.
-- Phase 4 : brancher les agents b, c, e, f sur `CrochetsAgents`.
+- Phase 4 : agents b, c, e, f branchés sur `CrochetsAgents` (`agents_ia.c`). Reste : le nom du
+  modèle dans la clé du cache (aujourd'hui vide), une mesure sur un vrai llama-server.
 - Phase 5 : page de réglages (règles, noms protégés, expéditeurs connus), calendrier complet.

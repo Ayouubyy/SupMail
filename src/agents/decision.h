@@ -63,15 +63,16 @@ int decision_classer(const Classification *regles, int tres_sure, const Resultat
 
 /*
  * Mode sans IA (§8) : l'orchestrateur n'utilise que les agents a, d, e, le parsing .ics et
- * l'extracteur de dates à règles quand l'IA est désactivée (ia_active = 0 : pas de client) ou
- * que llama-server ne répond pas (/health en échec, délai dépassé : client_ia_disponible).
+ * l'extracteur de dates à règles quand l'IA est désactivée (--sans-ia, ia_active = 0, ia_url
+ * refusée : pas de client) ou que llama-server ne répond pas (/health en échec, délai dépassé :
+ * client_ia_disponible).
  * Une ligne INFO est écrite au journal quand le mode change (avec IA ↔ sans IA), et au premier
  * état connu ; jamais de donnée personnelle (seulement la cause : « connexion », « delai »…).
  */
 typedef enum {
     MODE_IA_INCONNU = 0,     /* rien d'observé encore (compte comme sans IA) */
     MODE_IA_AVEC,
-    MODE_IA_DESACTIVEE,      /* sans IA : réglage ia_active = 0 */
+    MODE_IA_DESACTIVEE,      /* sans IA : --sans-ia, ia_active = 0 ou ia_url refusée */
     MODE_IA_INDISPONIBLE     /* sans IA : serveur arrêté, lent ou en erreur */
 } EtatModeIa;
 

@@ -143,12 +143,13 @@ static void test_cli_analyser_saut_de_ligne(void)
     free(d);
 }
 
-/* Importe les fixtures dans un dossier de données neuf ; renvoie ce dossier (à libérer). */
+/* Importe les fixtures dans un dossier de données neuf ; renvoie ce dossier (à libérer). Règles
+ * seules (--sans-ia) : la sortie ne dépend pas d'un llama-server lancé sur la machine. */
 static char *importer_fixtures(Resultat *r)
 {
     char *d = mt_dossier_temp("cli");
-    const char *argv[] = { "supmail", "--donnees", d, "importer", "tests/fixtures" };
-    *r = lancer(5, argv);
+    const char *argv[] = { "supmail", "--donnees", d, "importer", "--sans-ia", "tests/fixtures" };
+    *r = lancer(6, argv);
     return d;
 }
 
@@ -281,8 +282,8 @@ static void test_cli_securite(void)
     ecrire_courriel(source, "c.eml", ENTETES_CLI("Couleurs\x1b[2J\x1b]0;titre\x07 fin", "c"),
                     "Texte \x1b[31mrouge\x1b[0m et \xC2\x9B" "1m gras.", NULL, 0);
     char *d = mt_dossier_temp("cli_securite");
-    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", source };
-    Resultat r = lancer(5, argv_imp);
+    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", "--sans-ia", source };
+    Resultat r = lancer(6, argv_imp);
     VERIFIER_EGAL_ENTIER(r.code, 0);
     VERIFIER(strstr(r.sortie, "2 enregistr\xC3\xA9(s), 0 doublon(s), 1 en quarantaine") != NULL);
     liberer(&r);
@@ -680,8 +681,8 @@ static void test_cli_lister_afficher_classement(void)
         free(src);
     }
     char *d = mt_dossier_temp("cli_classement");
-    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", source };
-    Resultat r = lancer(5, argv_imp);
+    const char *argv_imp[] = { "supmail", "--donnees", d, "importer", "--sans-ia", source };
+    Resultat r = lancer(6, argv_imp);
     VERIFIER_EGAL_ENTIER(r.code, 0);
     liberer(&r);
 
@@ -711,7 +712,9 @@ static void test_cli_lister_afficher_classement(void)
     VERIFIER(strstr(r.sortie, " %, source : regle)\n") != NULL);
     VERIFIER(strstr(r.sortie, "\xC3\x89tiquettes : ") != NULL);
     VERIFIER(strstr(r.sortie, "Justification : ") != NULL);
-    VERIFIER(strstr(r.sortie, "\xC3\x89v\xC3\xA9nements :\n  (aucun)\n") != NULL);
+    /* La date du texte, trouvée par l'agent c (extracteur à règles sans IA). */
+    VERIFIER(strstr(r.sortie, "\xC3\x89v\xC3\xA9nements :\n  - 2027-01-04 08:30  ") != NULL);
+    VERIFIER(strstr(r.sortie, "(examen, priorit\xC3\xA9 ") != NULL);
     liberer(&r);
 
     const char *argv_e[] = { "supmail", "--donnees", d, "afficher", id_evt };
@@ -983,6 +986,99 @@ static void test_cli_tableau(void)
     free(d);
 }
 
+/* Nombre de lignes du journal de d qui contiennent motif (-1 : journal illisible). */
+static int lignes_journal(const char *d, const char *motif)
+{
+    char *j = pf_joindre(d, "journal");
+    char *f = pf_joindre(j, "supmail.log");
+    unsigned char *t = NULL;
+    size_t n = 0;
+    int nb = -1;
+    if (pf_lire_fichier(f, 1 << 20, &t, &n) == SM_OK) {
+        nb = 0;
+        for (size_t i = 0, lg = strlen(motif); lg > 0 && i + lg <= n; i++)
+            nb += memcmp(t + i, motif, lg) == 0;
+    }
+    free(t);
+    free(f);
+    free(j);
+    return nb;
+}
+
+#define SANS_IA_DESACTIVEE "INFO IA locale : mode sans IA (d\xC3\xA9sactiv\xC3\xA9" "e : --sans-ia ou r\xC3\xA9glages)"
+
+/* --sans-ia (« importer », « surveiller ») et les réglages ia_active, ia_url : jamais d'IA, une
+ * ligne INFO au journal ; une adresse qui n'est pas de bouclage est refusée (ligne AVERT). */
+static void test_cli_sans_ia(void)
+{
+    char *source = mt_dossier_temp("cli_sans_ia_src");
+    ecrire_courriel(source, "a.eml", ENTETES_CLI("Attestation", "sans-ia"), "Votre attestation.", NULL, 0);
+
+    char *d = mt_dossier_temp("cli_sans_ia");
+    const char *argv[] = { "supmail", "--donnees", d, "importer", "--sans-ia", source };
+    Resultat r = lancer(6, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(strstr(r.sortie, "1 enregistr\xC3\xA9(s)") != NULL);
+    VERIFIER_EGAL_ENTIER(lignes_journal(d, SANS_IA_DESACTIVEE), 1);
+    VERIFIER_EGAL_ENTIER(lignes_journal(d, "IA locale"), 1);
+    liberer(&r);
+    free(d);
+
+    /* Réglages : ia_active = 0, puis une adresse refusée. */
+    const char *const CLES[] = { "ia_active", "ia_url" };
+    const char *const VALEURS[] = { "0", "http://192.168.1.10:8081" };
+    for (int k = 0; k < 2; k++) {
+        d = mt_dossier_temp(k == 0 ? "cli_ia_inactive" : "cli_ia_url");
+        char *bd = pf_joindre(d, "supmail.db");
+        Stockage *s = NULL;
+        VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+        VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, CLES[k], VALEURS[k]), SM_OK);
+        stockage_fermer(s);
+        const char *argv2[] = { "supmail", "--donnees", d, "importer", source };
+        r = lancer(5, argv2);
+        VERIFIER_EGAL_ENTIER(r.code, 0);
+        VERIFIER(strstr(r.sortie, "1 enregistr\xC3\xA9(s)") != NULL);
+        VERIFIER_EGAL_ENTIER(lignes_journal(d, SANS_IA_DESACTIVEE), 1);
+        VERIFIER_EGAL_ENTIER(lignes_journal(d, "AVERT IA locale : r\xC3\xA9glage ia_url refus\xC3\xA9"), k);
+        VERIFIER_EGAL_ENTIER(lignes_journal(d, "192.168"), 0);
+        liberer(&r);
+        free(bd);
+        free(d);
+    }
+
+    /* « surveiller --sans-ia » ; mauvaises utilisations. */
+    d = mt_dossier_temp("cli_surveiller_sans_ia");
+    char *depot = pf_joindre(d, "depot");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(depot), SM_OK);
+    char *dst = pf_joindre(depot, "a.eml");
+    char *src = pf_joindre(source, "a.eml");
+    VERIFIER_EGAL_ENTIER(pf_copier_fichier(src, dst), SM_OK);
+    Pilote p;
+    memset(&p, 0, sizeof p);
+    p.attendus = 1;
+    cli_definir_crochet(piloter, &p);
+    const char *argv3[] = { "supmail", "--donnees", d, "surveiller", "--sans-ia", "--port", "0" };
+    r = lancer(7, argv3);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER_EGAL_ENTIER(p.total, 1);
+    VERIFIER_EGAL_ENTIER(lignes_journal(d, SANS_IA_DESACTIVEE), 1);
+    liberer(&r);
+    const char *argv4[] = { "supmail", "--donnees", d, "tableau", "--sans-ia" };
+    r = lancer(5, argv4);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    const char *argv5[] = { "supmail", "--donnees", d, "importer", "--sans-ia" };
+    r = lancer(5, argv5);
+    VERIFIER_EGAL_ENTIER(r.code, 2);
+    liberer(&r);
+    free(src);
+    free(dst);
+    free(depot);
+    free(d);
+    free(source);
+}
+
 void suite_cli(void)
 {
     LANCER(test_cli_variable_donnees_accentuee);
@@ -1005,4 +1101,5 @@ void suite_cli(void)
     LANCER(test_cli_port_pris);
     LANCER(test_cli_surveiller_web);
     LANCER(test_cli_tableau);
+    LANCER(test_cli_sans_ia);
 }

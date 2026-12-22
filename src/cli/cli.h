@@ -3,14 +3,15 @@
  *
  *   supmail [--donnees DOSSIER] <commande> [arguments]
  *
- *   surveiller [--conserver] [--port N] [--sans-web]
+ *   surveiller [--conserver] [--port N] [--sans-web] [--sans-ia]
  *                              traite le dossier de dépôt toutes les secondes et sert le tableau
  *                              de bord sur http://127.0.0.1:N (8080 par défaut) dans la même
  *                              boucle (serveur_poll par tranches de 100 ms) ; --sans-web : sans
  *                              tableau de bord
  *   tableau [--port N]         sert le tableau de bord seul (sans verrou : une surveillance
  *                              --sans-web peut tourner à côté)
- *   importer <dossier>         copie les .eml d'un dossier dans le dépôt
+ *   importer [--sans-ia] <dossier>
+ *                              copie les .eml d'un dossier dans le dépôt et les traite
  *   lister [-n N]              derniers e-mails : statut, catégorie, confiance, événements,
  *                              justification
  *   afficher <id>              un e-mail : classement, pièces jointes, alertes, événements
@@ -20,6 +21,9 @@
  * privilégiés (dont 80) sont refusés avant tout (code 2). Un port déjà pris, ou refusé par
  * serveur_demarrer, donne un message en français (code 1). Ctrl+C arrête proprement : le serveur
  * est fermé, la base et le verrou rendus.
+ * --sans-ia : classement par les règles seules, sans llama-server ni réglages ia_* (agents_ia.h ;
+ * sinon, réglages ia_url et ia_active relus à chaque e-mail, client sur la boucle du tableau de
+ * bord pour « surveiller »).
  * Tout texte venu d'un e-mail passe par util/terminal.h avant d'être écrit.
  */
 #ifndef SUPMAIL_CLI_H

@@ -81,11 +81,18 @@ static int agrandir(Arene *a, void **t, size_t nb, size_t *cap, size_t taille, s
 }
 
 typedef struct {
+    int64_t debut;
+    int     journee;
+} Moment;
+
+typedef struct {
     Arene                   *a;
     EnregistrementEvenement *evts;
     size_t                   nb, cap;
     AnnulationEvenement     *annulations;
     size_t                   nb_annulations, cap_annulations;
+    Moment                  *annules;   /* débuts des événements annulés par les .ics de l'e-mail */
+    size_t                   nb_annules, cap_annules;
 } Agenda;
 
 static int ajouter_evenement(Agenda *g, const EnregistrementEvenement *ev)
@@ -97,6 +104,74 @@ static int ajouter_evenement(Agenda *g, const EnregistrementEvenement *ev)
     g->evts = t;
     g->evts[g->nb++] = *ev;
     return SM_OK;
+}
+
+static int ajouter_annule(Agenda *g, int64_t debut, int journee)
+{
+    void *t = g->annules;
+    int code = agrandir(g->a, &t, g->nb_annules, &g->cap_annules, sizeof *g->annules,
+                        ORCHESTRATEUR_ANNULATIONS_MAX);
+    if (code != SM_OK)
+        return code == SM_ERR_LIMITE ? SM_OK : code;
+    g->annules = t;
+    g->annules[g->nb_annules++] = (Moment){ debut, journee };
+    return SM_OK;
+}
+
+static int64_t jour_tunis(int64_t t)   /* Africa/Tunis : UTC+1 toute l'année */
+{
+    int64_t x = t + 3600;
+    return x >= 0 ? x / 86400 : -((-x + 86399) / 86400);
+}
+
+/* Même rendez-vous : même début, ou même jour à Tunis quand l'un des deux est sans heure. */
+static int meme_moment(int64_t debut, int journee, const EnregistrementEvenement *ev)
+{
+    return debut == ev->debut || ((journee || ev->journee) && jour_tunis(debut) == jour_tunis(ev->debut));
+}
+
+/* Rendez-vous déjà donné par une invitation .ics du même e-mail, ou annulé par elle : la phrase
+ * du texte qui l'annonce n'en fait pas un second, ni ne fait revenir l'examen annulé. */
+static int deja_dans_ics(const Agenda *g, const EnregistrementEvenement *ev)
+{
+    for (size_t i = 0; i < g->nb; i++)
+        if (g->evts[i].source != NULL && strcmp(g->evts[i].source, "ics") == 0
+            && meme_moment(g->evts[i].debut, g->evts[i].journee, ev))
+            return 1;
+    for (size_t i = 0; i < g->nb_annules; i++)
+        if (meme_moment(g->annules[i].debut, g->annules[i].journee, ev))
+            return 1;
+    return 0;
+}
+
+/* mot (minuscules ASCII) dans s, casse ASCII ignorée. */
+static int contient(const char *s, const char *mot)
+{
+    size_t m = strlen(mot);
+    for (; s != NULL && *s != '\0'; s++) {
+        size_t i = 0;
+        while (i < m && s[i] != '\0' && (s[i] >= 'A' && s[i] <= 'Z' ? s[i] - 'A' + 'a' : s[i]) == mot[i])
+            i++;
+        if (i == m)
+            return 1;
+    }
+    return 0;
+}
+
+/* Titre (la phrase de la date) qui annonce une annulation sans nouvelle date (« L'examen du 16
+ * décembre est annulé ») : ce n'est pas un rendez-vous. Avec « reporté », « décalé »,
+ * « remplacé », « rattrapage »…, toutes les dates de la phrase restent : mieux vaut l'ancienne en
+ * trop que la nouvelle perdue. */
+static int annonce_annulation(const char *titre)
+{
+    static const char *const NOUVELLE_DATE[] = { "report", "repouss", "remplac", "decal",
+                                                 "d\xC3\xA9" "cal", "rattrap" };
+    if (!contient(titre, "annul"))
+        return 0;
+    for (size_t i = 0; i < sizeof NOUVELLE_DATE / sizeof NOUVELLE_DATE[0]; i++)
+        if (contient(titre, NOUVELLE_DATE[i]))
+            return 0;
+    return 1;
 }
 
 /* Annulation de l'UID : de toute la série, ou de la seule occurrence visée (exception). */
@@ -206,16 +281,18 @@ static int garde_fermer(RapportSecurite *rs, EntreeAgents *entree, GardeCrochet 
     return code;
 }
 
-/* Réponse de la sentinelle, gravités gardées. */
-static int sentinelle_ok(Arene *a, const OptionsOrchestrateur *o, RapportSecurite *rs, int *ok)
+/* Relance de l'agent e : la sécurité refaite sur le même e-mail (sentinelle.h). */
+typedef struct {
+    Arene                      *a;
+    const Email                *e;
+    const OptionsOrchestrateur *o;
+} RelanceSecurite;
+
+static int relancer_securite(void *contexte, RapportSecurite *rs)
 {
-    GravitesAvant g;
-    int code = noter_gravites(a, rs, &g);
-    if (code != SM_OK)
-        return code;
-    *ok = o->agents.sentinelle(o->agents.contexte_sentinelle, rs);
-    retablir_gravites(rs, &g);
-    return SM_OK;
+    const RelanceSecurite *r = contexte;
+    securite_liberer(rs);
+    return securite_analyser(r->a, r->e, r->o->securite, rs);
 }
 
 static int etape_securite(Arene *a, const Email *e, const OptionsOrchestrateur *o, RapportSecurite *rs)
@@ -223,21 +300,8 @@ static int etape_securite(Arene *a, const Email *e, const OptionsOrchestrateur *
     int code = securite_analyser(a, e, o->securite, rs);
     if (code != SM_OK || o->agents.sentinelle == NULL)
         return code;
-    int ok = 0;
-    code = sentinelle_ok(a, o, rs, &ok);
-    if (code != SM_OK || ok)
-        return code;
-    /* Rapport incomplet : la sécurité est refaite une fois. */
-    securite_liberer(rs);
-    code = securite_analyser(a, e, o->securite, rs);
-    if (code == SM_OK)
-        code = sentinelle_ok(a, o, rs, &ok);
-    if (code != SM_OK || ok)
-        return code;
-    code = alertes_ajouter(&rs->alertes, "sentinelle", "rapport_incomplet", GRAV_HAUTE,
-                           "couches appliqu\xC3\xA9" "es : 0x%02x", rs->couches);
-    decider(rs, 0);
-    return code;
+    RelanceSecurite r = { a, e, o };
+    return o->agents.sentinelle(o->agents.contexte_sentinelle, rs, relancer_securite, &r);
 }
 
 static int alertes_amont_valides(const OptionsOrchestrateur *o)
@@ -367,6 +431,8 @@ static int lire_invitations(Arene *a, const Email *e, RapportSecurite *rs, Agend
             const EvenementIcs *x = &evts[i];
             if (x->annule) {
                 code = ajouter_annulation(g, x->uid, x->exception, x->occurrence);
+                if (code == SM_OK)
+                    code = ajouter_annule(g, x->debut, x->journee);
             } else {
                 EnregistrementEvenement ev;
                 memset(&ev, 0, sizeof ev);
@@ -484,7 +550,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     } else {
         regles = regles_par_defaut(&nb_regles);
     }
-    int64_t reception = o->reception > 0 ? o->reception : pf_maintenant();
+    int64_t reception = o->reception > 0 && o->reception <= INSTANT_MAX ? o->reception : pf_maintenant();
     RapportSecurite *rs = &r->securite;
 
     /* 1. Sécurité (agent e), puis les alertes de l'intake. */
@@ -505,8 +571,9 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     Email nettoye = *e;
     if (rs->texte.objet != NULL)
         nettoye.objet = rs->texte.objet;
-    code = regles_classer_detail(&nettoye, rs->texte.texte, rs->suspect, regles, nb_regles, cl,
-                                 declenchees);
+    int tres_sure = 0;
+    code = regles_classer_sure(&nettoye, rs->texte.texte, rs->suspect, regles, nb_regles, cl,
+                               declenchees, &tres_sure);
     if (code != SM_OK)
         return code;
     r->classement = cl;
@@ -524,7 +591,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
 
     /* Phase 4 : agents b et f (crochet classer). F8 : jamais pour un e-mail SUSPECT. */
     Classification avis = *cl;
-    EntreeAgents entree = { e, rs, &avis, declenchees, reception, NULL };
+    EntreeAgents entree = { e, rs, &avis, declenchees, reception, NULL, tres_sure, 0 };
     GardeCrochet garde;
     if (!rs->suspect && o->agents.classer != NULL) {
         const char *source = "regle";
@@ -543,16 +610,18 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     decider(rs, 0);
     r->statut = statut_final(rs, cl);
 
-    /* 4. Agenda : .ics, puis agent c (crochet evenements, jamais pour un e-mail SUSPECT). Rien pour
-     * un e-mail en quarantaine. Les événements d'un e-mail SUSPECT, classé SUSPECT ou signalé par
-     * une alerte moyenne de l'intake sont retenus (stockage.h) et ses annulations écartées. */
+    /* 4. Agenda : .ics, puis agent c (crochet evenements ; prévenu, sans IA, pour un e-mail
+     * SUSPECT). Rien pour un e-mail en quarantaine. Les événements d'un e-mail SUSPECT, classé
+     * SUSPECT ou signalé par une alerte moyenne de l'intake sont retenus (stockage.h) et ses
+     * annulations écartées. */
     Agenda g;
     memset(&g, 0, sizeof g);
     g.a = a;
-    int retenir = rs->suspect || cl->categorie == CAT_SUSPECT || alerte_amont_moyenne(o);
+    entree.suspect = rs->suspect || cl->categorie == CAT_SUSPECT;
+    int retenir = entree.suspect || alerte_amont_moyenne(o);
     if (strcmp(r->statut, "quarantaine") != 0) {
         code = lire_invitations(a, e, rs, &g);
-        if (code == SM_OK && !rs->suspect && o->agents.evenements != NULL) {
+        if (code == SM_OK && o->agents.evenements != NULL) {
             EnregistrementEvenement *texte = NULL;
             size_t nb_texte = 0;
             code = garde_ouvrir(a, rs, &entree, &garde);
@@ -567,7 +636,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
                     break;
                 }
                 EnregistrementEvenement ev = texte[i];
-                if (borner_evenement_texte(&ev))
+                if (borner_evenement_texte(&ev) && !deja_dans_ics(&g, &ev) && !annonce_annulation(ev.titre))
                     code = ajouter_evenement(&g, &ev);
             }
             /* Le crochet a pu ajouter des alertes : statut décidé de nouveau. En quarantaine,

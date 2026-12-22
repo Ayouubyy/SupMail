@@ -53,8 +53,8 @@
   - security flagged the email → SUSPECT whatever the AI says (b isn't even called for prompt content);
   - otherwise → b's answer when it passed the guard;
   - F9: final confiance < 0.6 → `a_verifier`.
-- **No-AI mode:** if `/health` fails, `ia_active` = 0, or a call times out, the orchestrator uses only a, d, e and `.ics` (plus the rule-based date extractor). The app keeps working, and a single INFO line is logged when the mode changes.
-- **IA cache (§9 `cache_ia`).** Key = SHA-256 of (agent name, prompt version, model name, content **without** the random delimiter). Value = the validated JSON. A hit skips the call.
+- **No-AI mode:** if `/health` fails, `ia_active` = 0, `ia_url` is not a loopback address (refused, one AVERT line), `--sans-ia` is given to `surveiller` or `importer`, or a call times out, the orchestrator uses only a, d, e and `.ics` (plus the rule-based date extractor). The app keeps working, and a single INFO line is logged when the mode changes. `ia_active` and `ia_url` are read again for every email (`src/agents/agents_ia.c`).
+- **IA cache (§9 `cache_ia`).** Key = SHA-256 of (agent name, prompt version, model name, content **without** the random delimiter). Value = the validated JSON. A hit skips the call. (Round 2: the model name is still empty — SupMail doesn't know which model llama-server loaded; empty `cache_ia` after changing models.)
 - **Performance and resources:** < 10 s per email with the AI on an 8 GB laptop, < 4 GB of RAM in total with the model loaded. The 3B Q4 model with `-c 4096` uses about 2.5–3 GB; this is measured by the user, and `scripts/mesurer-ia.ps1` reports it.
 
 ## Work split

@@ -1,5 +1,6 @@
 /* cli.c — interface en ligne de commande (voir cli.h). */
 #include "cli/cli.h"
+#include "agents/agents_ia.h"
 #include "agents/categories.h"
 #include "agents/echeances.h"
 #include "intake/surveillance.h"
@@ -31,16 +32,18 @@ static const char *const USAGE =
     "Usage : supmail [--donnees DOSSIER] <commande> [arguments]\n"
     "\n"
     "Commandes :\n"
-    "  surveiller [--conserver] [--port N] [--sans-web]\n"
+    "  surveiller [--conserver] [--port N] [--sans-web] [--sans-ia]\n"
     "                             traite le dossier de d\xC3\xA9p\xC3\xB4t toutes les secondes et sert le tableau de bord\n"
     "                             sur http://127.0.0.1:N (8080 par d\xC3\xA9" "faut) ; Ctrl+C pour arr\xC3\xAAter\n"
     "  tableau [--port N]         sert seulement le tableau de bord (Ctrl+C pour arr\xC3\xAAter)\n"
-    "  importer <dossier>         copie les fichiers .eml d'un dossier dans le d\xC3\xA9p\xC3\xB4t et les traite\n"
+    "  importer [--sans-ia] <dossier>\n"
+    "                             copie les fichiers .eml d'un dossier dans le d\xC3\xA9p\xC3\xB4t et les traite\n"
     "  lister [-n N]              affiche les N derniers e-mails enregistr\xC3\xA9s (20 par d\xC3\xA9" "faut)\n"
     "  afficher <id>              affiche un e-mail enregistr\xC3\xA9 : classement, pi\xC3\xA8" "ces jointes, alertes,\n"
     "                             \xC3\xA9v\xC3\xA9nements\n"
     "  analyser <fichier.eml>     analyse un fichier sans rien enregistrer\n"
     "\n"
+    "--sans-ia : classement par les r\xC3\xA8gles seules, sans l'IA locale (llama-server).\n"
     "Port : 1024 \xC3\xA0 65535, ou 0 pour un port libre choisi par le syst\xC3\xA8me.\n"
     "Dossier de donn\xC3\xA9" "es : --donnees, sinon la variable SUPMAIL_DONNEES,\n"
     "sinon %LOCALAPPDATA%\\SupMail (Windows) ou ~/.local/share/supmail (Linux).\n";
@@ -248,8 +251,19 @@ static void attendre_tranche(void *contexte, int ms)
 
 /* ---- surveiller ---- */
 
-static int cmd_surveiller(const char *donnees, int conserver, int web, int port, FILE *sortie,
-                          FILE *erreurs)
+/* Agents de la phase 4 (agents_ia.h), sur la boucle du tableau de bord s'il y en a un. NULL
+ * (mémoire insuffisante) : classement par les règles seules. */
+static AgentsIa *creer_agents_ia(Stockage *s, const ConfigSecurite *cfg, ServeurWeb *w, int sans_ia,
+                                 FILE *erreurs)
+{
+    AgentsIa *ia = NULL;
+    if (agents_ia_creer(&ia, s, cfg, w != NULL ? serveur_boucle(w) : NULL, sans_ia) != SM_OK)
+        fputs("Erreur : m\xC3\xA9moire insuffisante, classement par les r\xC3\xA8gles seules.\n", erreurs);
+    return ia;
+}
+
+static int cmd_surveiller(const char *donnees, int conserver, int web, int port, int sans_ia,
+                          FILE *sortie, FILE *erreurs)
 {
     if (intake_preparer_dossiers(donnees) != SM_OK) {
         fprintf(erreurs, "Erreur : impossible de pr\xC3\xA9parer le dossier de donn\xC3\xA9" "es %s.\n", donnees);
@@ -294,6 +308,8 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     ctx.conserver = conserver;
     ctx.securite = &cfg;   /* limite de débit comprise (§7.1) */
     ctx.taille_max = cfg.taille_email_max;
+    AgentsIa *ia = creer_agents_ia(s, &cfg, w, sans_ia, erreurs);
+    ctx.agents = agents_ia_crochets(ia);
     char *depot = pf_joindre(donnees, "depot");
     fprintf(sortie, "Surveillance de %s \xE2\x80\x94 Ctrl+C pour arr\xC3\xAAter.\n", depot ? depot : donnees);
     fflush(sortie);
@@ -303,6 +319,7 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     /* Une seule boucle : une passe par seconde, le serveur web entre deux (tranches de 100 ms). */
     intake_surveiller_avec(&ctx, &arret_demande, attendre_tranche, w);
     signal(SIGINT, SIG_DFL);
+    agents_ia_liberer(ia);   /* avant la boucle du tableau de bord, qu'il partage */
     serveur_arreter(w);
     fputs("Surveillance arr\xC3\xAAt\xC3\xA9" "e.\n", sortie);
     journal_fermer();
@@ -342,7 +359,7 @@ static int cmd_tableau(const char *donnees, int port, FILE *sortie, FILE *erreur
 
 /* ---- importer ---- */
 
-static int cmd_importer(const char *donnees, const char *source, FILE *sortie, FILE *erreurs)
+static int cmd_importer(const char *donnees, const char *source, int sans_ia, FILE *sortie, FILE *erreurs)
 {
     if (intake_preparer_dossiers(donnees) != SM_OK) {
         fprintf(erreurs, "Erreur : impossible de cr\xC3\xA9" "er le dossier de donn\xC3\xA9" "es %s.\n", donnees);
@@ -415,6 +432,8 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
     intake_contexte_defaut(&ctx, donnees, s);
     ctx.securite = &cfg;
     ctx.taille_max = cfg.taille_email_max;
+    AgentsIa *ia = creer_agents_ia(s, &cfg, NULL, sans_ia, erreurs);
+    ctx.agents = agents_ia_crochets(ia);
     /* Seuls les fichiers que nous venons de copier (complets) sont traités tout de suite ;
      * un fichier posé à la main dans depot/ attend d'être stable, comme avec « surveiller ». */
     EtatPasses *etat = intake_etat_creer();
@@ -427,6 +446,7 @@ static int cmd_importer(const char *donnees, const char *source, FILE *sortie, F
     if (code == SM_OK)
         code = intake_passe(&ctx, etat, &st);
     intake_etat_liberer(etat);
+    agents_ia_liberer(ia);
     journal_fermer();
     arene_liberer(a);
     stockage_fermer(s);
@@ -706,7 +726,7 @@ static int cmd_analyser(const char *fichier, FILE *sortie, FILE *erreurs)
 
 /* Options de « surveiller » (surveiller = 1) et de « tableau ». */
 typedef struct {
-    int conserver, sans_web, port, port_donne;
+    int conserver, sans_web, sans_ia, port, port_donne;
 } OptionsBoucle;
 
 /* Lit argv[i..] ; 0 si tout est valide, sinon le code de sortie (2), message déjà écrit. */
@@ -717,6 +737,8 @@ static int lire_options_boucle(int argc, char **argv, int i, int surveiller, Opt
     for (; i < argc; i++) {
         if (surveiller && strcmp(argv[i], "--conserver") == 0) {
             o->conserver = 1;
+        } else if (surveiller && strcmp(argv[i], "--sans-ia") == 0) {
+            o->sans_ia = 1;
         } else if (surveiller && strcmp(argv[i], "--sans-web") == 0) {
             o->sans_web = 1;
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
@@ -764,13 +786,15 @@ int cli_executer(int argc, char **argv, FILE *sortie, FILE *erreurs)
     if (strcmp(commande, "surveiller") == 0) {
         resultat = lire_options_boucle(argc, argv, i, 1, &o, erreurs);
         if (resultat == 0)
-            resultat = cmd_surveiller(donnees, o.conserver, !o.sans_web, o.port, sortie, erreurs);
+            resultat = cmd_surveiller(donnees, o.conserver, !o.sans_web, o.port, o.sans_ia, sortie, erreurs);
     } else if (strcmp(commande, "tableau") == 0) {
         resultat = lire_options_boucle(argc, argv, i, 0, &o, erreurs);
         if (resultat == 0)
             resultat = cmd_tableau(donnees, o.port, sortie, erreurs);
     } else if (strcmp(commande, "importer") == 0) {
-        resultat = i + 1 == argc ? cmd_importer(donnees, argv[i], sortie, erreurs) : usage(erreurs);
+        int sans_ia = i < argc && strcmp(argv[i], "--sans-ia") == 0;
+        i += sans_ia;
+        resultat = i + 1 == argc ? cmd_importer(donnees, argv[i], sans_ia, sortie, erreurs) : usage(erreurs);
     } else if (strcmp(commande, "lister") == 0) {
         long long n = LISTER_DEFAUT;
         if (i + 2 == argc && strcmp(argv[i], "-n") == 0)
