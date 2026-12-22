@@ -63,6 +63,9 @@ BIN_TESTS  = $(BUILD)/tests$(EXE)
 ASAN_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
 # Code tiers sous ASan seulement : UBSan y relèverait des écarts qui ne sont pas les nôtres.
 ASAN_TIERS = -fsanitize=address -fno-omit-frame-pointer
+# Édition de liens sans PIE : avec vm.mmap_rnd_bits=32 (noyaux récents, WSL2), un exécutable PIE
+# sous ASan de GCC 12 boucle ou plante au démarrage environ une fois sur quatre.
+ASAN_LIEN  = $(ASAN_FLAGS) -no-pie
 
 .PHONY: all test tests-bin pieges asan valgrind test-linux test-ui clean
 
@@ -117,19 +120,23 @@ pieges: $(BIN_TESTS)
 	rm -rf $(BUILD)/tmp
 	SUPMAIL_TMP=$(BUILD)/tmp SUPMAIL_ECRIRE_PIEGES=1 ./$(BIN_TESTS) test_pieges
 
+# Dossier des fichiers temporaires des tests asan et valgrind (test-linux le met sur le disque du
+# conteneur : sur le dossier partagé par Windows, l'hôte réécrit la date de modification après coup).
+TMP_TESTS ?= $(BUILD)
+
 asan:
 	$(MAKE) BUILD=$(BUILD)/asan CFLAGS="$(CFLAGS_BASE) -Werror $(ASAN_FLAGS)" \
 	        SQLITE_FLAGS="$(SQLITE_FLAGS) $(ASAN_FLAGS)" \
-	        TIERS_FLAGS="$(TIERS_FLAGS) $(ASAN_TIERS)" LDFLAGS="$(ASAN_FLAGS)" tests-bin
-	rm -rf $(BUILD)/asan/tmp
-	SUPMAIL_TMP=$(BUILD)/asan/tmp \
+	        TIERS_FLAGS="$(TIERS_FLAGS) $(ASAN_TIERS)" LDFLAGS="$(ASAN_LIEN)" tests-bin
+	rm -rf $(TMP_TESTS)/asan/tmp
+	SUPMAIL_TMP=$(TMP_TESTS)/asan/tmp \
 	ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
 	UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	./$(BUILD)/asan/tests$(EXE) $(F)
 
 valgrind: $(BIN_TESTS)
-	rm -rf $(BUILD)/tmp
-	SUPMAIL_TMP=$(BUILD)/tmp SUPMAIL_STRESS=200 \
+	rm -rf $(TMP_TESTS)/tmp
+	SUPMAIL_TMP=$(TMP_TESTS)/tmp SUPMAIL_STRESS=200 \
 	valgrind --leak-check=full --error-exitcode=1 ./$(BIN_TESTS) $(F)
 
 # Dossier du projet vu par Docker : sous MSYS2, cygpath -m donne « C:/… » ; sans cygpath, CURDIR
@@ -140,7 +147,7 @@ DOSSIER_DOCKER = $(shell command -v cygpath >/dev/null 2>&1 && cygpath -m '$(CUR
 test-linux:
 	docker build -t supmail-test tests/docker
 	MSYS2_ARG_CONV_EXCL='*' docker run --rm -v "$(DOSSIER_DOCKER):/src" -w /src \
-	        supmail-test make BUILD=build-linux asan valgrind
+	        supmail-test make BUILD=build-linux TMP_TESTS=/tmp/supmail asan valgrind
 
 # Tests de l'interface : app.js chargé dans Node.js avec un faux DOM et une fausse API
 # (tests/ui/). Facultatifs et hors de make test : sautés si node est introuvable (NODE=chemin
