@@ -1099,20 +1099,31 @@ Private Sub NettoyerTemporaires(ByRef contenu As ContenuMessage)
 End Sub
 
 ' Supprime les copies de travail de plus d'un jour restees dans DossierTemp (un .msg qu'Outlook
-' tenait encore ouvert, une capture coupee par la fermeture d'Outlook). Seuls les noms que la
-' macro donne sont touches. Ne leve jamais d'erreur.
+' tenait encore ouvert, une capture coupee par la fermeture d'Outlook), et dans %TEMP%\SupMail ou
+' les mettaient les versions d'avant tmp\ (a retirer quand plus aucune copie n'y reste). Ne leve
+' jamais d'erreur.
 Private Sub NettoyerDossierTemp()
-    Dim dossier As Object, f As Object, anciens As Collection, i As Long
+    Dim racineTemp As String
     On Error Resume Next
-    Set dossier = Fso().GetFolder(DossierTemp())
-    If dossier Is Nothing Then Exit Sub
-    Set anciens = New Collection
+    NettoyerCopiesAnciennes DossierTemp()
+    racineTemp = VariableEnvironnement("TEMP")
+    If Len(racineTemp) > 0 Then NettoyerCopiesAnciennes racineTemp & "\SupMail"   ' pas \SupMail seul
+End Sub
+
+' Supprime les copies de travail de plus d'un jour du dossier (absent : rien). Seuls les noms que
+' la macro donne sont touches. Ne leve jamais d'erreur.
+Private Sub NettoyerCopiesAnciennes(ByVal chemin As String)
+    Dim dossier As Object, f As Object, anciens As Object, p As Variant
+    On Error Resume Next
+    Set dossier = Fso().GetFolder(chemin)
+    If Err.Number <> 0 Then Exit Sub
+    Set anciens = CreateObject("Scripting.Dictionary")  ' liste d'abord : pas de suppression en parcours
     For Each f In dossier.Files
-        If EstCopieDeTravail(f.Name) And f.DateLastModified < Now - 1 Then anciens.Add f.Path
+        If EstCopieDeTravail(f.Name) And f.DateLastModified < Now - 1 Then anciens(f.Path) = True
     Next f
-    For i = 1 To anciens.Count
-        SupprimerFichier anciens(i)
-    Next i
+    For Each p In anciens.Keys
+        SupprimerFichier p
+    Next p
 End Sub
 
 ' Nom d'une copie de travail de la macro : 16 chiffres hexadecimaux puis .bin, .msg, .eml ou .ics.

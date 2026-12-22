@@ -131,8 +131,10 @@ et 5 à 8 ci-dessus). `ThisOutlookSession.txt` n'a pas changé : l'étape 4 n'es
 - **Copies de travail dans le dossier de SupMail.** Pendant une capture, les pièces jointes, les
   e-mails transférés comme pièce jointe et les invitations sont copiés dans
   `%LOCALAPPDATA%\SupMail\tmp` au lieu de `%TEMP%\SupMail` : toutes les données restent dans un seul
-  dossier. `supmail` ne lit pas `tmp` (il ne lit que `depot`). L'ancien dossier `%TEMP%\SupMail` ne
-  sert plus : vous pouvez le supprimer.
+  dossier. `supmail` ne lit pas `tmp` (il ne lit que `depot`). L'ancien dossier `%TEMP%\SupMail`
+  peut garder des copies d'e-mails laissées par l'ancienne version : le rattrapage au démarrage
+  d'Outlook y efface encore les copies de plus d'un jour, mais **supprimez ce dossier** vous-même
+  une fois Outlook fermé, il ne sert plus.
 - **En-têtes d'origine précédés de lignes blanches ou d'une bannière** (« Microsoft Mail Internet
   Headers Version 2.0 », Exchange sur site, fichiers PST) : le fichier commence maintenant toujours
   par un champ d'en-tête ; une ligne blanche ou un morceau de ligne placé avant le premier champ est
@@ -290,8 +292,8 @@ tr -d '\000-\177' < capture/SupMailCapture.bas | wc -c     # doit afficher 0 (AS
 fichier même en CRLF. Le comptage par `tr` ci-dessus ne dépend pas de `grep`.)
 
 Les fonctions qui n'ont pas besoin d'Outlook (nettoyage des en-têtes, heure UTC à la seconde, dates,
-type selon l'extension, noms des éléments joints, adresses, dossier des copies de travail, fichiers
-et journal sous un chemin dont le nom sort de la page de code ANSI) se vérifient sans Outlook. Dans
+type selon l'extension, noms des éléments joints, adresses, dossier des copies de travail et
+effacement des vieilles copies, y compris dans l'ancien `%TEMP%\SupMail`, fichiers et journal sous un chemin dont le nom sort de la page de code ANSI) se vérifient sans Outlook. Dans
 PowerShell, à la racine du dépôt :
 
 ```
@@ -315,3 +317,5 @@ ces méthodes sans les écrire en clair. Un élément joint rouvert par `OpenSha
 2. Effacez le code collé dans **ThisOutlookSession** (les deux lignes `Private` comprises), puis **Ctrl+S**.
 3. Redémarrez Outlook.
 4. Facultatif : supprimez `%LOCALAPPDATA%\SupMail\journal\derniere-capture.txt`.
+5. Supprimez `%LOCALAPPDATA%\SupMail\tmp` et, s'il existe encore, `%TEMP%\SupMail` (copies de travail
+   de la macro : elles peuvent contenir des e-mails entiers).

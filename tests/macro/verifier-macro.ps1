@@ -33,7 +33,7 @@ if ($null -eq $cscript) {
 # Fonctions reprises du module (avec les constantes et variables du module).
 $noms = 'NettoyerEntetes', 'NomChampValide', 'LocalVersUtc', 'DateRfc5322', 'DateIso', 'Deux',
         'TypeSelonExtension', 'NomElementInclus', 'EstAdresseSmtp', 'EstCopieDeTravail',
-        'DossierTemp', 'DossierBase', 'VariableEnvironnement', 'CreerDossier', 'Fso',
+        'NettoyerDossierTemp', 'NettoyerCopiesAnciennes', 'DossierTemp', 'DossierBase', 'VariableEnvironnement', 'CreerDossier', 'Fso',
         'TailleFichier', 'RenommerFichier', 'SupprimerFichier', 'EcrireFichierUtf8', 'LireFichierUtf8',
         'SauverSansBom', 'Utf8Octets', 'Journaliser'
 
@@ -163,6 +163,18 @@ Verifier "blanc", EstAdresseSmtp("a b@supcom.tn"), False
 Verifier "chevrons", EstAdresseSmtp("<a@supcom.tn>"), False
 Verifier "partie locale vide", EstAdresseSmtp("@supcom.tn"), False
 
+' --- Copies de plus d'un jour (posees par ce script) : retirees de <donnees>\tmp et de l'ancien
+'     %TEMP%\SupMail des versions d'avant tmp\ ; une copie recente et un autre nom restent. Puis
+'     tmp\ est retire, pour que la creation par DossierTemp soit verifiee plus bas.
+Dim ancien
+ancien = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%TEMP%") & "\SupMail\"
+NettoyerDossierTemp
+Verifier "vieille copie de tmp retiree", Fso().FileExists(WScript.Arguments(0) & "\SupMail\tmp\00000000000000aa.eml"), False
+Verifier "vieille copie de %TEMP% retiree", Fso().FileExists(ancien & "0123456789abcdef.msg"), False
+Verifier "copie recente gardee", Fso().FileExists(ancien & "fedcba9876543210.bin"), True
+Verifier "autre nom garde", Fso().FileExists(ancien & "autre.msg"), True
+Fso().DeleteFolder WScript.Arguments(0) & "\SupMail\tmp", True
+
 ' --- Copies de travail : noms reconnus, et dossier <donnees>\tmp (pas %TEMP%).
 Verifier "copie .msg", EstCopieDeTravail("0123456789abcdef.msg"), True
 Verifier "copie .ICS", EstCopieDeTravail("0123456789ABCDEF.ICS"), True
@@ -202,6 +214,15 @@ $travail = Join-Path ([IO.Path]::GetTempPath()) ('supmail-macro-' + [Guid]::NewG
 # « données-علي » : hors de toute page de code ANSI d'Europe occidentale.
 $local = Join-Path $travail ('donn' + [char]0xE9 + 'es-' + [char]0x0639 + [char]0x0644 + [char]0x064A)
 New-Item -ItemType Directory -Path $local, (Join-Path $travail 'temp') | Out-Null
+# Copies de travail pour NettoyerDossierTemp : trois d'il y a deux jours, une recente.
+$copies = @{ (Join-Path $local 'SupMail\tmp\00000000000000aa.eml') = (Get-Date).AddDays(-2)
+             (Join-Path $travail 'temp\SupMail\0123456789abcdef.msg') = (Get-Date).AddDays(-2)
+             (Join-Path $travail 'temp\SupMail\autre.msg') = (Get-Date).AddDays(-2)
+             (Join-Path $travail 'temp\SupMail\fedcba9876543210.bin') = Get-Date }
+foreach ($f in $copies.Keys) {
+    New-Item -ItemType File -Force -Path $f | Out-Null
+    (Get-Item -LiteralPath $f).LastWriteTime = $copies[$f]
+}
 $vbs = Join-Path $travail 'macro.vbs'
 # Fins de ligne CRLF partout (le .bas peut etre en LF selon la copie de travail).
 $texte = (($morceaux -join "`n") -replace "`r", '') -replace "`n", "`r`n"
