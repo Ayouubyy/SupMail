@@ -166,7 +166,7 @@ int mode_ia_noter(ModeIa *m, EtatModeIa etat, IaCause cause)
     if (apres)
         journal_ecrire(J_INFO, "IA locale : disponible, classement avec l'IA");
     else if (etat == MODE_IA_DESACTIVEE)
-        journal_ecrire(J_INFO, "IA locale : mode sans IA (d\xC3\xA9sactiv\xC3\xA9" "e dans les r\xC3\xA9glages)");
+        journal_ecrire(J_INFO, "IA locale : mode sans IA (d\xC3\xA9sactiv\xC3\xA9" "e : --sans-ia ou r\xC3\xA9glages)");
     else
         journal_ecrire(J_INFO, "IA locale : mode sans IA (serveur indisponible : %s)",
                        client_ia_cause_texte(cause));
