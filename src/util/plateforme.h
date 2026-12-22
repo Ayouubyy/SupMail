@@ -68,6 +68,12 @@ char *pf_variable_env(const char *nom);
 
 int64_t  pf_maintenant(void);           /* secondes UTC */
 void     pf_dormir_ms(unsigned ms);
+/* Horloge monotone en microsecondes, d'origine quelconque (QueryPerformanceCounter,
+ * CLOCK_MONOTONIC) : seulement pour mesurer une durée (supmail mesurer, evaluer). */
+uint64_t pf_horloge_us(void);
+/* Pic de mémoire du processus depuis son démarrage, en octets : PeakWorkingSetSize sous Windows,
+ * ru_maxrss de getrusage sous POSIX. SM_OK, SM_ERR_ARGUMENT (octets NULL), SM_ERR_ES. */
+int      pf_memoire_pic(uint64_t *octets);
 uint32_t pf_aleatoire32(void);          /* générateur du système, sinon heure + compteur */
 /* n octets du générateur cryptographique du système (BCryptGenRandom, /dev/urandom), sans
  * aucun repli : SM_OK, SM_ERR_ES si le générateur ne répond pas (le contenu de tampon est alors

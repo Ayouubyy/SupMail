@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -306,6 +307,29 @@ void pf_dormir_ms(unsigned ms)
     struct timespec t = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
     while (nanosleep(&t, &t) != 0 && errno == EINTR) {
     }
+}
+
+uint64_t pf_horloge_us(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
+        return (uint64_t)pf_maintenant() * 1000000u;
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+int pf_memoire_pic(uint64_t *octets)
+{
+    if (octets == NULL)
+        return SM_ERR_ARGUMENT;
+    struct rusage u;
+    if (getrusage(RUSAGE_SELF, &u) != 0 || u.ru_maxrss < 0)
+        return SM_ERR_ES;
+#ifdef __APPLE__
+    *octets = (uint64_t)u.ru_maxrss;            /* macOS : déjà en octets */
+#else
+    *octets = (uint64_t)u.ru_maxrss * 1024u;    /* Linux et BSD : en Kio */
+#endif
+    return SM_OK;
 }
 
 uint32_t pf_aleatoire32(void)
