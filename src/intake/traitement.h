@@ -49,6 +49,8 @@ typedef void (*AvantPasse)(ContexteIntake *ctx, void *contexte);
 
 struct ContexteIntake {
     const char *dossier_donnees;   /* contient depot/, quarantaine/, traites/, journal/ */
+    const char *dossier_depot;     /* NULL : <dossier_donnees>/depot ; sinon le réglage dossier_depot,
+                                      vérifié par intake_verifier_depot */
     Stockage   *stockage;
     int         conserver;         /* 1 : déplacer les fichiers traités dans traites/ au lieu de les supprimer */
     uint64_t    taille_max;
@@ -61,8 +63,17 @@ struct ContexteIntake {
 };
 
 /* Valeurs par défaut : taille_max = SM_TAILLE_MAX_EMAIL, age_min_s = 2, conserver = 0, arret = NULL,
- * securite = NULL, agents = NULL. */
+ * dossier_depot = NULL, securite = NULL, agents = NULL. */
 void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stockage *s);
+
+/* Dossier de dépôt de ctx (dossier_depot, sinon <dossier_donnees>/depot), à libérer ; NULL si la
+ * mémoire manque. */
+char *intake_chemin_depot(const ContexteIntake *ctx);
+
+/* Prépare un dossier de dépôt réglé : le crée s'il manque, puis vérifie qu'un fichier peut en
+ * partir vers quarantaine/ du dossier de données par un simple renommage (même volume : sinon
+ * chaque e-mail mis en quarantaine serait réessayé sans fin). SM_OK, SM_ERR_ARGUMENT, SM_ERR_ES. */
+int intake_verifier_depot(const char *dossier_donnees, const char *depot);
 
 /* Crée depot/, quarantaine/, traites/ et journal/ dans le dossier de données. */
 int intake_preparer_dossiers(const char *dossier_donnees);

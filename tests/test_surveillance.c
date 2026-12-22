@@ -147,6 +147,49 @@ static void test_passe_tmp_ignore(void)
     banc_fermer(&b);
 }
 
+/* Réglage dossier_depot (phase 5) : la passe lit le dépôt réglé ; les fichiers en partent vers
+ * quarantaine/ et traites/ du dossier de données. */
+static void test_passe_depot_regle(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "passe_depot_regle");
+    char *autre = mt_dossier_temp("passe_depot_regle_autre");
+    char *depot = pf_joindre(autre, "d\xC3\xA9p\xC3\xB4t Outlook");
+    VERIFIER_EGAL_ENTIER(intake_verifier_depot(b.dossier, depot), SM_OK);   /* le crée */
+    VERIFIER(pf_existe(depot));
+    VERIFIER_EGAL_ENTIER(compter_dans(depot, ""), 0);                        /* sonde retirée */
+    b.ctx.dossier_depot = depot;
+    b.ctx.conserver = 1;
+    char *chemin = intake_chemin_depot(&b.ctx);
+    VERIFIER(chemin != NULL && strcmp(chemin, depot) == 0);
+    free(chemin);
+    deposer_frais(depot, "01-texte-simple.eml", "a.eml");
+    deposer_frais(depot, "13-pas-d-entetes.eml", "q.eml");
+    deposer_frais(b.depot, "04-pieces-jointes.eml", "ignore.eml");   /* l'ancien dépôt n'est plus lu */
+    StatsPasse s;
+    VERIFIER_EGAL_ENTIER(intake_passe(&b.ctx, b.etat, &s), SM_OK);
+    VERIFIER_EGAL_ENTIER(s.enregistres, 1);
+    VERIFIER_EGAL_ENTIER(s.quarantaines, 1);
+    VERIFIER_EGAL_ENTIER(compter_dans(depot, ".eml"), 0);
+    VERIFIER_EGAL_ENTIER(compter_dans(b.depot, ".eml"), 1);
+    char *traites = pf_joindre(b.dossier, "traites");
+    char *quarantaine = pf_joindre(b.dossier, "quarantaine");
+    VERIFIER_EGAL_ENTIER(compter_dans(traites, ".eml"), 1);
+    VERIFIER_EGAL_ENTIER(compter_dans(quarantaine, ".eml"), 1);
+    free(quarantaine);
+    free(traites);
+
+    /* Un dépôt qui ne peut pas être un dossier (un fichier porte déjà ce nom) est refusé. */
+    char *fichier = pf_joindre(autre, "fichier");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(fichier, "x", 1), SM_OK);
+    VERIFIER(intake_verifier_depot(b.dossier, fichier) != SM_OK);
+    VERIFIER(intake_verifier_depot(b.dossier, NULL) == SM_ERR_ARGUMENT);
+    free(fichier);
+    free(depot);
+    free(autre);
+    banc_fermer(&b);
+}
+
 static void test_passe_reessai_progressif(void)
 {
     Banc b;
@@ -614,6 +657,7 @@ void suite_surveillance(void)
     LANCER(test_surveiller_arret);
     LANCER(test_surveiller_avec_attente);
     LANCER(test_surveiller_avant_passe);
+    LANCER(test_passe_depot_regle);
     LANCER(test_passe_limite_debit);
     LANCER(test_passe_limite_debit_defaut);
     LANCER(test_passe_sans_limite_debit);

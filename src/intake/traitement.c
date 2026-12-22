@@ -22,6 +22,7 @@ void intake_contexte_defaut(ContexteIntake *c, const char *dossier_donnees, Stoc
     c->taille_max = SM_TAILLE_MAX_EMAIL;
     c->age_min_s = 2;
     c->arret = NULL;
+    c->dossier_depot = NULL;
     c->securite = NULL;
     c->agents = NULL;
     c->avant_passe = NULL;
@@ -42,9 +43,45 @@ int intake_preparer_dossiers(const char *dossier_donnees)
 }
 
 /* Chemin <dossier_donnees>/<sous>/<nom> (malloc). */
+char *intake_chemin_depot(const ContexteIntake *ctx)
+{
+    if (ctx->dossier_depot == NULL)
+        return pf_joindre(ctx->dossier_donnees, "depot");
+    size_t n = strlen(ctx->dossier_depot);
+    char *r = malloc(n + 1);
+    if (r != NULL)
+        memcpy(r, ctx->dossier_depot, n + 1);
+    return r;
+}
+
+int intake_verifier_depot(const char *dossier_donnees, const char *depot)
+{
+    if (dossier_donnees == NULL || depot == NULL || depot[0] == '\0')
+        return SM_ERR_ARGUMENT;
+    if (pf_creer_dossiers(depot) != SM_OK)
+        return SM_ERR_ES;
+    /* Sonde en .tmp : une passe ne la prendrait pas pour un e-mail. */
+    char nom[32];
+    snprintf(nom, sizeof nom, ".sonde-%08x.tmp", (unsigned)pf_aleatoire32());
+    char *q = pf_joindre(dossier_donnees, "quarantaine");
+    char *source = pf_joindre(depot, nom);
+    char *dest = q != NULL ? pf_joindre(q, nom) : NULL;
+    int code = source != NULL && dest != NULL ? pf_ecrire_fichier(source, "", 0) : SM_ERR_MEMOIRE;
+    if (code == SM_OK)
+        code = pf_renommer(source, dest);
+    if (source != NULL)
+        pf_supprimer(source);
+    if (dest != NULL)
+        pf_supprimer(dest);
+    free(dest);
+    free(source);
+    free(q);
+    return code == SM_OK || code == SM_ERR_MEMOIRE ? code : SM_ERR_ES;
+}
+
 static char *chemin(const ContexteIntake *ctx, const char *sous, const char *nom)
 {
-    char *d = pf_joindre(ctx->dossier_donnees, sous);
+    char *d = strcmp(sous, "depot") == 0 ? intake_chemin_depot(ctx) : pf_joindre(ctx->dossier_donnees, sous);
     char *r = d ? pf_joindre(d, nom) : NULL;
     free(d);
     return r;

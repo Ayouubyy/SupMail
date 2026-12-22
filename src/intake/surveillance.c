@@ -236,7 +236,7 @@ int intake_passe(ContexteIntake *ctx, EtatPasses *etat, StatsPasse *stats)
     StatsPasse st;
     memset(&st, 0, sizeof st);
     etat->passe++;
-    char *depot = pf_joindre(ctx->dossier_donnees, "depot");
+    char *depot = intake_chemin_depot(ctx);
     if (depot == NULL)
         return SM_ERR_MEMOIRE;
     ListeFichiers l;

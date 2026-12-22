@@ -258,6 +258,30 @@ static void attendre_tranche(void *contexte, int ms)
 
 /* ---- surveiller ---- */
 
+/* Dossier de dépôt réglé (page Réglages), lu au démarrage seulement ; *depot NULL : <données>/depot.
+ * 0, ou 1 (message écrit) si le réglage est illisible ou le dossier inutilisable. */
+static int lire_depot_regle(Stockage *s, const char *donnees, Arene *a, const char **depot, FILE *erreurs)
+{
+    *depot = NULL;
+    Reglages r;
+    int code = a != NULL ? reglages_lire(s, a, &r) : SM_ERR_MEMOIRE;
+    if (code != SM_OK) {
+        erreur_reglages(erreurs, code);
+        return 1;
+    }
+    if (r.dossier_depot == NULL)
+        return 0;
+    code = intake_verifier_depot(donnees, r.dossier_depot);
+    if (code != SM_OK) {
+        fprintf(erreurs, "Erreur : dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9 inutilisable (%s) : il doit pouvoir \xC3\xAAtre "
+                         "cr\xC3\xA9\xC3\xA9 et se trouver sur le m\xC3\xAAme disque que le dossier de donn\xC3\xA9" "es.\n",
+                sm_code_texte(code));
+        return 1;
+    }
+    *depot = r.dossier_depot;
+    return 0;
+}
+
 static int cmd_surveiller(const char *donnees, int conserver, int web, int port, FILE *sortie,
                           FILE *erreurs)
 {
@@ -292,12 +316,16 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     SecuriteVivante sv;
     ContexteApi api;
     ServeurWeb *w = NULL;
-    code = reglages_securite_ouvrir(&sv, s);
-    if (code != SM_OK)
+    Arene *ar = arene_creer(0);   /* le dossier de dépôt réglé, pour toute la surveillance */
+    const char *depot_regle = NULL;
+    int echec = lire_depot_regle(s, donnees, ar, &depot_regle, erreurs);
+    code = echec ? SM_ERR_ARGUMENT : reglages_securite_ouvrir(&sv, s);
+    if (!echec && code != SM_OK)
         erreur_reglages(erreurs, code);
     if (code != SM_OK || (web && demarrer_web(s, port, &api, &w, 1, sortie, erreurs) != 0)) {
         if (code == SM_OK)
             reglages_securite_fermer(&sv);
+        arene_liberer(ar);
         stockage_fermer(s);
         pf_verrou_rendre(v);
         return 1;
@@ -306,8 +334,9 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     ContexteIntake ctx;
     intake_contexte_defaut(&ctx, donnees, s);
     ctx.conserver = conserver;
+    ctx.dossier_depot = depot_regle;
     reglages_brancher(&ctx, &sv);   /* limite de débit comprise (§7.1) */
-    char *depot = pf_joindre(donnees, "depot");
+    char *depot = intake_chemin_depot(&ctx);
     fprintf(sortie, "Surveillance de %s \xE2\x80\x94 Ctrl+C pour arr\xC3\xAAter.\n", depot ? depot : donnees);
     fflush(sortie);
     free(depot);
@@ -320,6 +349,7 @@ static int cmd_surveiller(const char *donnees, int conserver, int web, int port,
     fputs("Surveillance arr\xC3\xAAt\xC3\xA9" "e.\n", sortie);
     journal_fermer();
     reglages_securite_fermer(&sv);
+    arene_liberer(ar);
     stockage_fermer(s);
     pf_verrou_rendre(v);
     return 0;

@@ -152,6 +152,29 @@ char *mt_dossier_temp(const char *nom)
     return chemin;
 }
 
+char *mt_dossier_temp_absolu(const char *nom)
+{
+    char *d = mt_dossier_temp(nom);
+    if (d[0] == '/' || (d[0] != '\0' && d[1] == ':'))
+        return d;
+    char courant[4096];
+#if defined(_WIN32)
+    wchar_t w[2048];
+    DWORD n = GetCurrentDirectoryW(2048, w);
+    int ok = n > 0 && n < 2048
+             && WideCharToMultiByte(CP_UTF8, 0, w, -1, courant, (int)sizeof courant, NULL, NULL) > 0;
+#else
+    int ok = getcwd(courant, sizeof courant) != NULL;
+#endif
+    if (!ok) {
+        fprintf(stderr, "mt_dossier_temp_absolu : dossier courant illisible\n");
+        exit(3);
+    }
+    char *r = pf_joindre(courant, d);
+    free(d);
+    return r;
+}
+
 sqlite3 *mt_bd_verrouiller(const char *chemin)
 {
     sqlite3 *bd = NULL;

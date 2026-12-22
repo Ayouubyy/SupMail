@@ -1192,6 +1192,52 @@ static void test_cli_reclasser(void)
     free(d);
 }
 
+static int arreter_tout_de_suite(void *contexte, ServeurWeb *s)
+{
+    (void)s;
+    (*(int *)contexte)++;
+    return 1;
+}
+
+/* Réglage dossier_depot : lu au démarrage de « surveiller » (créé s'il manque) ; un dépôt
+ * inutilisable arrête la commande avec un message en français. */
+static void test_cli_surveiller_depot_regle(void)
+{
+    char *d = mt_dossier_temp_absolu("cli_depot_regle");
+    char *depot = pf_joindre(d, "d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9");
+    VERIFIER_EGAL_ENTIER(pf_creer_dossiers(d), SM_OK);
+    char *bd = pf_joindre(d, "supmail.db");
+    Stockage *s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "dossier_depot", depot), SM_OK);
+    stockage_fermer(s);
+    int appels = 0;
+    cli_definir_crochet(arreter_tout_de_suite, &appels);
+    const char *argv[] = { "supmail", "--donnees", d, "surveiller", "--sans-web" };
+    Resultat r = lancer(5, argv);
+    VERIFIER_EGAL_ENTIER(r.code, 0);
+    VERIFIER(appels >= 1);
+    VERIFIER(strstr(r.sortie, depot) != NULL);
+    VERIFIER(pf_existe(depot));
+    liberer(&r);
+
+    char *fichier = pf_joindre(d, "un fichier");
+    VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(fichier, "x", 1), SM_OK);
+    s = NULL;
+    VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+    VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "dossier_depot", fichier), SM_OK);
+    stockage_fermer(s);
+    r = lancer(5, argv);
+    cli_definir_crochet(NULL, NULL);
+    VERIFIER_EGAL_ENTIER(r.code, 1);
+    VERIFIER(strncmp(r.erreurs, "Erreur : dossier de d\xC3\xA9p\xC3\xB4t", 24) == 0);
+    liberer(&r);
+    free(fichier);
+    free(bd);
+    free(depot);
+    free(d);
+}
+
 void suite_cli(void)
 {
     LANCER(test_cli_variable_donnees_accentuee);
@@ -1217,4 +1263,5 @@ void suite_cli(void)
     LANCER(test_cli_exporter_ics);
     LANCER(test_cli_resume);
     LANCER(test_cli_reclasser);
+    LANCER(test_cli_surveiller_depot_regle);
 }

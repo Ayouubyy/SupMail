@@ -3,7 +3,9 @@
  *
  * Clés (valeurs texte en base) :
  *   dossier_depot        chemin absolu ; absent : <données>/depot. Pris en compte au démarrage
- *                        de « surveiller » seulement (REGLAGES_REDEMARRAGE) ;
+ *                        de « surveiller » seulement (REGLAGES_REDEMARRAGE), qui le crée et
+ *                        refuse un dossier d'un autre disque (intake_verifier_depot) ;
+ *                        « importer » garde <données>/depot ;
  *   modele_gguf          chemin absolu d'un fichier .gguf (indicatif : SupMail ne lance aucun
  *                        modèle) ; absent : aucun ;
  *   ia_active            « 1 » ou « 0 » ; absent : 1 (lu par l'orchestrateur) ;
