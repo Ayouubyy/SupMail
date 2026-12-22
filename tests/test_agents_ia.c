@@ -486,6 +486,29 @@ static void test_agents_ia_suspect_evenement_retenu(void)
     banc_fermer(&b);
 }
 
+/* L'invitation .ics et la phrase du texte qui l'annonce (« jeudi 10 décembre 2026 à 10h ») : un
+ * seul rendez-vous à l'agenda, celui de l'invitation. Le texte d'un autre e-mail donne le sien. */
+static void test_agents_ia_ics_et_texte(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "agia_ics", 1);
+    int64_t id = deposer(&b, "evenement.eml", "classement/evenement.eml", NULL);
+    cJSON *j = api_email(&b, id);
+    const cJSON *evts = cJSON_GetObjectItemCaseSensitive(j, "evenements");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(evts), 1);
+    VERIFIER_EGAL_TEXTE(texte(cJSON_GetArrayItem(evts, 0), "source"), "ics");
+    cJSON_Delete(j);
+
+    id = deposer(&b, "examen.eml", "classement/examen.eml", NULL);
+    j = api_email(&b, id);
+    evts = cJSON_GetObjectItemCaseSensitive(j, "evenements");
+    VERIFIER_EGAL_ENTIER(cJSON_GetArraySize(evts), 1);
+    VERIFIER_EGAL_TEXTE(texte(cJSON_GetArrayItem(evts, 0), "debut"), "2027-01-04T08:30:00+01:00");
+    VERIFIER_EGAL_TEXTE(texte(cJSON_GetArrayItem(evts, 0), "type"), "examen");
+    cJSON_Delete(j);
+    banc_fermer(&b);
+}
+
 /* Agent e branché : couche manquante → la relance refait la sécurité ; manquante encore →
  * quarantaine, suspect, alerte sentinelle/couches_manquantes. */
 static int relance_complete(void *contexte, RapportSecurite *r)
@@ -649,6 +672,7 @@ void suite_agents_ia(void)
     LANCER(test_agents_ia_regle_sure);
     LANCER(test_agents_ia_reglages);
     LANCER(test_agents_ia_suspect_evenement_retenu);
+    LANCER(test_agents_ia_ics_et_texte);
     LANCER(test_agents_ia_sentinelle);
     LANCER(test_agents_ia_cout_sans_ia);
 }

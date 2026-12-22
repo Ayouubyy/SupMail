@@ -99,6 +99,17 @@ static int ajouter_evenement(Agenda *g, const EnregistrementEvenement *ev)
     return SM_OK;
 }
 
+/* Rendez-vous déjà donné par une invitation .ics du même e-mail (même début) : la phrase du texte
+ * qui l'annonce n'en fait pas un second. */
+static int deja_invite(const Agenda *g, const EnregistrementEvenement *ev)
+{
+    for (size_t i = 0; i < g->nb; i++)
+        if (g->evts[i].source != NULL && strcmp(g->evts[i].source, "ics") == 0
+            && g->evts[i].debut == ev->debut)
+            return 1;
+    return 0;
+}
+
 /* Annulation de l'UID : de toute la série, ou de la seule occurrence visée (exception). */
 static int ajouter_annulation(Agenda *g, const char *uid, int exception, int64_t occurrence)
 {
@@ -559,7 +570,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
                     break;
                 }
                 EnregistrementEvenement ev = texte[i];
-                if (borner_evenement_texte(&ev))
+                if (borner_evenement_texte(&ev) && !deja_invite(&g, &ev))
                     code = ajouter_evenement(&g, &ev);
             }
             /* Le crochet a pu ajouter des alertes : statut décidé de nouveau. En quarantaine,
