@@ -550,7 +550,7 @@ int orchestrateur_analyser(Arene *a, const Email *e, const OptionsOrchestrateur 
     } else {
         regles = regles_par_defaut(&nb_regles);
     }
-    int64_t reception = o->reception > 0 ? o->reception : pf_maintenant();
+    int64_t reception = o->reception > 0 && o->reception <= INSTANT_MAX ? o->reception : pf_maintenant();
     RapportSecurite *rs = &r->securite;
 
     /* 1. Sécurité (agent e), puis les alertes de l'intake. */

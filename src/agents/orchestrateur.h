@@ -146,8 +146,9 @@ typedef struct {
     const ReglesOrchestrateur *regles;            /* NULL : regles_par_defaut(), usage non compté */
     const char                *empreinte;         /* clé de l'e-mail (empreinte.h), obligatoire */
     const char                *empreinte_contenu; /* NULL : inconnue */
-    int64_t                    reception;         /* date de réception, secondes UTC ; <= 0 :
-                                                     maintenant. C'est le « maintenant » de l'agent d */
+    int64_t                    reception;         /* date de réception, secondes UTC ; <= 0 ou
+                                                     après l'an 9999 : maintenant. C'est le
+                                                     « maintenant » de l'agent d */
     const AlerteSecu          *alertes_amont;     /* couche et règle statiques ; ajoutées à celles de la
                                                      sécurité avant la décision du statut */
     size_t                     nb_alertes_amont;  /* au plus ORCHESTRATEUR_ALERTES_AMONT_MAX */

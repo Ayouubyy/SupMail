@@ -592,6 +592,17 @@ static void test_agents_ia_evenement_masque(void)
     banc_fermer(&b);
 }
 
+/* Revue p4-integ : une date de réception après l'an 9999 (X-SupMail-Recu forgé dans depot/) devient
+ * maintenant ; l'e-mail est enregistré, pas réessayé sans fin. */
+static void test_agents_ia_reception_hors_bornes(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "agia_reception", 1);
+    deposer_courriel(&b, "a.eml", ENTETES_DS "Message-ID: <an9999@supcom.tn>\r\n"
+                                  "X-SupMail-Recu: Fri, 31 Dec 9999 23:00:00 -2359\r\n", TEXTE_DS);
+    banc_fermer(&b);
+}
+
 /* Agent e branché : couche manquante → la relance refait la sécurité ; manquante encore →
  * quarantaine, suspect, alerte sentinelle/couches_manquantes. */
 static int relance_complete(void *contexte, RapportSecurite *r)
@@ -759,6 +770,7 @@ void suite_agents_ia(void)
     LANCER(test_agents_ia_annulation_ics);
     LANCER(test_agents_ia_annulation_texte);
     LANCER(test_agents_ia_evenement_masque);
+    LANCER(test_agents_ia_reception_hors_bornes);
     LANCER(test_agents_ia_sentinelle);
     LANCER(test_agents_ia_cout_sans_ia);
 }
