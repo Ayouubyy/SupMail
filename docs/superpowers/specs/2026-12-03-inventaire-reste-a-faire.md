@@ -4,9 +4,11 @@ Généré à partir de l'audit (4 cartographes + 4 vérificateurs adverses). Sta
 
 Mis à jour par la phase 6, évaluation et mesures (branche p6-eval : `supmail evaluer` et `supmail mesurer`, jeu synthétique de tests/evaluation/) : lignes NFR-perf-ai, NFR-perf-rules, NFR-ram, NFR-res, NFR-precision-ai, NFR-prec-ai, NFR-prec-rules, 13-precision-regles, 13-precision-ia et 13-tableau-resultats.
 
+Mis à jour par la phase 6, documents (branche p6-docs : rapport technique, script de la démonstration, liste des bibliothèques, résultats du README) : lignes 14.2-rapport, §14.2-report-security, 14.2-demo, §14.2-demo, 12-libs-approval, §12-library-approval, 14.3-R5-bibliotheques, 12-lib-zlib, NFR-ergo-2clicks, 13-tableau-resultats, 14.2-jeu-test-resultats, 14.2-code-source, PH1-t21-readme-resultats, PH1-limites-connues et 14.1-S9-10 ; compteurs des sections recalculés.
+
 ## functional
 
-done 23 · partial 36 · missing 10
+done 28 · partial 35 · missing 6
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -82,7 +84,7 @@ done 23 · partial 36 · missing 10
 
 ## security-ai
 
-done 47 · partial 12 · missing 35
+done 74 · partial 16 · missing 4
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -166,7 +168,7 @@ done 47 · partial 12 · missing 35
 | NFR-precision-ai | NFR / acceptance test | semaines 9–10 (mesures) | partial | M | 8.model-choice, 8.decision-agreement, test set (§13, other area) | Done in phase 6: `supmail evaluer <dossier> [--sans-ia] [--rapport <fichier.md>]` runs rules only, AI only (agent b without the rules hint, agents_ia_ia_seule) and combined over an etiquettes.csv set and prints the table, per-category precision, confusion matrices and event recall; « IA indisponible » when llama-server does not answer. Left: the 85 % criterion (AI + rules) has never been measured: run it on the real corpus (13-jeu-reel) with the real model, and tune until combined reaches 85 %. |
 | NFR-robustness-archive | NFR | semaines 9–10 (with S3–4 code) | partial | S | 7.2-central-directory, 7.2-bounded-inflate, 8.c-ics-parsing, 7.6-json-parse | Phase 6: tests/test_robustesse.c passes every truncation and one mutation in 8 of tests/fixtures, pieges, invitations and classement through the orchestrator without AI (ZIP central directory and bounded inflate, OLE, magic bytes, HTML hidden-text cleaner, Authentication-Results, masking, rules, .ics parser), and every truncation and the mutations of two AI answers through both JSON guards. The 23 traps run in make test (test_pieges). Left: run the suite under Valgrind and ASan (make test-linux) and record the result. |
 | §12-modules | NFR (maintainability) | — | missing | S |  | Create the modules as the layers land, and keep stockage.h as the only database interface. |
-| §12-library-approval | prerequisite (§12, §14.3 risk) | before semaines 3–4 (zlib); semaine 5 checkpoint at the latest | missing | S |  | Ask for approval and record it. If a library is refused, plan the §14.3 fallback (e.g. hand-written JSON parsing, or no web UI). |
+| §12-library-approval | prerequisite (§12, §14.3 risk) | before semaines 3–4 (zlib); semaine 5 checkpoint at the latest | partial | S |  | Phase 6: the list to present is docs/bibliotheques.md, with the §14.3 fallback for each library. Left: ask for approval and record it there. |
 | §13-zip-bomb | acceptance test | semaines 9–10 (write with S3–4) | partial | M | 7.2-central-directory, 7.2-ratio, 7.2-total-size, 7.2-overlap, 7.2-nesting | Phase 6: the ratio bomb (01), overlapping entries (02) and a real-size 42.zip-style nesting (09: 3 levels, 16 copies each, 4 GiB unpacked, generated at test time) are quarantined end to end with the mock AI never called, each in under 1 s scaled to baselines measured in the same process (tests/test_pieges.c). Left: run under ASan and Valgrind (make test-linux). |
 | §13-double-ext-fake-pdf | acceptance test | semaines 9–10 | done | S |  |  |
 | §13-word-macro | acceptance test | semaines 9–10 | done | S |  |  |
@@ -176,14 +178,14 @@ done 47 · partial 12 · missing 35
 | §13-ai-server-down | acceptance test | semaines 9–10 | missing | S | 8.no-ai-mode | Point the client at a closed port; assert rules-only results within the time limit. |
 | §13-event-extraction | acceptance test (agent c; overlaps the calendar area) | semaines 9–10 | missing | S | 8.c-event-extractor | Fixture plus an end-to-end test through agent c with a fake AI answer, and one run with the real model. |
 | §13-trap-emails | acceptance test | semaines 9–10 (jeu de test) | done | M | §13-zip-bomb, §13-double-ext-fake-pdf, §13-word-macro, §13-hidden-injection, §13-lookalike | Phase 6: 23 traps in tests/fixtures/pieges/ (table in LISEZMOI.md), each with its NN-nom.attendu (statut, SUSPECT, category, alerts, attachments removed, AI allowed). test_pieges_chaine_complete runs each through intake, MIME, security, rules, the orchestrator with the AI agents on the mock llama-server, storage and the quarantine copy, and checks the outcome, that none reaches the AI, and the 1 s budget. Extra cases kept as unit tests only: absolute paths, >1000 entries, >500 MB declared, .bat/.vbs/.scr, forged X-SupMail-* headers. |
-| §14.2-demo | deliverable | semaines 9–10 soutenance | missing | S | §13-zip-bomb, §13-hidden-injection | A demo script and .eml files run through 'supmail importer', with the dashboard or afficher showing the quarantine reasons. |
-| §14.2-report-security | deliverable | semaines 9–10 | missing | M | §13-trap-emails, NFR-precision-ai, 8.model-choice | Write the security architecture, threshold choices, trap-test table, model comparison and precision table. |
+| §14.2-demo | deliverable | semaines 9–10 soutenance | partial | S | §13-zip-bomb, §13-hidden-injection | Phase 6: docs/rapport/demonstration.md, with the traps in tests/fixtures/pieges/ run through supmail importer, afficher and the dashboard Quarantaine block. Left: the slides and a rehearsal by the student. |
+| §14.2-report-security | deliverable | semaines 9–10 | partial | M | §13-trap-emails, NFR-precision-ai, 8.model-choice | Phase 6: docs/rapport/rapport-technique.md §4-5 and §9 (thresholds, rulings, the trap table by layer, the precision table on the synthetic set). Left: the model comparison (3B against 1.5B) and the precision table on the real set. |
 | PH1-xsupmail-trust | phase1-leftover | — | done | S |  |  |
 | PH1-dedup-before-security | phase1-leftover (derived gap) | semaines 3–4 sécurité | done | S |  |  |
 
 ## ui-nfr
 
-done 26 · partial 28 · missing 17
+done 32 · partial 33 · missing 6
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -219,7 +221,7 @@ done 26 · partial 28 · missing 17
 | NFR-prec-rules | NFR | semaine 5 (classificateur) / mesures semaines 9–10 | partial | M | §13-testset, 12-own-rules | Done in phase 6: `supmail evaluer --sans-ia`. On the synthetic set: 28 / 30 (93.3 %), above 65 %, so the rules were not changed. The two misses are ambiguous on purpose (a rattrapage exam from the scolarité, a club writing from gmail with SUP'COM in its display name, flagged by R4/R9). Left: rerun on the real set and tune there if needed. |
 | NFR-res | NFR | semaines 6–7 / mesures semaines 9–10 | partial | S | 12-lib-llama | Done in phase 6: supmail's peak working set (`supmail mesurer`, pf_memoire_pic), about 9 MiB; llama-server's comes from scripts/mesurer-ia.ps1. Left: the full run with the chosen 4-bit model, and the figures in the docs. |
 | NFR-ergo-fr | NFR | semaine 5 / semaine 8 | partial | S | 10.0-server | Make the web UI French (lang=fr, UTF-8). Map statuses, categories, verdicts, alert rules, warnings and error codes to French labels in both the web UI and the CLI. |
-| NFR-ergo-2clicks | NFR | semaine 5 / semaine 8 | missing | S | 10.1-review | In the review block and the email detail, 'Changer' opens an inline category picker and one click saves, with no confirmation dialog. Add a scripted UI check. |
+| NFR-ergo-2clicks | NFR | semaine 5 / semaine 8 | done | S | 10.1-review | Checked in phase 6: « Changer de catégorie… » then a category saves at once, with no confirmation, in À vérifier and in the detail; scripted in tests/ui/test_app.js (« correction en 2 clics », make test-ui) and rehearsed in the demo (step 6). |
 | NFR-maint-modular | NFR | all phases | partial | S | 12-org-security, 12-org-agents, 12-org-ai_client, 12-org-web | Add one module per remaining layer (see 12-org-*). Keep cross-module access through headers; for example, web reads only through stockage.h. |
 | NFR-maint-comments | NFR | all phases | done | S |  |  |
 | NFR-maint-warnings | NFR | all phases | done | S |  |  |
@@ -230,14 +232,14 @@ done 26 · partial 28 · missing 17
 | 12-build-mingw | NFR | semaines 1–2 fondations | done | S |  |  |
 | 12-build-linux | NFR | semaines 1–2 fondations | done | S |  |  |
 | 12-hw | NFR | semaines 6–7 / semaines 9–10 | partial | S | 12-lib-llama, NFR-res | Document the minimum hardware in the README or install guide. Use a CPU-only llama-server build. Check that model + database + app fit in 5 GB of disk and 8 GB of RAM. |
-| 12-libs-approval | NFR | — (before semaines 3–4; at the latest the semaine 5 checkpoint) | missing | S |  | Present the list (llama.cpp, libcurl, cJSON, SQLite, mongoose, zlib, plus ncurses/PDCurses for the fallback) and record the decision in docs/. Point out that mongoose is GPLv2 or commercial. If a library is refused, apply the §14.3 fallbacks: binary files behind stockage.h instead of SQLite, ncurses instead of the web UI. |
+| 12-libs-approval | NFR | — (before semaines 3–4; at the latest the semaine 5 checkpoint) | partial | S |  | Phase 6: docs/bibliotheques.md lists SQLite 3.54.1, mongoose 7.24 (GPLv2 or commercial, so the project is GPL-2.0-or-later), cJSON 1.7.19, zlib 1.4 and llama.cpp as an external server, with version, licence, use, the libcurl → mongoose deviation, the §14.3 fallback for each and a decision table. Left: the supervisor's decision, written at the bottom of that file. |
 | 12-libs-only-listed | NFR | all phases | done | S |  |  |
 | 12-lib-llama | NFR | semaines 6–7 IA locale | done | M |  |  |
 | 12-lib-curl | NFR | semaines 6–7 IA locale | done | M |  | Not needed: mongoose's HTTP client replaces libcurl (roadmap decision 2). |
 | 12-lib-cjson | NFR | semaines 6–7 IA locale | done | S |  |  |
 | 12-lib-sqlite | NFR | semaines 1–2 fondations | done | S |  |  |
 | 12-lib-mongoose | NFR | semaine 5 P1 | done | S |  |  |
-| 12-lib-zlib | NFR | semaines 3–4 sécurité | missing | S | 12-libs-approval | Add zlib (MSYS2 package or vendored; zlib1g-dev in the Dockerfile). Use raw inflate with an output cap equal to the announced size. |
+| 12-lib-zlib | NFR | semaines 3–4 sécurité | done | S | 12-libs-approval | Linked statically from the MSYS2 package (zlib 1.4 on the dev PC), zlib1g-dev in tests/docker/Dockerfile; raw inflate capped at the announced size in src/security/zip.c. Approval tracked in 12-libs-approval. |
 | 12-own-mime | NFR | semaines 1–2 fondations | done | S |  |  |
 | 12-own-b64qp | NFR | semaines 1–2 fondations | done | S |  |  |
 | 12-own-zip | NFR | semaines 3–4 sécurité | missing | M | 12-lib-zlib | Find the EOCD record (and ZIP64), walk the central directory, and check compression ratio, total size, file count, nesting, overlaps and dangerous paths before any inflate (§7.2). |
@@ -261,7 +263,7 @@ done 26 · partial 28 · missing 17
 
 ## tests-deliverables
 
-done 8 · partial 16 · missing 44
+done 14 · partial 24 · missing 30
 
 | id | prio | prévu | statut | effort | dépend de | reste à faire |
 |---|---|---|---|---|---|---|
@@ -278,7 +280,7 @@ done 8 · partial 16 · missing 44
 | 13-precision-regles | NFR | semaine 5 (rules tuning), measured semaines 9–10 | partial | M | 13-jeu-reel, 14.1-S5 | Done in phase 6: `supmail evaluer --sans-ia` reports rules-only accuracy overall and per category, with a confusion matrix (src/cli/evaluation.c, tests/test_evaluation.c). Synthetic set: 93.3 %, no tuning needed. Left: the real labelled corpus (13-jeu-reel). |
 | 13-precision-ia | NFR | semaines 6–7 (model choice §8), measured semaines 9–10 | partial | L | 13-jeu-reel, 14.1-S6-7, 13-precision-regles | Done in phase 6: AI-only (agent b without the rules hint; security still runs, SUSPECT never goes to the AI) and combined modes in `supmail evaluer`, with time per email per mode; tested with tests/faux_llama.c. Left: choose the model and prompt on the real corpus until combined reaches 85 %. |
 | 13-memoire | NFR | semaines 9–10 tests et soutenance | partial | S | 13-jeu-reel, 13-jeu-pieges | The 23 traps (full pipeline with the mock AI) and the extended mutation harness run in make test, so make asan, make valgrind and make test-linux cover them. Left: run them, run the ~50 real emails once they exist, and record the result for the report. |
-| 13-tableau-resultats | deliverable | semaines 9–10 tests et soutenance | partial | S | 13-precision-regles, 13-precision-ia | Done in phase 6: `supmail evaluer --rapport <fichier.md>` writes the three-mode table (accuracy, goal, event recall, mean and max time per email), per-category precision, confusion matrices and the misclassified files. Left: fill it from the real corpus and the real model, and put it in the report and slides. |
+| 13-tableau-resultats | deliverable | semaines 9–10 tests et soutenance | partial | S | 13-precision-regles, 13-precision-ia | Done in phase 6: `supmail evaluer --rapport` writes the three-mode table; the synthetic-set output is docs/rapport/resultats-jeu-synthetique.md and is copied into docs/rapport/rapport-technique.md §9 (rules only measured, AI columns « à mesurer avec le modèle réel »). Left: the real corpus and the real model, then the slides. |
 | 14-question-date | deliverable | — | missing | S |  | Ask the supervisor, record the dates (README or docs), and re-plan weeks 3–10 against them. |
 | 14.1-S1-2 | P1 | semaines 1–2 fondations | partial | S | PH1-t21-ctrl-c, PH1-t21-capture-objet-accentue, PH1-t21-capture-reunion, PH1-t21-surveiller-stocke, PH1-t21-fixture-17, PH1-t21-readme-resultats | Close the PH1-t21-* items. |
 | 14.1-S3-4 | P1 | semaines 3–4 sécurité | done | L |  |  |
@@ -286,17 +288,17 @@ done 8 · partial 16 · missing 44
 | 14.1-S5-point | deliverable | semaine 5 P1 | missing | S | 14.1-S5 | Hold the checkpoint with a P1 demo; record the decisions (libraries, scope, dates). |
 | 14.1-S6-7 | P2 | semaines 6–7 IA locale | partial | L | 8.model-choice, 13-precision-ia | Done in phase 4: AI client, orchestrator v2, agents b, c, e and f, the §7.6 output guard (§7.3 and §7.5 came with phase 2). Left: the model choice on the test set. |
 | 14.1-S8 | P2 | semaine 8 calendrier et apprentissage | missing | L | 14.1-S6-7 | Calendar view (month/week), priority agent d, corrections log, a rule proposal after 3 identical corrections. |
-| 14.1-S9-10 | deliverable | semaines 9–10 tests et soutenance | missing | L | 13-tableau-resultats, 13-memoire, 14.2-rapport, 14.2-demo | Run the measurements and Valgrind on the full set, write the report, prepare the demo. |
-| 14.2-code-source | deliverable | semaines 9–10 | partial | M | 14.1-S6-7, 14.1-S8 | Install instructions for each later dependency: llama.cpp/llama-server, GGUF model download and path, libcurl/cJSON/mongoose/zlib (vendored or pacman). Explain how to launch the dashboard. Add a Linux build of the full app without Outlook and a clean-machine install check. The modules themselves are tracked under 14.1-*. |
+| 14.1-S9-10 | deliverable | semaines 9–10 tests et soutenance | partial | L | 13-tableau-resultats, 13-memoire, 14.2-rapport, 14.2-demo | Phase 6: traps, evaluation and measurement commands, docs/rapport/rapport-technique.md, docs/rapport/demonstration.md, docs/bibliotheques.md. Left: the real set, the real-model run, the make test-linux result, the soutenance. |
+| 14.2-code-source | deliverable | semaines 9–10 | partial | M | 14.1-S6-7, 14.1-S8 | Phase 6: README installation steps rechecked on a fresh clone (MSYS2 UCRT64 packages, make, make test: 727 tests), a first-run step without Outlook, optional AI, test-ui and test-linux. Left: a build of the full app under Linux and an install on another, clean Windows machine. |
 | 14.2-macro-guide | deliverable | semaines 1–2 fondations | partial | S | PH1-macro-heure-minute, PH1-t21-capture-reunion, PH1-t21-capture-objet-accentue | Fix the minute rounding; verify accented-subject and meeting captures; handle the deferred macro minors. |
-| 14.2-jeu-test-resultats | deliverable | semaines 9–10 | missing | S | 13-jeu-reel, 13-jeu-pieges, 13-tableau-resultats | Package the anonymized 50 real and 20 trap emails with their label and verdict files and the results tables. Do a final anonymization review before pushing, since the GitHub repo is public. |
-| 14.2-rapport | deliverable | semaines 9–10 | missing | L | 13-tableau-resultats, PH1-limites-connues | French report: architecture, design calls (design §14), security layers and their tests, results tables, known limits (design §10 + PH1-limites-connues). |
-| 14.2-demo | deliverable | semaines 9–10 | missing | M | 13-zip-bombe, 13-texte-cache, 14.1-S5 | Slides, a demo script and data folder, and a rehearsal with the trap emails through the dashboard. |
+| 14.2-jeu-test-resultats | deliverable | semaines 9–10 | partial | S | 13-jeu-reel, 13-jeu-pieges, 13-tableau-resultats | Phase 6: the 23 traps with their .attendu (tests/fixtures/pieges/), the synthetic labelled set of 30 emails (tests/evaluation/) and its results (docs/rapport/resultats-jeu-synthetique.md). Left: the 50 real anonymized emails with their labels and results, and a final anonymization review before pushing (public repo). |
+| 14.2-rapport | deliverable | semaines 9–10 | partial | L | 13-tableau-resultats, PH1-limites-connues | Phase 6 (p6-docs): French draft docs/rapport/rapport-technique.md: needs, architecture with a Mermaid diagram, design calls and rulings R1-R12 with reasons, security layers 7.1-7.7 and their tests, AI part, storage and dashboard, test counts, the evaluer table (rules only), mesurer figures, known limits (design §10 included) and what the student must supply. Left: the AI and real-set figures, the make test-linux result, the final formatting. |
+| 14.2-demo | deliverable | semaines 9–10 | partial | M | 13-zip-bombe, 13-texte-cache, 14.1-S5 | Phase 6: step-by-step script docs/rapport/demonstration.md (build, importer on the traps, ZIP bomb and hidden injection shown with afficher and the dashboard, 2-click correction, calendar and .ics export, AI off and on), rehearsed on 2026-12-22 with the CLI and the dashboard, without a model. Left: the slides, the AI-on step with the real model (8b), a rehearsal by the student. |
 | 14.3-R1-nouvel-outlook | deliverable | semaine 1 | partial | S |  | Ask the team and target students which Outlook they run (classic, new or OWA) and record it. Export a real .eml from new Outlook (olk.exe is on the dev PC) or OWA and run supmail importer on it. Add step-by-step export instructions to the guide. |
 | 14.3-R2-macros-bloquees | deliverable | semaine 1 | done | S |  |  |
 | 14.3-R3-ia-lente | deliverable | semaines 6–7 IA locale | partial | M | 10.3-gguf-path, 13-jeu-reel | Done: AI on/off (ia_active, --sans-ia), fallback to rules-only on timeout or server down, installer-ia.ps1 -Modele 1.5b, mesurer-ia.ps1 for time and RAM. Left: the GGUF path in the settings and the benchmark on the 8 GB target. |
 | 14.3-R4-dates-fr | deliverable | semaines 6–7 IA locale | partial | M | 13-jeu-reel | Done: src/agents/dates_texte.c (French dates, relative dates from the send date, else the reception date), the 7.6 date checks in garde_fou.c, and the agent c prompt. Left: cases from the real corpus, and two known limits of the wiring: agent c reads the stored masked extract, so a date after the 1,500th character is not read; a sentence that only says « reporté » (« L'examen du 16 décembre est reporté au 18 ») keeps both dates, the old one included. |
-| 14.3-R5-bibliotheques | deliverable | semaine 5 point d'étape | partial | S |  | Get written approval of the library list before adding zlib, cJSON, libcurl and mongoose. Keep the UI behind an interface so an ncurses fallback stays possible. |
+| 14.3-R5-bibliotheques | deliverable | semaine 5 point d'étape | partial | S |  | Phase 6: docs/bibliotheques.md (versions, licences, reasons, fallbacks: binary files behind stockage.h, ncurses or the CLI, libcurl or a hand-written loopback HTTP client, a hand-written JSON parser, a bounded inflate). Left: the written approval. |
 | 14.3-R6-perimetre | deliverable | semaine 5 P1 | missing | S | 14-question-date | Write the P1 cut (F1–F3, F5, F6, F8, F10, F14, F15, S3–4 security, simple dashboard) and the list of deferred P2/P3 items. Re-plan against the confirmed deadline. The delivery itself is tracked by 14.1-S3-4 and 14.1-S5. |
 | PH1-t21-ctrl-c | phase1-leftover | semaines 1–2 fondations | partial | S |  | Run supmail surveiller in a console and press Ctrl+C during a pass. Check exit code 0, 'Surveillance arrêtée.', the lock released and the log closed. Note the result in the ledger. |
 | PH1-t21-capture-texte-pdf | phase1-leftover | semaines 1–2 fondations | done | S |  |  |
@@ -304,7 +306,7 @@ done 8 · partial 16 · missing 44
 | PH1-t21-capture-reunion | phase1-leftover | semaines 1–2 fondations | missing | S |  | Have another account send a meeting request (an organizer may not receive their own). Check X-SupMail-Type: reunion and an invitation.ics part via analyser, and that the macro did not save or move the item (GetAssociatedAppointment(False), :360). |
 | PH1-t21-surveiller-stocke | phase1-leftover | semaines 1–2 fondations | missing | S | PH1-t21-capture-objet-accentue, PH1-t21-capture-reunion | Run supmail surveiller --conserver (or copy the captures first) and record the rows with lister/afficher. Without --conserver, the two real captures are deleted from depot/ after storing; they are the only copies, and fixture 17 needs one as its source. |
 | PH1-t21-fixture-17 | phase1-leftover | semaines 1–2 fondations | missing | M | PH1-macro-heure-minute | Copy one capture out of depot/ first. Anonymize names, addresses, IPs, the tenant id (X-MS-Exchange-*), DKIM/ARC/Authentication-Results values and the Message-ID domain, and replace the real PDF with a dummy one: the repo is public. Write the .attendu, update test_cli_importer_puis_lister to 17/16/15, run make test, and commit 'test: acceptation de la phase 1 et capture réelle anonymisée'. |
-| PH1-t21-readme-resultats | phase1-leftover | semaines 1–2 fondations | missing | S | PH1-t21-fixture-17 | Add the Phase 1 acceptance results: tests, ASan/Valgrind, real Outlook captures. |
+| PH1-t21-readme-resultats | phase1-leftover | semaines 1–2 fondations | partial | S | PH1-t21-fixture-17 | Phase 6: README « Résultats » section (make test, make test-ui, the evaluer and mesurer figures, link to the report). Left: the make test-linux (ASan/Valgrind) result and the real Outlook captures. |
 | PH1-workspace-sdd | phase1-leftover | semaines 1–2 fondations | missing | S | PH1-t21-fixture-17 | When Task 21 closes, move the deferred minors and standing rulings into a tracked file (docs/ or GitHub issues), then delete or archive the workspace. |
 | PH1-docker-path | phase1-leftover | semaines 1–2 fondations | done | S |  |  |
 | PH1-date-sans-fuseau | phase1-leftover | semaines 9–10 (corpus check) | partial | S | 13-jeu-reel | Check the real corpus for Date headers without a zone. If SUP'COM systems send them, assume Africa/Tunis (+0100) instead. |
@@ -312,7 +314,7 @@ done 8 · partial 16 · missing 44
 | PH1-macro-budget-pj | phase1-leftover | semaines 1–2 fondations | partial | S |  | Capture an email whose attachments total more than 25 MB. Check X-SupMail-PJ-Ignoree raison=taille and that the .eml stays under 25 MB and is stored. |
 | PH1-macro-entetes-banniere | phase1-leftover | semaines 1–2 fondations | partial | S |  | Feed NettoyerEntetes a header block with a banner line ('Microsoft Mail Internet Headers Version 2.0') and leading blank lines, through a temporary test sub or an on-prem/PST message, and confirm the .eml parses SM_OK. Otherwise record it as an untested known limit. |
 | PH1-macro-irm-guard | phase1-leftover | semaines 1–2 fondations | partial | S |  | Capture an IRM-protected email and confirm there is no prompt and the file has headers only plus X-SupMail-Corps: indisponible. |
-| PH1-limites-connues | phase1-leftover | semaines 9–10 (rapport) | partial | S |  | Add a French 'Limites connues' section (README or docs/) covering these and design §10, and reuse it in the report. |
+| PH1-limites-connues | phase1-leftover | semaines 9–10 (rapport) | done | S |  | Phase 6: « Limites connues » in docs/rapport/rapport-technique.md §10 (design §10 items still true, plus the skipped review findings from the phase ledgers). |
 | PH1-getenv-ansi | minor | — (deferred) | missing | S |  | Add a pf_getenv to the platform layer that uses _wgetenv on Windows; test with an accented value. |
 | PH1-pf-lister-dossier-absent | minor | — (deferred) | missing | S |  | Treat ERROR_PATH_NOT_FOUND as an empty list, document the contract in plateforme.h:22-24, add a test. |
 | PH1-bd-creation-concurrente | minor | — (deferred) | missing | S |  | Re-read user_version after BEGIN IMMEDIATE (or use CREATE TABLE IF NOT EXISTS) and add a two-connection test. Fold this into the schema v2 migration code. |

@@ -19,23 +19,43 @@ pour l'instant), ses invitations `.ics` deviennent des événements avec une pri
 de bord local, sur `http://127.0.0.1:8080`, montre et laisse corriger le tout (voir
 [Tableau de bord](#tableau-de-bord)).
 
-L'IA locale et le calendrier complet arrivent dans les phases suivantes.
+**Phase 4** : une IA locale facultative (llama.cpp) propose catégorie, étiquettes et dates ; sans
+elle, SupMail reste utilisable (voir [IA locale](#ia-locale)). **Phase 5** : calendrier, export
+`.ics`, règles apprises, résumé du jour et page de réglages. **Phase 6** : les 23 e-mails piégés du
+§13, l'évaluation de la précision et les mesures, le brouillon du rapport (voir
+[Résultats](#résultats)).
 
 ## Installation (Windows)
 
 1. Installer MSYS2 : `winget install --id MSYS2.MSYS2 -e`
-2. Ouvrir le terminal **MSYS2 UCRT64** et installer le compilateur et zlib (liée statiquement) :
+2. Ouvrir le terminal **MSYS2 UCRT64** (pas « MSYS2 MSYS ») et installer le compilateur, `make` et
+   zlib (liée statiquement) :
    ```
    pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib make
    ```
-3. Dans ce terminal, aller dans le dossier du projet et compiler :
+3. Dans ce terminal, récupérer le code (`git clone <adresse du dépôt>`, avec `pacman -S git` si
+   git manque, ou une archive décompressée), aller dans le dossier du projet et compiler :
    ```
-   make          # construit build/supmail.exe
-   make test     # lance les tests unitaires
+   make          # construit build/supmail.exe (environ 1 min 30 s la première fois : SQLite)
+   make test     # lance les tests ; dernière ligne attendue : « 727 tests, 0 échecs »
    ```
+4. Essayer sans Outlook : importer les e-mails de test et ouvrir le tableau de bord.
+   ```
+   build/supmail.exe importer tests/fixtures
+   build/supmail.exe surveiller      # puis ouvrir http://127.0.0.1:8080/ ; Ctrl+C pour arrêter
+   ```
+   Ces commandes écrivent dans le vrai dossier de données (`%LOCALAPPDATA%\SupMail`) ; ajouter
+   `--donnees build/essai` juste après `build/supmail.exe` pour essayer ailleurs.
+5. Facultatif :
+   - capture automatique dans Outlook classique : [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) ;
+   - IA locale : [Installer et démarrer le serveur](#installer-et-démarrer-le-serveur) ;
+   - `make test-ui` : tests de la page, avec Node.js (`winget install OpenJS.NodeJS.LTS`) ;
+   - `make test-linux` : vérifications mémoire, avec Docker Desktop (voir plus bas).
 
-Les bibliothèques utilisées sont fournies dans `third_party/` (voir [Bibliothèques](#bibliothèques)) :
-rien d'autre à installer.
+Les bibliothèques utilisées sont fournies dans `third_party/`, sauf zlib qui vient du paquet MSYS2
+de l'étape 2 (voir [Bibliothèques](#bibliothèques)) : rien d'autre à installer. Ces étapes ont été
+refaites sur un clone neuf le 22/12/2026 (GCC 16.2.0, zlib 1.4) : `make` puis `make test`, 727
+tests, 0 échec.
 
 ### Bibliothèques
 
@@ -47,6 +67,10 @@ de `third_party/` contient la licence d'origine et un fichier `VERSION` (version
 | SQLite | 3.54.1 | base de données locale | domaine public |
 | mongoose | 7.24 | serveur web local du tableau de bord (sur 127.0.0.1 uniquement) | GPLv2 (ou licence commerciale) |
 | cJSON | 1.7.19 | lecture et écriture du JSON | MIT |
+| zlib | 1.4 (paquet MSYS2) | décompression bornée des archives (§7.2), liée statiquement | licence zlib |
+
+La liste à faire valider par l'encadrant (§12), avec llama.cpp, l'écart libcurl → mongoose et le repli
+du §14.3 pour chaque bibliothèque, est dans [docs/bibliotheques.md](docs/bibliotheques.md).
 
 **mongoose est sous licence GPLv2.** Un programme qui l'intègre ne peut être distribué que sous des
 conditions compatibles avec la GPLv2 : c'est le choix retenu pour SupMail, projet étudiant publié avec
@@ -453,15 +477,15 @@ au plus une fois par minute.
 Désactiver l'IA :
 
 - pour une commande : `surveiller --sans-ia` ou `importer --sans-ia <dossier>` ;
-- durablement : le réglage `ia_active` à `0` dans la table `reglages` de la base (absent, ou toute
-  autre valeur : IA active).
+- durablement : dans l'onglet **Réglages** du tableau de bord, décocher « Classer avec l'IA les
+  e-mails que les règles ne savent pas classer », puis **Enregistrer** (réglage `ia_active`).
 
 Le réglage `ia_url` donne l'adresse du serveur (`http://127.0.0.1:8081` par défaut). Seules les
 adresses de la machine sont admises, `http://127.x.y.z[:port]` ou `http://localhost[:port]` :
 une autre adresse est refusée (une ligne `AVERT` au journal, sans la valeur) et SupMail reste sans
 IA. `surveiller` relit `ia_active` et `ia_url` à chaque e-mail : un changement compte sans
-redémarrer. Ces réglages s'écrivent pour l'instant avec un outil SQLite ; la page de réglages
-viendra en phase 5.
+redémarrer. `ia_url` n'est pas dans la page de réglages : il s'écrit avec un outil SQLite (table
+`reglages`).
 
 ## Évaluation et mesures
 
@@ -495,6 +519,42 @@ Règles seules : 28 / 30 (93,3 %), 18 dates attendues retrouvées sur 19, moins 
 par e-mail en moyenne. Ce chiffre est optimiste ; il faut refaire l'évaluation sur de vrais e-mails
 anonymisés. Détails : [docs/superpowers/specs/2026-12-22-phase6-evaluation.md](docs/superpowers/specs/2026-12-22-phase6-evaluation.md).
 
+## Résultats
+
+Mesures du 22/12/2026 sur la machine de développement (Windows 11, Intel Core i5-14450HX, 16 Go,
+GCC 16.2.0), sans modèle d'IA lancé. Le détail, les choix et les limites sont dans le
+[rapport technique](docs/rapport/rapport-technique.md) (brouillon) ; le déroulé de la soutenance
+dans [docs/rapport/demonstration.md](docs/rapport/demonstration.md).
+
+**Tests.**
+
+| Commande | Résultat |
+|---|---|
+| `make test` | 727 tests, 0 échec, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) |
+| `make test-ui` | 91 tests de l'interface, 0 échec (Node.js v24.13.1) |
+| `make test-linux` (ASan, UBSan, Valgrind) | lancé par l'intégrateur après la fusion : résultat à reporter |
+
+Les 23 e-mails piégés du §13 passent par toute la chaîne dans `make test` : chacun a le statut, les
+alertes et la catégorie attendus, aucun n'est envoyé à l'IA, chacun est traité en moins de 1 s.
+
+**Précision** (`supmail evaluer tests/evaluation`, jeu **synthétique** de 30 e-mails ; tableau
+complet : [docs/rapport/resultats-jeu-synthetique.md](docs/rapport/resultats-jeu-synthetique.md)).
+
+| Mode | Bonnes catégories | Précision | Objectif | Rappel des événements |
+|---|---:|---:|---:|---:|
+| Règles seules | 28 / 30 | 93,3 % | ≥ 65 % | 18 / 19 |
+| IA seule | à mesurer avec le modèle réel | | | |
+| Combiné (règles + IA) | à mesurer avec le modèle réel | | ≥ 85 % | |
+
+**Performance** (`supmail mesurer`, sans modèle, quatre passages par dossier) : 0,1 à 0,4 ms en
+moyenne et 1,4 ms au plus par e-mail sur `tests/evaluation`, `tests/fixtures` et les pièges (objectif : moins de
+0,5 s) ; pic de mémoire de `supmail` : 8,8 à 9,3 Mio. Le temps et la mémoire avec l'IA restent à
+mesurer avec le modèle (`supmail mesurer`, `scripts\mesurer-ia.ps1`).
+
+**Reste à fournir** : les 50 vrais e-mails anonymisés et étiquetés, la mesure avec le vrai modèle,
+la validation des bibliothèques par l'encadrant ([docs/bibliotheques.md](docs/bibliotheques.md)) et
+la date de soutenance.
+
 ## Capture dans Outlook
 
 Voir [capture/GUIDE_ACTIVATION.md](capture/GUIDE_ACTIVATION.md) pour installer la macro dans Outlook classique.
@@ -519,7 +579,8 @@ outils/       embarquer.c : intègre les fichiers de la page au programme
 src/cli/      commandes, évaluation sur un jeu étiqueté et mesures (evaluation.c)
 tests/        tests unitaires (mini_test.h), e-mails de test (fixtures/), jeu d'évaluation synthétique
               (evaluation/), conteneur Linux
-docs/         cahier des charges, conception, plan
+docs/         cahier des charges, conception, plans, bibliothèques à valider (bibliotheques.md),
+              rapport technique, démonstration et résultats (rapport/)
 ```
 
 Conception détaillée : [docs/superpowers/specs/2026-11-19-supmail-phase1-design.md](docs/superpowers/specs/2026-11-19-supmail-phase1-design.md) ;
