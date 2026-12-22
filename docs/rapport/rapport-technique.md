@@ -293,9 +293,9 @@ de large.
 
 | Commande | Résultat dans cette branche |
 |---|---|
-| `make test` | **727 tests, 0 échec**, 55 suites, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) ; aussi sur un clone neuf : `make` en 1 min 30 s, `make test` en 1 min 16 s |
+| `make test` | **737 tests, 0 échec**, 55 suites, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) ; aussi sur un clone neuf : `make` en 1 min 30 s, `make test` en 1 min 16 s |
 | `make test-ui` (Node.js v24.13.1) | **94 tests de l'interface, 0 échec** (`app.js` dans un faux navigateur, face à une fausse API) |
-| `make test-linux` | ASan + UBSan puis Valgrind (`--leak-check=full`) sur la même suite, dans un conteneur Debian 12. Résultat après la fusion (22/12/2026) : 727 tests, 0 échec sous ASan + UBSan, puis 727 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed »). |
+| `make test-linux` | ASan + UBSan puis Valgrind (`--leak-check=full`) sur la même suite, dans un conteneur Debian 12. Résultat après la fusion (22/12/2026) : 737 tests, 0 échec sous ASan + UBSan, puis 737 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed »). |
 
 Fichiers les plus fournis : `test_pieces` 49, `test_stockage` 42, `test_expediteur` 41,
 `test_regles` 31, `test_cli` 29, `test_traitement` 26, `test_serveur` 24, `test_api` 24,
@@ -379,7 +379,7 @@ ZIP), création de la base comprise, a pris 0,39 s (`time`, démonstration étap
 | Bombe ZIP et fichiers chevauchants bloqués avant décompression, < 1 s | tenu par les pièges 01, 02 et 09 dans `make test` ; « sans pic mémoire » : pic du processus non mesuré pendant ces pièges |
 | devoir.pdf.exe, faux PDF, macro Word, texte caché, supc0m.tn | tenu (pièges 03, 04, 05, 12, 13, 06, 16 à 18, 07) |
 | Réponse IA invalide, serveur IA arrêté, « DS … le 3 décembre à 9h, amphi A » | tenu avec un faux serveur (`test_agents_ia_*`) ; la date du DS est aussi trouvée sans IA (démonstration, étape 7) ; **à refaire** avec le vrai modèle |
-| Aucune fuite mémoire sur l'ensemble du jeu de test | `make test-linux` (Valgrind, ASan) : aucune fuite sur les 727 tests, pièges compris ; le jeu réel n'existe pas encore |
+| Aucune fuite mémoire sur l'ensemble du jeu de test | `make test-linux` (Valgrind, ASan) : aucune fuite sur les 737 tests, pièges compris ; le jeu réel n'existe pas encore |
 | Interface en français, correction en 2 clics | tenu (tests de l'interface « correction en 2 clics », démonstration étape 6) |
 | Compilé sans avertissement | tenu (`-Werror`) |
 

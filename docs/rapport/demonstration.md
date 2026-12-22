@@ -20,8 +20,8 @@ Tout le reste doit être identique.
    make
    make test
    ```
-   Attendu : la dernière ligne de `make test` est `727 tests, 0 échecs` (nombre de la branche
-   `p6-docs` ; il peut grandir). Sur un clone neuf, `make` a pris 1 min 30 s ici (SQLite compris).
+   Attendu : la dernière ligne de `make test` est `737 tests, 0 échecs` (nombre de la phase 7
+   ; il peut grandir). Sur un clone neuf, `make` a pris 1 min 30 s ici (SQLite compris).
 2. Option IA : si le modèle est installé (`scripts/installer-ia.ps1`, voir le README), répéter une
    fois l'étape 8b.
 3. Vérifier que le port 8080 est libre. Sinon, ajouter `--port 8090` à la commande de l'étape 5

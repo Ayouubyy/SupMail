@@ -37,7 +37,7 @@ elle, SupMail reste utilisable (voir [IA locale](#ia-locale)). **Phase 5** : cal
    git manque, ou une archive décompressée), aller dans le dossier du projet et compiler :
    ```
    make          # construit build/supmail.exe (environ 1 min 30 s la première fois : SQLite)
-   make test     # lance les tests ; dernière ligne attendue : « 727 tests, 0 échecs »
+   make test     # lance les tests ; dernière ligne attendue : « 737 tests, 0 échecs »
    ```
 4. Essayer sans Outlook : importer les e-mails de test et ouvrir le tableau de bord.
    ```
@@ -537,9 +537,9 @@ dans [docs/rapport/demonstration.md](docs/rapport/demonstration.md).
 
 | Commande | Résultat |
 |---|---|
-| `make test` | 727 tests, 0 échec, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) |
+| `make test` | 737 tests, 0 échec, aucun avertissement (`-Wall -Wextra -Wpedantic -Werror`) |
 | `make test-ui` | 94 tests de l'interface, 0 échec (Node.js v24.13.1) |
-| `make test-linux` (ASan, UBSan, Valgrind) | 727 tests, 0 échec sous ASan + UBSan, puis 727 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed ») |
+| `make test-linux` (ASan, UBSan, Valgrind) | 737 tests, 0 échec sous ASan + UBSan, puis 737 tests, 0 échec sous Valgrind (0 erreur, aucune fuite : « All heap blocks were freed ») |
 
 Les 23 e-mails piégés du §13 passent par toute la chaîne dans `make test` : chacun a le statut, les
 alertes et la catégorie attendus, aucun n'est envoyé à l'IA, chacun est traité en moins de 1 s.
