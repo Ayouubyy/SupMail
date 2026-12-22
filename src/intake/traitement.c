@@ -139,14 +139,14 @@ static char *chemin(const ContexteIntake *ctx, const char *sous, const char *nom
     return r;
 }
 
-/* Date de réception à enregistrer :
+/* Date de réception à enregistrer (traitement.h) :
  *   1. X-SupMail-Recu, posé par la macro (e->date_reception, jamais lu dans une copie importée) ;
  *   2. sinon le premier Received: lisible, le plus haut, posé par le serveur du destinataire :
  *      un historique importé garde ainsi sa vraie date d'arrivée ;
  *   3. sinon l'en-tête Date (date d'envoi) ;
  *   4. sinon maintenant.
  * Une date des étapes 2 et 3 dans le futur (horloge fausse, en-tête forgé) devient maintenant. */
-static int64_t date_reception(const Email *e)
+int64_t intake_date_reception(const Email *e)
 {
     int64_t maintenant = pf_maintenant();
     if (e == NULL)
@@ -172,7 +172,7 @@ static void remplir_identite(EnregistrementEmail *r, const Email *e)
     r->domaine = e ? e->domaine : "";
     r->objet = e ? e->objet : "";
     r->date_envoi = e ? e->date_envoi : 0;
-    r->date_reception = date_reception(e);
+    r->date_reception = intake_date_reception(e);
     r->avertissements = e ? e->avertissements : 0;
 }
 
@@ -430,7 +430,7 @@ ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom)
     o.regles = &regles;
     o.empreinte = empreinte;
     o.empreinte_contenu = contenu;
-    o.reception = date_reception(e);
+    o.reception = intake_date_reception(e);
     o.alertes_amont = nb_amont > 0 ? &amont : NULL;
     o.nb_alertes_amont = nb_amont;
     if (ctx->agents != NULL)

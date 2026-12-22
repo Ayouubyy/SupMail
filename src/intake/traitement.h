@@ -91,4 +91,9 @@ typedef enum { RES_ENREGISTRE, RES_DOUBLON, RES_QUARANTAINE, RES_REESSAYER } Res
 /* Traite depot/<nom> (étapes et cas d'échec : conception §7.2 et §8). */
 ResultatTraitement intake_traiter_fichier(ContexteIntake *ctx, const char *nom);
 
+/* Date de réception enregistrée pour e (secondes UTC) : X-SupMail-Recu de la macro, sinon le
+ * premier Received: lisible, sinon Date, sinon maintenant (une date future devient maintenant).
+ * NULL : maintenant. Sert aussi à « supmail evaluer ». */
+int64_t intake_date_reception(const Email *e);
+
 #endif
