@@ -44,11 +44,14 @@ SUSPECT, comme l'intake le met en quarantaine.
 | Mode | Crochets | Ce qui est mesuré |
 |---|---|---|
 | Règles seules | `agents_ia_creer(..., sans_ia = 1)` : agents a, d, e, `.ics` et dates à règles | catégorie, dates, temps |
-| IA seule | `agents_ia_ia_seule()` : l'agent b reçoit « Avis des règles : aucun indice » et sa réponse est gardée telle quelle (sans réponse valable : INCONNU) ; crochet `evenements` retiré | catégorie, temps |
+| IA seule | `agents_ia_ia_seule()` : l'agent b reçoit « Avis des règles : aucun indice » et sa réponse est gardée telle quelle (sans réponse valable, ou en quarantaine : INCONNU) ; crochet `evenements` retiré | catégorie, temps |
 | Combiné | `agents_ia_creer(..., sans_ia = 0)` : le vrai chemin (agents b, c, f, décision du §8) | catégorie, dates, temps |
 
 La sécurité tourne dans les trois modes : un e-mail signalé est SUSPECT et ne part pas à l'IA,
-même en « IA seule » (le §7 l'interdit). L'agent c n'est pas mesuré seul : sans l'avis des règles,
+même en « IA seule » (le §7 l'interdit). Un e-mail en quarantaine sans être SUSPECT (alerte haute
+de la porte : en-têtes manquants, trop de pièces, pièce trop grosse) ne part pas non plus à l'IA :
+en IA seule il compte INCONNU, puisque l'IA n'a rien dit ; en combiné il garde l'avis des règles,
+comme dans `surveiller`. L'agent c n'est pas mesuré seul : sans l'avis des règles,
 il ne change que les heures et les lieux, et son rappel se lit dans le mode combiné.
 
 Les trois `AgentsIa` partagent une base SQLite `:memory:` neuve à chaque appel, où seul `ia_url`
@@ -141,6 +144,8 @@ machine de développement).
   appelé par le mode combiné seulement) ;
 - sans cache de l'IA : l'e-mail que les règles laissent INCONNU fait une demande à l'agent b en IA
   seule et une autre en combiné ; deux copies d'un e-mail, deux demandes ;
+- un e-mail sans en-tête Date (quarantaine, pas SUSPECT) : rien demandé à l'IA, INCONNU en IA
+  seule, l'avis des règles en combiné ;
 - serveur qui répond 503 à /health, adresse refusée : « IA indisponible », aucune complétion
   demandée, règles mesurées ;
 - fichier absent, `mesurer`, format Markdown exact (tableau, virgule décimale, durées en ms et en

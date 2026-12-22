@@ -53,7 +53,7 @@ void agents_ia_liberer(AgentsIa *x);   /* accepte NULL */
  * donne plus à l'agent b l'avis des règles (« aucun indice ») et n'applique ni la relecture (f) ni
  * les règles de décision : la catégorie de l'IA si sa réponse est acceptée, sinon INCONNU
  * (confiance 0, source « regle »). Définitif pour x ; un e-mail SUSPECT ou en quarantaine ne part
- * toujours pas à l'IA. Accepte NULL. */
+ * toujours pas à l'IA (en quarantaine : INCONNU aussi). Accepte NULL. */
 void agents_ia_ia_seule(AgentsIa *x);
 
 /* Pour « supmail evaluer » et « supmail mesurer » : le cache de l'IA (table cache_ia) n'est plus

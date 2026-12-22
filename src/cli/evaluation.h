@@ -24,8 +24,8 @@
  * le met en quarantaine.
  *   - EVAL_REGLES : agents_ia sans IA (agents a, d, e, .ics et dates à règles) ;
  *   - EVAL_IA_SEULE : agent b sans l'avis des règles (agents_ia_ia_seule) ; la sécurité reste
- *     (un e-mail SUSPECT ne part pas à l'IA) ; l'agent c n'est pas appelé, ses événements ne sont
- *     pas mesurés ;
+ *     (un e-mail SUSPECT ne part pas à l'IA ; un e-mail en quarantaine non plus, il compte
+ *     INCONNU) ; l'agent c n'est pas appelé, ses événements ne sont pas mesurés ;
  *   - EVAL_COMBINE : le vrai chemin de décision (agents b, c, f et règles de décision du §8).
  * Les agents travaillent sur une base SQLite en mémoire, neuve à chaque appel (réglage ia_url, pas
  * de corrections en exemples), sans cache de l'IA (agents_ia_sans_cache : chaque mode demande au

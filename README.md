@@ -478,7 +478,8 @@ build/supmail.exe mesurer tests/evaluation
   refusée (séparateur, chemin, catégorie, date) est signalée avec son numéro.
 - Trois modes : **règles seules** (objectif ≥ 65 %), **IA seule** (l'agent b sans l'avis des
   règles) et **combiné** (le vrai chemin de décision, objectif ≥ 85 %). La sécurité tourne dans les
-  trois : un e-mail suspect ne part jamais à l'IA.
+  trois : un e-mail suspect ou en quarantaine ne part jamais à l'IA (en IA seule, celui en
+  quarantaine compte INCONNU).
 - Si llama-server ne répond pas, les modes avec IA affichent « IA indisponible » et les règles sont
   mesurées quand même ; `--sans-ia` ne les lance pas.
 - Les règles actives, les seuils de sécurité et l'adresse de l'IA sont ceux de la base ; le cache de

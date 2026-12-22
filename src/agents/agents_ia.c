@@ -167,8 +167,14 @@ static int crochet_classer(void *contexte, Arene *a, const EntreeAgents *en, Cla
         return code;
     budget_ia_init(&x->budget, 0);
     mode_ia_observer(&x->mode, &x->ctx);
-    if (strcmp(en->securite->statut, "quarantaine") == 0)   /* rien de lui ne part à l'IA */
+    if (strcmp(en->securite->statut, "quarantaine") == 0) {   /* rien de lui ne part à l'IA */
+        if (x->ia_seule) {   /* l'IA n'a rien dit : INCONNU, pas l'avis des règles */
+            memset(cl, 0, sizeof *cl);
+            cl->categorie = CAT_INCONNU;
+            *source = source_classement_nom(SOURCE_REGLE);
+        }
         return SM_OK;
+    }
     PromptEntree pe;
     ResultatCategorie b;
     ResultatRelecteur f;

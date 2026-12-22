@@ -371,6 +371,52 @@ static void test_evaluation_sans_cache(void)
     serveur_arreter(&s);
 }
 
+/* Un e-mail en quarantaine sans être SUSPECT (pas d'en-tête Date : alerte haute de la porte, qui
+ * ne rend pas suspect) : rien ne part à l'IA. L'IA seule compte INCONNU, pas l'avis des règles ; le
+ * combiné garde celui des règles, comme surveiller. */
+static void test_evaluation_ia_seule_quarantaine(void)
+{
+    journal_silencieux(1);
+    Serveur s;
+    serveur_demarrer(&s);
+    char *dossier = mt_dossier_temp("eval_quarantaine");
+    char *source = pf_joindre(JEU, "01-cours-support-chapitre.eml");
+    char *dest = pf_joindre(dossier, "sans-date.eml");
+    unsigned char *brut = NULL;
+    size_t n = 0;
+    VERIFIER_EGAL_ENTIER(pf_lire_fichier(source, 1024 * 1024, &brut, &n), SM_OK);
+    char *date = brut != NULL ? strstr((char *)brut, "\nDate: ") : NULL;
+    char *fin = date != NULL ? strchr(date + 1, '\n') : NULL;
+    VERIFIER(fin != NULL);
+    if (fin != NULL) {
+        memmove(date, fin, n - (size_t)(fin - (char *)brut));
+        n -= (size_t)(fin - date);
+        VERIFIER_EGAL_ENTIER(pf_ecrire_fichier(dest, brut, n), SM_OK);
+    }
+    free(brut);
+    static const char CSV[] = "sans-date.eml;COURS;\n";
+    Arene *a = arene_creer(0);
+    Etiquette *t = NULL;
+    size_t nb = 0;
+    VERIFIER_EGAL_ENTIER(evaluation_lire_etiquettes(CSV, sizeof CSV - 1, a, &t, &nb, NULL, NULL), SM_OK);
+    OptionsEvaluation o;
+    options_serveur(&o, dossier, &s);
+    ResultatEvaluation r;
+    VERIFIER_EGAL_ENTIER(evaluation_executer(&o, t, nb, a, &r, NULL), SM_OK);
+    VERIFIER_EGAL_ENTIER(r.obtenues[EVAL_REGLES], CAT_COURS);
+    VERIFIER_EGAL_ENTIER(r.obtenues[EVAL_IA_SEULE], CAT_INCONNU);
+    VERIFIER_EGAL_ENTIER(r.obtenues[EVAL_COMBINE], CAT_COURS);
+    VERIFIER_EGAL_ENTIER(r.modes[EVAL_IA_SEULE].justes, 0);
+    VERIFIER_EGAL_ENTIER(r.modes[EVAL_IA_SEULE].par_ia, 0);
+    VERIFIER_EGAL_ENTIER(r.modes[EVAL_COMBINE].par_ia, 0);
+    VERIFIER_EGAL_ENTIER(s.k.b, 0);
+    free(dest);
+    free(source);
+    free(dossier);
+    arene_liberer(a);
+    serveur_arreter(&s);
+}
+
 /* Serveur qui ne répond pas (503 au lieu de /health) : les modes avec IA sont « indisponibles »,
  * rien ne lui est demandé, les règles seules sont mesurées. Puis une adresse refusée (pas de
  * bouclage). */
@@ -557,6 +603,7 @@ void suite_evaluation(void)
     LANCER(test_evaluation_jeu_regles);
     LANCER(test_evaluation_jeu_faux_serveur);
     LANCER(test_evaluation_sans_cache);
+    LANCER(test_evaluation_ia_seule_quarantaine);
     LANCER(test_evaluation_ia_indisponible);
     LANCER(test_evaluation_fichier_absent);
     LANCER(test_evaluation_mesurer);
