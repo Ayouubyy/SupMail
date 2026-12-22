@@ -1173,7 +1173,7 @@
         etat.reglages.reglesAJour = false;            /* la liste des réglages est à relire */
         annoncer(action === "activer"
           ? "Règle activée : " + (ligne(r.valeur) || "(vide)") + " → " + libelleCategorie(r.categorie) + "."
-          : "Règle refusée : elle ne sera plus proposée.");
+          : "Règle refusée.");
       } catch (e) {
         signalerConnexion(e);
         annoncer(messageErreur(e), true);

@@ -114,11 +114,14 @@ Les e-mails enregistrés avant la phase 3 restent « non classés » : ils n'ont
 ## Tableau de bord
 
 Le tableau de bord est une page web locale, servie par SupMail lui-même sur `http://127.0.0.1:8080`
-(jamais sur le réseau). Tout tient sur un écran, en quatre blocs :
+(jamais sur le réseau). Elle a quatre onglets : **Tableau de bord**, **Tous les e-mails**,
+**Calendrier** et **Réglages**. Le premier tient sur un écran :
 
 | Bloc | Contenu |
 |---|---|
+| **Règles proposées** | quand vous avez corrigé plusieurs fois les e-mails d'un même expéditeur vers la même catégorie, un bandeau propose « Règle proposée : expéditeur → catégorie ». **Activer** crée la règle, **Refuser** l'écarte. Le bandeau n'apparaît que s'il y a une proposition. |
 | **Nouveautés** | nombre d'e-mails reçus par catégorie depuis la dernière visite (tous, à la première). La visite n'est enregistrée qu'une fois les compteurs affichés à l'écran ; ils restent valables tant que la page est ouverte. |
+| **Résumé du jour** | e-mails reçus aujourd'hui par catégorie (seulement celles qui en ont) et prochaines échéances ; le titre d'une échéance ouvre l'e-mail d'origine. |
 | **À faire (7 jours)** | examens et devoirs des sept prochains jours, priorité haute d'abord : jour et heure (heure de Tunis), lieu, priorité. Le titre ouvre l'e-mail d'origine. **Supprimer** retire un événement mal détecté, en deux temps (Supprimer, puis Confirmer la suppression). |
 | **À vérifier** | e-mails au statut « à vérifier » (classement peu sûr, ou alerte de sécurité moyenne) : expéditeur, objet, catégorie, étiquettes, confiance, justification. **Confirmer** garde la catégorie ; la liste des catégories corrige en deux clics (ouvrir, choisir), sans autre confirmation ; **Ignorer** range l'e-mail sans changer sa catégorie. Chaque changement de catégorie est noté dans le journal des corrections. |
 | **Quarantaine** | e-mails bloqués par les couches de sécurité, avec la raison de chaque alerte en français (« Bombe de décompression : archive ZIP 1 200 pour 1 », « Domaine sosie supc0m.tn »). Aucun bouton ne les libère ; l'original reste dans Outlook. |
@@ -128,17 +131,45 @@ verdict, alertes, événements détectés, avec les mêmes actions. **Tous les e
 50 par page, filtrable par statut et par catégorie ; chaque ligne montre l'expéditeur, l'objet, la
 catégorie, le statut, les étiquettes, la confiance et la justification.
 
+**Calendrier.** Les événements détectés, par mois (du lundi au dimanche) ou par semaine, avec
+Précédent, Aujourd'hui et Suivant. Chaque type a sa couleur et son nom écrit en toutes lettres :
+examen en rouge, devoir en orange, atelier en bleu, autre en gris (la légende le rappelle). Un
+événement annulé est barré, en pointillés ; un événement **retenu** (tiré d'un e-mail suspect, en
+attente de vérification) est hachuré. Un clic ouvre sa fiche : date, heures, lieu, priorité,
+provenance (invitation .ics, date lue dans le texte, modifié par vous), lien vers l'e-mail d'origine.
+**Modifier** change sur place le titre, la date, les heures, la journée entière et le lieu ; les
+contrôles du serveur (dates à moins d'un an, fin après le début, 160 caractères au plus) sont faits
+avant l'envoi et une erreur s'affiche à côté du champ concerné. **Supprimer** marche en deux temps,
+comme dans À faire. **Exporter (.ics)** télécharge `supmail.ics`, à importer dans l'agenda du
+téléphone (Google Agenda, Calendrier d'iOS). Sur un petit écran, le mois devient la liste des jours
+qui ont un événement.
+
+**Réglages.** Le dossier de dépôt et le modèle d'IA (`.gguf`), en chemins absolus ; l'IA oui ou
+non ; les cinq seuils de sécurité (taille d'un e-mail, taille d'une pièce jointe, nombre de pièces
+jointes, taux de compression d'une archive, e-mails par minute), chacun avec ses limites affichées
+et vérifiées. Seuls les réglages changés sont envoyés ; un chemin modifié porte la mention « prendra
+effet au prochain démarrage ». Dessous, les **règles de classement** (condition, valeur, catégorie,
+origine, nombre d'utilisations) : ajouter, modifier sur place (Entrée enregistre, Échap annule),
+activer ou désactiver d'une case à cocher, supprimer en deux temps. Enfin le **journal des
+alertes** de sécurité, 50 par page, en lecture seule, avec un lien vers l'e-mail concerné quand il
+y en a un.
+
 La page s'actualise toutes les 30 secondes, sauf pendant qu'une liste de catégories est ouverte. Si
 SupMail est arrêté, un bandeau le dit et propose de réessayer ; si SupMail a été relancé depuis
 l'ouverture de la page, il faut la recharger. Tout se fait au clavier : une catégorie choisie avec les
 flèches n'est envoyée qu'avec Entrée (Échap annule), et le focus ne quitte jamais le bloc où l'on
-agit : il passe à la ligne qui prend la place de l'e-mail traité. Le thème clair ou sombre suit celui du système.
+agit : il passe à la ligne qui prend la place de l'e-mail traité. Échap ferme aussi la fiche d'un
+événement. Pendant qu'une action attend la réponse de SupMail, les boutons de cet e-mail, de cet
+événement ou de cette règle restent inactifs, même si la page se redessine entre-temps : un double
+clic n'envoie jamais deux fois la même demande. Le thème clair ou sombre suit celui du système ; la
+page reste utilisable dès 360 pixels de large.
 
 **Sécurité de la page.** Le HTML d'un e-mail n'est jamais affiché, seulement son extrait nettoyé et
 masqué. Toute donnée venue d'un e-mail est insérée comme du texte, jamais interprétée ; les caractères
 de contrôle et ceux qui retournent le sens d'écriture apparaissent sous la forme `[U+202E]`. La page ne
 charge rien d'extérieur et n'a ni script ni style en ligne (politique CSP `default-src 'self'`) ;
-chacune de ses requêtes porte le jeton tiré au démarrage du serveur.
+chacune de ses requêtes porte le jeton tiré au démarrage du serveur, y compris le téléchargement du
+fichier `.ics` (fait par la page elle-même, puis remis au navigateur).
 
 **Fichiers.** `index.html`, `app.js` et `style.css` sont dans `src/web/static/`. `make` les intègre au
 programme (`outils/embarquer.c` les écrit en chaînes C dans `build/gen/`) : `supmail.exe` reste un seul
@@ -248,7 +279,8 @@ e-mail (`porte/debit`) est enregistrée, au plus une par minute. `importer` n'a 
 **Réglages.** Les domaines de confiance et les noms protégés sont dans la table `reglages` de la
 base, une entrée par ligne : `domaines_confiance` (`supcom.tn` par défaut) et `noms_proteges`
 (`SUP'COM`, `Scolarité`, `Scolarité SUP'COM`, `Direction SUP'COM`, `Administration SUP'COM`).
-`surveiller` et `importer` les lisent au démarrage ; la page de réglages viendra en phase 5.
+`surveiller` et `importer` les lisent au démarrage. L'onglet **Réglages** du tableau de bord règle
+le dossier de dépôt, le modèle d'IA et les seuils de sécurité, pas encore ces deux listes.
 
 **Données personnelles.** Le journal et les détails d'alerte ne reprennent ni l'objet, ni le
 corps, ni les adresses, ni le nom des personnes (une alerte de domaine sosie cite le domaine). Le
