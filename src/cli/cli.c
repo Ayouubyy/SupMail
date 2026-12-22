@@ -201,6 +201,9 @@ static int prendre_verrou(const char *donnees, const char *titulaire, Verrou **v
     "Erreur : un autre supmail (surveillance ou import) utilise d\xC3\xA9j\xC3\xA0 ce dossier de donn\xC3\xA9" "es"
 #define MESSAGE_COPIES_EN_ATTENTE \
     " ; les fichiers copi\xC3\xA9s restent dans le d\xC3\xA9p\xC3\xB4t, \xC2\xAB supmail surveiller \xC2\xBB les traitera.\n"
+#define MESSAGE_RIEN_IMPORTE \
+    " ; rien n'a \xC3\xA9t\xC3\xA9 import\xC3\xA9, car la surveillance lit le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9 " \
+    "et non celui de l'import : relancez l'import quand il sera termin\xC3\xA9.\n"
 
 /* ---- Tableau de bord (serveur web) ---- */
 
@@ -311,6 +314,22 @@ static int lire_depot_regle(Stockage *s, const char *donnees, Arene *a, const ch
     }
     *depot = r.dossier_depot;
     return 0;
+}
+
+/* 1 si un dossier de dépôt est réglé (une surveillance ne lira pas <données>/depot) ; 0 sinon, ou
+ * si la base ne peut pas être lue (rien ne change alors). Sans le verrou : lecture seule. */
+static int depot_regle(const char *donnees)
+{
+    char *bd = pf_joindre(donnees, "supmail.db");
+    Stockage *s = NULL;
+    Arene *a = arene_creer(0);
+    Reglages r;
+    int regle = bd != NULL && a != NULL && stockage_ouvrir(&s, bd) == SM_OK
+             && reglages_lire(s, a, &r) == SM_OK && r.dossier_depot != NULL;
+    stockage_fermer(s);
+    arene_liberer(a);
+    free(bd);
+    return regle;
 }
 
 static int cmd_surveiller(const char *donnees, int conserver, int web, int port, int sans_ia,
@@ -454,7 +473,11 @@ static int cmd_importer(const char *donnees, const char *source, int sans_ia, FI
     Verrou *v = NULL;
     AutreTitulaire autre;
     code = prendre_verrou(donnees, TITULAIRE_IMPORTER, &v, &autre);
-    if (code == SM_ERR_VERROU && autre == AUTRE_SURVEILLANCE_REGLEE) {
+    /* Tenu par un autre import ou par on ne sait qui, avec un dossier de dépôt réglé : aucune
+     * surveillance ne lira <données>/depot, nos copies y resteraient aussi. */
+    int regle = code == SM_ERR_VERROU
+             && (autre == AUTRE_SURVEILLANCE_REGLEE || (autre != AUTRE_SURVEILLANCE && depot_regle(donnees)));
+    if (regle) {
         /* Elle ne lit pas <données>/depot : nos copies y resteraient sans fin ; la source reste. */
         char *depot = pf_joindre(donnees, "depot");
         for (size_t i = 0; depot != NULL && i < crees.nb; i++) {
@@ -465,9 +488,14 @@ static int cmd_importer(const char *donnees, const char *source, int sans_ia, FI
         }
         free(depot);
         pf_liste_liberer(&crees);
-        fputs("Erreur : la surveillance en cours lit le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9, pas celui-ci ; "
-              "rien n'a \xC3\xA9t\xC3\xA9 import\xC3\xA9. D\xC3\xA9posez les fichiers dans le dossier de d\xC3\xA9p\xC3\xB4t "
-              "r\xC3\xA9gl\xC3\xA9, ou arr\xC3\xAAtez la surveillance puis relancez l'import.\n", erreurs);
+        if (autre == AUTRE_SURVEILLANCE_REGLEE)
+            fputs("Erreur : la surveillance en cours lit le dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9, pas celui-ci ; "
+                  "rien n'a \xC3\xA9t\xC3\xA9 import\xC3\xA9. D\xC3\xA9posez les fichiers dans le dossier de d\xC3\xA9p\xC3\xB4t "
+                  "r\xC3\xA9gl\xC3\xA9, ou arr\xC3\xAAtez la surveillance puis relancez l'import.\n", erreurs);
+        else if (autre == AUTRE_IMPORT)
+            fputs("Erreur : un autre import est en cours" MESSAGE_RIEN_IMPORTE, erreurs);
+        else
+            fputs(MESSAGE_AUTRE_SUPMAIL MESSAGE_RIEN_IMPORTE, erreurs);
         return 1;
     }
     if (code == SM_ERR_VERROU) {

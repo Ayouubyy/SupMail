@@ -610,6 +610,48 @@ static void test_cli_importer_verrou(void)
     free(source);
 }
 
+/* Reste de p5-serveur : verrou tenu par un autre import (ou on ne sait qui) alors qu'un dossier de
+ * dépôt est réglé. La surveillance lira ce dossier, pas <données>/depot : les copies n'y seraient
+ * jamais traitées. Elles sont retirées (la source reste) et rien n'est promis. */
+static void test_cli_importer_verrou_depot_regle(void)
+{
+    char *source = source_deux_fichiers("cli_verrou_regle_src");
+    const char *titulaires[2] = { "importer", NULL };
+    for (int i = 0; i < 2; i++) {
+        char *d = mt_dossier_temp("cli_verrou_regle");
+        char *depot = mt_dossier_temp_absolu("cli_verrou_regle_depot");
+        VERIFIER_EGAL_ENTIER(pf_creer_dossiers(d), SM_OK);
+        char *bd = pf_joindre(d, "supmail.db");
+        Stockage *s = NULL;
+        VERIFIER_EGAL_ENTIER(stockage_ouvrir(&s, bd), SM_OK);
+        VERIFIER_EGAL_ENTIER(stockage_ecrire_reglage(s, "dossier_depot", depot), SM_OK);
+        stockage_fermer(s);
+        char *chemin_verrou = pf_joindre(d, "supmail.lock");
+        Verrou *v = NULL;
+        VERIFIER_EGAL_ENTIER(pf_verrou_prendre(chemin_verrou, &v), SM_OK);
+        if (titulaires[i] != NULL)
+            VERIFIER_EGAL_ENTIER(pf_verrou_ecrire(v, titulaires[i]), SM_OK);
+        const char *argv[] = { "supmail", "--donnees", d, "importer", source };
+        Resultat r = lancer(5, argv);
+        pf_verrou_rendre(v);
+        VERIFIER_EGAL_ENTIER(r.code, 1);
+        VERIFIER(strstr(r.erreurs, "les traitera") == NULL);
+        VERIFIER(strstr(r.erreurs, "rien n'a \xC3\xA9t\xC3\xA9 import\xC3\xA9") != NULL);
+        VERIFIER(strstr(r.erreurs, "dossier de d\xC3\xA9p\xC3\xB4t r\xC3\xA9gl\xC3\xA9") != NULL);
+        VERIFIER_EGAL_ENTIER(compter_depot(d), 0);
+        ListeFichiers ls;
+        pf_lister(source, ".eml", &ls);
+        VERIFIER_EGAL_ENTIER(ls.nb, 2);
+        pf_liste_liberer(&ls);
+        liberer(&r);
+        free(chemin_verrou);
+        free(bd);
+        free(depot);
+        free(d);
+    }
+    free(source);
+}
+
 /* Revue : une copie qui échoue n'arrête pas l'import ; les autres fichiers sont copiés et traités,
  * l'échec est signalé (code 1). Le verrouillage du fichier source n'existe que sous Windows. */
 static void test_cli_importer_copie_ratee(void)
@@ -1584,6 +1626,7 @@ void suite_cli(void)
     LANCER(test_cli_variable_donnees_accentuee);
     LANCER(test_cli_importer_dossier_accentue);
     LANCER(test_cli_importer_verrou);
+    LANCER(test_cli_importer_verrou_depot_regle);
     LANCER(test_cli_importer_copie_ratee);
     LANCER(test_cli_importer_laisse_fichiers_a_la_main);
     LANCER(test_cli_sans_commande);
