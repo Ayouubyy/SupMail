@@ -15,6 +15,11 @@
  *                              justification
  *   afficher <id>              un e-mail : classement, pièces jointes, alertes, événements
  *   analyser <fichier.eml>     analyse un fichier sans rien enregistrer
+ *   exporter-ics <fichier>     écrit les événements actifs dans un calendrier .ics (export_ics.h)
+ *   resume [--jour AAAA-MM-JJ] résumé du jour (GET /api/resume, lu dans la même base) : e-mails
+ *                              reçus par catégorie, examens et devoirs des 7 jours
+ *   reclasser                  classe avec les règles actives les e-mails enregistrés sans
+ *                              classement (objet, expéditeur et extrait enregistrés)
  *
  * Port : 1024 à 65535, ou 0 (port libre choisi par le système, l'adresse est affichée). Les ports
  * privilégiés (dont 80) sont refusés avant tout (code 2). Un port déjà pris, ou refusé par
