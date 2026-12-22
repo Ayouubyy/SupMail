@@ -9,7 +9,8 @@
  * Jour de semaine facultatif, mois anglais (casse ignorée), année sur 2 chiffres
  * (< 50 → 20xx, sinon 19xx), secondes facultatives, fuseau ±HHMM ou nommé
  * (UT, GMT, Z, EST, EDT, CST, CDT, MST, MDT, PST, PDT), commentaire « (CET) » ignoré.
- * Fuseau absent : UTC. Renvoie SM_OK ou SM_ERR_FORMAT.
+ * Fuseau absent : heure de Tunis (+0100 toute l'année), d'où écrivent les systèmes de SUP'COM ;
+ * « -0000 » reste UTC. Renvoie SM_OK ou SM_ERR_FORMAT.
  */
 int date_rfc5322(const char *valeur, int64_t *utc);
 

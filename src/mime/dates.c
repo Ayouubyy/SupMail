@@ -147,7 +147,7 @@ int date_rfc5322(const char *valeur, int64_t *utc)
     if (s == 60)
         s = 59;   /* seconde intercalaire */
 
-    int decalage = 0;
+    int decalage = 60;   /* sans fuseau : heure de Tunis, +0100 (PH1-date-sans-fuseau) */
     if (i < nb && !lire_fuseau(mots[i++], &decalage))
         return SM_ERR_FORMAT;
     if (!temps_date_valide(annee, mois, jour))
