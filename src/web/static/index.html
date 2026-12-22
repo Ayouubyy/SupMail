@@ -27,12 +27,26 @@
 <main id="contenu" class="contenu" tabindex="-1">
   <div id="vue-tableau" class="vue-tableau">
     <h1 id="titre-tableau" class="visuellement-cache" tabindex="-1">Tableau de bord</h1>
+    <section id="propositions" class="bloc propositions" aria-labelledby="titre-propositions" hidden>
+      <h2 id="titre-propositions" class="visuellement-cache">Règles proposées</h2>
+      <ul id="propositions-liste" class="liste-propositions"></ul>
+    </section>
     <section class="bloc bloc-nouveautes" aria-labelledby="titre-nouveautes">
       <div class="bloc-tete">
         <h2 id="titre-nouveautes" tabindex="-1">Nouveautés</h2>
         <p id="nouveautes-depuis" class="bloc-note"></p>
       </div>
       <ul id="nouveautes-liste" class="compteurs"></ul>
+    </section>
+    <section id="bloc-resume" class="bloc bloc-resume" aria-labelledby="titre-resume" hidden>
+      <div class="bloc-tete">
+        <h2 id="titre-resume" tabindex="-1">Résumé du jour</h2>
+        <p id="resume-jour" class="bloc-note"></p>
+      </div>
+      <h3 class="resume-sous-titre">Reçus aujourd'hui</h3>
+      <ul id="resume-compteurs" class="compteurs compteurs-resume"></ul>
+      <h3 id="resume-echeances-titre" class="resume-sous-titre">Échéances à venir</h3>
+      <ul id="resume-echeances" class="liste"></ul>
     </section>
     <section class="bloc bloc-a-faire" aria-labelledby="titre-a-faire">
       <div class="bloc-tete">

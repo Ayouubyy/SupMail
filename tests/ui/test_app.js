@@ -1353,6 +1353,80 @@ test("calendrier : mois sans événement, message", async () => {
   assert.match(parId(p, "cal-grille").textContent, /Aucun événement/);
 });
 
+/* ---- Tableau de bord : résumé du jour, règles proposées ---- */
+
+test("tableau : « Résumé du jour », e-mails reçus par catégorie et échéances des 7 jours", async () => {
+  const p = await ouvrirEtAttendre();
+  const bloc = parId(p, "bloc-resume");
+  assert.equal(bloc.hidden, false);
+  assert.equal(parId(p, "titre-resume").textContent, "Résumé du jour");
+  const t = bloc.textContent;
+  assert.match(t, /Jeudi 3 décembre/);
+  assert.match(t, /5\u00a0e-mails reçus/);
+  assert.match(exigerCle(p, "r-COURS").textContent, /Cours.*2/);
+  assert.match(exigerCle(p, "r-PUBLICITE").textContent, /Publicité.*2/);
+  assert.equal(parCle(p, "r-CLUB"), null, "catégories sans e-mail omises");
+  assert.match(t, /2\u00a0échéances/);
+  const e = exigerCle(p, "re-12");
+  assert.match(e.textContent, /Examen de traitement du signal/);
+  assert.match(e.textContent, /Demain/);
+  assert.match(e.textContent, /Examen/);
+  exigerCle(p, "re-12-titre").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/email/5").length, 1);
+});
+
+test("tableau : résumé vide, et serveur sans résumé (bloc masqué)", async () => {
+  let p = await ouvrirEtAttendre({
+    preparer: (api) => { api.tableau.resume = { jour: "2026-12-03", total: 0, nouveautes: {}, echeances: [] }; },
+  });
+  assert.match(parId(p, "bloc-resume").textContent, /Aucun e-mail reçu aujourd'hui/);
+  assert.match(parId(p, "bloc-resume").textContent, /Aucune échéance/);
+  p = await ouvrirEtAttendre({ preparer: (api) => { delete api.tableau.resume; } });
+  assert.equal(parId(p, "bloc-resume").hidden, true);
+});
+
+test("tableau : règle proposée « expéditeur → catégorie », Activer puis Refuser", async () => {
+  const p = await ouvrirEtAttendre();
+  const zone = parId(p, "propositions");
+  assert.equal(zone.hidden, false);
+  const a = exigerCle(p, "p-31");
+  assert.match(a.textContent, /Règle proposée : gdg\.supcom@gmail\.com → Club/);
+  assert.match(a.textContent, /3\u00a0corrections/);
+  const b = exigerCle(p, "p-32");
+  assert.match(b.textContent, /<img src=x onerror=alert\(1\)>\[U\+202E\]@x\.tn → Publicité/);
+  assert.ok(!b.textContent.includes("\u202E"));
+  exigerCle(p, "p-31-activer").focus();
+  exigerCle(p, "p-31-activer").click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/regle/31/activer");
+  assert.equal(r.length, 1);
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(parCle(p, "p-31"), null);
+  assert.match(parId(p, "annonce").textContent, /Règle activée/);
+  exigerFocus(p, exigerCle(p, "p-32-activer"), "focus sur la proposition suivante");
+  exigerCle(p, "p-32-refuser").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/32/refuser").length, 1);
+  assert.equal(zone.hidden, true);
+  assert.match(parId(p, "annonce").textContent, /Règle refusée/);
+  exigerFocus(p, parId(p, "titre-tableau"));
+  intervalle(p).f();
+  await attendre();
+  assert.equal(zone.hidden, true, "ne revient pas à l'actualisation");
+});
+
+test("tableau : proposition en erreur, message et boutons rendus", async () => {
+  const p = await ouvrirEtAttendre({
+    preparer: (api) => { api.erreurs["POST /api/regle/31/activer"] = [404, { erreur: "Proposition introuvable." }]; },
+  });
+  exigerCle(p, "p-31-activer").click();
+  await attendre();
+  assert.match(parId(p, "annonce").textContent, /Proposition introuvable/);
+  assert.ok(parCle(p, "p-31"));
+  assert.equal(exigerCle(p, "p-31-activer").getAttribute("aria-disabled"), null);
+});
+
 /* ---- Lancement ---- */
 
 (async () => {

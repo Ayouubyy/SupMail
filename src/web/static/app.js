@@ -1028,9 +1028,10 @@
 
   /* ---- À faire ---- */
 
-  function ligneEvenement(evt) {
+  /* Ligne d'un événement (À faire, échéances du résumé) ; prefixe des clés, et bouton Supprimer. */
+  function ligneEvenement(evt, prefixe, supprimable) {
     const valide = idValide(evt.id);
-    const base = "e-" + (valide ? evt.id : "x");
+    const base = (prefixe || "e") + "-" + (valide ? evt.id : "x");
     const li = el("li", "evenement");
     if (valide) cle(li, base);
     const debut = lireDate(evt.debut);
@@ -1053,7 +1054,7 @@
     corps.appendChild(titre);
     corps.appendChild(metaEvenement(evt));
     li.appendChild(corps);
-    if (valide) {
+    if (valide && supprimable !== false) {
       const actions = el("div", "evenement-actions");
       actions.appendChild(boutonSupprimerEvenement(evt, base + "-supprimer"));
       li.appendChild(actions);
@@ -1078,10 +1079,110 @@
     return meta;
   }
 
+  /* ---- Résumé du jour ---- */
+
+  function dessinerResume(t) {
+    const r = t.resume;
+    $("bloc-resume").hidden = !objet(r);
+    if (!objet(r)) return;
+    const jour = typeof r.jour === "string" ? lireJourSaisi(r.jour) : null;
+    const total = entierPositif(r.total) ? r.total : 0;
+    $("resume-jour").textContent = (jour !== null ? majuscule(jourLong(dateDuJour(jour))) + " · " : "") +
+      (total > 0 ? pluriel(total, "e-mail reçu", "e-mails reçus") : "aucun e-mail reçu");
+    const recus = copierCompteurs(r.nouveautes);
+    const noms = etat.categories.map((c) => c.nom).concat([INCONNU.nom]);
+    for (const k of Object.keys(recus)) if (!noms.includes(k)) noms.push(k);
+    const nonNuls = noms.filter((k) => recus[k] > 0);
+    redessiner($("resume-compteurs"), "resume-compteurs", { recus, nonNuls, c: etat.categories }, (liste) => {
+      if (!nonNuls.length) etatVide(liste, "Aucun e-mail reçu aujourd'hui.");
+      for (const nom of nonNuls) {
+        const li = cle(el("li", "compteur " + classeCategorie(nom)), "r-" + nom);
+        li.appendChild(el("span", "compteur-libelle", libelleCategorie(nom)));
+        li.appendChild(el("span", "compteur-nombre", String(recus[nom])));
+        liste.appendChild(li);
+      }
+    }, "titre-resume");
+    const echeances = tableau(r.echeances).filter(objet);
+    $("resume-echeances-titre").textContent = echeances.length
+      ? pluriel(echeances.length, "échéance", "échéances") + " à venir" : "Échéances à venir";
+    redessiner($("resume-echeances"), "resume-echeances", echeances, (liste) => {
+      if (!echeances.length) etatVide(liste, "Aucune échéance dans les prochains jours.");
+      for (const e of echeances) liste.appendChild(ligneEvenement(e, "re", false));
+    }, "titre-resume");
+  }
+
+  /* ---- Règles proposées (apprises des corrections) ---- */
+
+  const CHAMPS_REGLE = { expediteur: "Expéditeur", domaine: "Domaine", mot_cle: "Mot-clé" };
+
+  function libelleChampRegle(champ) {
+    return Object.prototype.hasOwnProperty.call(CHAMPS_REGLE, champ) ? CHAMPS_REGLE[champ] : "Condition";
+  }
+
+  function dessinerPropositions(t) {
+    const props = tableau(t.regles_proposees).filter((r) => objet(r) && idValide(r.id));
+    redessiner($("propositions-liste"), "propositions", { props, c: etat.categories }, (liste) => {
+      for (const r of props) liste.appendChild(ligneProposition(r));
+    }, "titre-tableau");
+    $("propositions").hidden = !props.length;               /* après le redessin, qui place le focus */
+  }
+
+  /* « Règle proposée : <valeur> → <catégorie> [Activer] [Refuser] ». */
+  function ligneProposition(r) {
+    const base = "p-" + r.id;
+    const li = cle(el("li", "proposition"), base);
+    const texte = el("div", "proposition-texte");
+    const phrase = el("p", "proposition-phrase");
+    phrase.id = base + "-phrase";
+    phrase.appendChild(document.createTextNode("Règle proposée : "));
+    const valeur = el("strong", "proposition-valeur", ligne(r.valeur) || "(vide)");
+    valeur.dir = "auto";
+    phrase.appendChild(valeur);
+    phrase.appendChild(document.createTextNode(" → "));
+    phrase.appendChild(puceCategorie(r.categorie));
+    texte.appendChild(phrase);
+    let note = libelleChampRegle(r.champ);
+    if (entierPositif(r.corrections) && r.corrections > 0) {
+      note += " · apprise de vos " + pluriel(r.corrections, "correction", "corrections");
+    }
+    texte.appendChild(el("p", "proposition-note", note));
+    li.appendChild(texte);
+    const actions = el("div", "actions proposition-actions");
+    const entite = "regle-" + r.id;
+    for (const [libelle, classe, action] of [["Activer", "principal", "activer"], ["Refuser", "discret", "refuser"]]) {
+      const b = controleDe(bouton(libelle, classe, base + "-" + action, () => repondreProposition(r, action)), entite);
+      b.setAttribute("aria-describedby", phrase.id);
+      actions.appendChild(b);
+    }
+    li.appendChild(actions);
+    return li;
+  }
+
+  function repondreProposition(r, action) {
+    return enAction("regle-" + r.id, async () => {
+      try {
+        await api("POST", adresseId("/api/regle/", r.id, "/" + action));
+        const t = etat.tableau;
+        if (t) {
+          t.regles_proposees = tableau(t.regles_proposees).filter((x) => !objet(x) || x.id !== r.id);
+          dessinerPropositions(t);
+        }
+        annoncer(action === "activer"
+          ? "Règle activée : " + (ligne(r.valeur) || "(vide)") + " → " + libelleCategorie(r.categorie) + "."
+          : "Règle refusée : elle ne sera plus proposée.");
+      } catch (e) {
+        signalerConnexion(e);
+        annoncer(messageErreur(e), true);
+      }
+    });
+  }
+
   /* ---- Tableau de bord ---- */
 
   function dessinerTableau(t) {
+    dessinerPropositions(t);
     dessinerNouveautes(t);
+    dessinerResume(t);
     const aFaire = tableau(t.a_faire).filter(objet);
     nombre("a-faire-nombre", aFaire.length);
     redessiner($("a-faire-liste"), "a_faire", aFaire, (liste) => {
