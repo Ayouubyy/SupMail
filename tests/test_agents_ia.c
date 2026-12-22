@@ -410,6 +410,52 @@ static void test_agents_ia_regle_sure(void)
     banc_fermer(&b);
 }
 
+/* Répondeur du faux serveur : SANS_EVENEMENT à l'agent c ; à l'agent b, la réponse b, en comptant
+ * ses demandes et celles qui ne donnent pas l'avis des règles. */
+typedef struct {
+    const char *b;
+    int         nb_b, sans_avis;
+} RepondeurB;
+
+static const char *repondre_b(void *contexte, const char *requete)
+{
+    RepondeurB *r = contexte;
+    if (strstr(requete, "\"required\":[\"evenements\"]") != NULL)
+        return SANS_EVENEMENT;
+    r->nb_b++;
+    r->sans_avis += strstr(requete, "Avis des r\xC3\xA8gles : aucun indice") != NULL;
+    return r->b;
+}
+
+/* Évaluation, mode « IA seule » (agents_ia_ia_seule) : l'agent b sans l'avis des règles, sans
+ * relecture ni règles de décision. Sa catégorie l'emporte même sur une règle très sûre ; deux
+ * réponses rejetées donnent INCONNU (source « regle »), pas l'avis des règles. */
+static void test_agents_ia_ia_seule(void)
+{
+    Banc b;
+    banc_ouvrir(&b, "agia_ia_seule", 0);
+    agents_ia_ia_seule(b.x);
+    RepondeurB r = { REPONSE_B("CLUB", "0.9"), 0, 0 };
+    faux_llama_repondeur(b.f, repondre_b, &r);
+    int64_t id = deposer(&b, "administration.eml", "classement/administration.eml", NULL);
+    VERIFIER_EGAL_ENTIER(r.nb_b, 1);
+    VERIFIER_EGAL_ENTIER(r.sans_avis, 1);
+    cJSON *j = api_email(&b, id);
+    VERIFIER_EGAL_TEXTE(texte(email_de(j), "categorie"), "CLUB");
+    VERIFIER_EGAL_TEXTE(texte(email_de(j), "source"), "ia");
+    cJSON_Delete(j);
+
+    r.b = "{}";
+    id = deposer(&b, "cours.eml", "classement/cours.eml", NULL);
+    VERIFIER_EGAL_ENTIER(r.nb_b, 3);
+    VERIFIER_EGAL_ENTIER(r.sans_avis, 3);
+    j = api_email(&b, id);
+    VERIFIER_EGAL_TEXTE(texte(email_de(j), "categorie"), "INCONNU");
+    VERIFIER_EGAL_TEXTE(texte(email_de(j), "source"), "regle");
+    cJSON_Delete(j);
+    banc_fermer(&b);
+}
+
 /* Réglages relus à chaque e-mail : ia_active = 0, puis une adresse qui n'est pas de bouclage
  * (refusée, une ligne AVERT), puis de nouveau le faux serveur. */
 static void test_agents_ia_reglages(void)
@@ -765,6 +811,7 @@ void suite_agents_ia(void)
     LANCER(test_agents_ia_cache);
     LANCER(test_agents_ia_accord);
     LANCER(test_agents_ia_regle_sure);
+    LANCER(test_agents_ia_ia_seule);
     LANCER(test_agents_ia_reglages);
     LANCER(test_agents_ia_suspect_evenement_retenu);
     LANCER(test_agents_ia_ics_et_texte);

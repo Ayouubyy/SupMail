@@ -18,6 +18,7 @@ struct AgentsIa {
     Stockage        *stockage;
     struct mg_mgr   *boucle;
     int              sans_ia;      /* --sans-ia */
+    int              ia_seule;     /* agents_ia_ia_seule : agent b sans l'avis des règles */
     int              active;       /* réglage ia_active */
     ClientIa        *client;       /* NULL : pas encore créé, ou adresse refusée */
     char            *url;          /* adresse du client (malloc) */
@@ -173,6 +174,15 @@ static int crochet_classer(void *contexte, Arene *a, const EntreeAgents *en, Cla
     ResultatRelecteur f;
     Decision d;
     code = preparer_entree(x, a, en, 1, &pe);
+    if (code == SM_OK && x->ia_seule) {
+        Classification aucun;
+        memset(&aucun, 0, sizeof aucun);
+        aucun.categorie = CAT_INCONNU;
+        code = agent_categorie(&x->ctx, a, &pe, &aucun, 0, en->alertes, &b);
+        *cl = code == SM_OK && b.source == SOURCE_IA ? b.classification : aucun;
+        *source = source_classement_nom(code == SM_OK ? b.source : SOURCE_REGLE);
+        return code;
+    }
     if (code == SM_OK)
         code = agent_categorie(&x->ctx, a, &pe, en->avis_regles, 0, en->alertes, &b);
     if (code == SM_OK)
@@ -272,6 +282,12 @@ void agents_ia_liberer(AgentsIa *x)
     free(x->url);
     free(x->url_refusee);
     free(x);
+}
+
+void agents_ia_ia_seule(AgentsIa *x)
+{
+    if (x != NULL)
+        x->ia_seule = 1;
 }
 
 const CrochetsAgents *agents_ia_crochets(const AgentsIa *x)

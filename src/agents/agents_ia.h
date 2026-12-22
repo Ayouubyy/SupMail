@@ -49,6 +49,13 @@ int  agents_ia_creer(AgentsIa **x, Stockage *s, const ConfigSecurite *securite,
                      struct mg_mgr *boucle, int sans_ia);
 void agents_ia_liberer(AgentsIa *x);   /* accepte NULL */
 
+/* Pour « supmail evaluer » (mode « IA seule », cahier des charges §13) : le crochet classer ne
+ * donne plus à l'agent b l'avis des règles (« aucun indice ») et n'applique ni la relecture (f) ni
+ * les règles de décision : la catégorie de l'IA si sa réponse est acceptée, sinon INCONNU
+ * (confiance 0, source « regle »). Définitif pour x ; un e-mail SUSPECT ou en quarantaine ne part
+ * toujours pas à l'IA. Accepte NULL. */
+void agents_ia_ia_seule(AgentsIa *x);
+
 /* Les crochets à mettre dans ContexteIntake.agents (ou OptionsOrchestrateur.agents). */
 const CrochetsAgents *agents_ia_crochets(const AgentsIa *x);
 
