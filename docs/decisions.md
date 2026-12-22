@@ -40,7 +40,7 @@ moyenne (`non_inspectable`).
 **Raison.** Échouer fermé : épuiser les limites de l'analyseur ne doit pas ouvrir une porte.
 
 **Coût si elle est fausse.** Une très grosse archive imbriquée légitime va en quarantaine, ce qui
-reste rare : la porte d'entrée refuse déjà un e-mail de plus de 20 Mio.
+reste rare : la porte d'entrée refuse déjà une pièce jointe de plus de 20 Mio (`taille_pj_max_mo`).
 
 Où : `src/security/zip.c` ; `tests/test_pieces.c`.
 
