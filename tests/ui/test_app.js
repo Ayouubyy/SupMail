@@ -12,7 +12,7 @@ const path = require("path");
 const vm = require("vm");
 const assert = require("assert/strict");
 const { Evenement, Fenetre, lireHtml } = require("./faux_dom");
-const { FausseApi, JETON, VISITE_ENREGISTREE, courriel } = require("./fausse_api");
+const { FausseApi, JETON, VISITE_ENREGISTREE, ICS, courriel } = require("./fausse_api");
 
 const RACINE = path.join(__dirname, "..", "..");
 const HTML = fs.readFileSync(path.join(RACINE, "src", "web", "static", "index.html"), "utf8");
@@ -20,7 +20,13 @@ const APP = fs.readFileSync(path.join(RACINE, "src", "web", "static", "app.js"),
 const MAINTENANT = Date.parse("2026-12-03T10:00:00+01:00");
 
 /* Adresses que app.js a le droit d'appeler : identifiants numériques seulement. */
-const ADRESSES_PERMISES = /^\/api\/(tableau|categories|visite|emails\?(statut=[a-z_]+&)?(categorie=[A-Z]+&)?page=[1-9][0-9]*|email\/[1-9][0-9]*(\/(categorie|confirmer|ignorer))?|evenement\/[1-9][0-9]*\/supprimer)$/;
+const ADRESSES_PERMISES = new RegExp("^/api/(tableau|categories|visite|reglages|regles|calendrier\\.ics" +
+  "|emails\\?(statut=[a-z_]+&)?(categorie=[A-Z]+&)?page=[1-9][0-9]*" +
+  "|email/[1-9][0-9]*(/(categorie|confirmer|ignorer))?" +
+  "|evenement/[1-9][0-9]*(/supprimer)?" +
+  "|evenements\\?debut=[0-9]{4}-[0-9]{2}-[0-9]{2}&fin=[0-9]{4}-[0-9]{2}-[0-9]{2}" +
+  "|regle/[1-9][0-9]*(/(supprimer|activer|refuser))?" +
+  "|alertes\\?page=[1-9][0-9]*)$");
 
 /* ---- Page ---- */
 
@@ -44,6 +50,15 @@ function ouvrir(reglages) {
     if (i >= 0) minuteries.splice(i, 1);
   };
   const location = { hash: r.hash || "", rechargements: 0, reload() { this.rechargements++; } };
+  /* Téléchargements : objets passés à URL.createObjectURL, adresses révoquées. */
+  const telechargements = { objets: [], revoques: [] };
+  const URLFausse = {
+    createObjectURL: (b) => {
+      telechargements.objets.push(b);
+      return "blob:supmail/" + telechargements.objets.length;
+    },
+    revokeObjectURL: (u) => { telechargements.revoques.push(u); },
+  };
   Object.assign(fenetre, {
     document: doc,
     fetch: (url, options) => api.fetch(url, options),
@@ -53,12 +68,14 @@ function ouvrir(reglages) {
     setInterval: programmer(true),
     clearTimeout: annuler,
     clearInterval: annuler,
+    Blob,
+    URL: URLFausse,
   });
   fenetre.window = fenetre;
   const contexte = vm.createContext(fenetre);
   vm.runInContext("Date.now = function () { return " + MAINTENANT + "; };", contexte);
   vm.runInContext(APP, contexte, { filename: "app.js" });
-  return { doc, api, fenetre, minuteries, location };
+  return { doc, api, fenetre, minuteries, location, telechargements };
 }
 
 async function attendre() {
@@ -101,6 +118,30 @@ function evenement(cible, type, init) {
 function choisir(select, valeur) {
   select.value = valeur;
   evenement(select, "change");
+}
+
+function saisir(champ, valeur) {
+  champ.value = valeur;
+  evenement(champ, "input");
+}
+
+/* Liens <a> créés par le script, marqués « clique » quand ils reçoivent un clic. */
+function espionnerAncres(p) {
+  const ancres = [];
+  const creer = p.doc.createElement.bind(p.doc);
+  p.doc.createElement = (nom) => {
+    const e = creer(nom);
+    if (e.tagName === "A") {
+      ancres.push(e);
+      e.addEventListener("click", () => { e.clique = true; });
+    }
+    return e;
+  };
+  return ancres;
+}
+
+function lancerMinuteries(p) {
+  for (const m of p.minuteries.slice()) if (!m.repete) m.f();
 }
 
 function intervalle(p) {
@@ -908,6 +949,925 @@ test("focus : Fermer le détail rend le focus à la ligne de la liste, même red
   parId(p, "detail-fermer").click();
   assert.equal(parId(p, "detail").hidden, true);
   assert.equal(p.doc.activeElement.getAttribute("data-cle"), "l-101-objet");
+});
+
+/* ---- Actions en cours sur plusieurs lignes ---- */
+
+test("actions : deux lignes en cours, la première réponse ne réactive pas la seconde", async () => {
+  const p = await ouvrirEtAttendre();
+  p.api.retenir = true;
+  exigerCle(p, "v-5-confirmer").click();
+  exigerCle(p, "v-6-ignorer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", /\/api\/email\//).length, 2);
+  p.api.libererUne();
+  await attendre();
+  assert.equal(parCle(p, "v-5"), null, "première réponse appliquée");
+  for (const c of ["v-6-confirmer", "v-6-categorie", "v-6-ignorer"]) {
+    assert.equal(exigerCle(p, c).getAttribute("aria-disabled"), "true", c + " encore occupé");
+  }
+  exigerCle(p, "v-6-ignorer").click();
+  exigerCle(p, "v-6-confirmer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/email/6/ignorer").length, 1, "pas de double POST");
+  assert.equal(requetes(p, "POST", "/api/email/6/confirmer").length, 0);
+  p.api.liberer();
+  await attendre();
+  assert.match(parId(p, "a-verifier-liste").textContent, /Rien à vérifier/);
+});
+
+/* ---- Calendrier ---- */
+
+function ouvrirCalendrier(reglages) {
+  return ouvrirEtAttendre(Object.assign({ hash: "#calendrier" }, reglages || {}));
+}
+
+async function ouvrirFiche(p, cleEvenement) {
+  exigerCle(p, cleEvenement).click();
+  await attendre();
+}
+
+test("calendrier : mois, événements colorés par type et nommés en texte, légende, aujourd'hui", async () => {
+  const p = await ouvrirCalendrier();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2027-01-04").length, 1);
+  assert.equal(requetes(p, "GET", /evenements/)[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(parId(p, "cal-periode").textContent, "Décembre 2026");
+  assert.equal(parId(p, "cal-mois").getAttribute("aria-pressed"), "true");
+  assert.equal(parId(p, "cal-semaine").getAttribute("aria-pressed"), "false");
+  const examen = exigerCle(p, "c-12-2026-12-04");
+  assert.equal(examen.tagName, "BUTTON");
+  assert.ok(examen.classList.contains("evt-examen"));
+  assert.match(examen.textContent, /Examen/);
+  assert.match(examen.textContent, /09:00/);
+  assert.match(examen.textContent, /Examen de traitement du signal/);
+  for (const [c, type, libelle] of [["c-13-2026-12-08", "devoir", /Devoir/], ["c-14-2026-12-10", "atelier", /Atelier/],
+    ["c-17-2026-11-30", "autre", /Autre/]]) {
+    assert.ok(exigerCle(p, c).classList.contains("evt-" + type), c);
+    assert.match(exigerCle(p, c).textContent, libelle, c);
+  }
+  assert.ok(exigerCle(p, "c-17-2026-12-01"), "événement de deux jours : aussi le lendemain");
+  assert.equal(parCle(p, "c-17-2026-12-02"), null, "fin exclue");
+  const legende = parId(p, "cal-legende").textContent;
+  for (const m of [/Examen/, /Devoir/, /Atelier/, /Autre/, /Annulé/, /Retenu/]) assert.match(legende, m);
+  assert.equal(exigerCle(p, "j-2026-12-03").getAttribute("aria-current"), "date");
+  assert.ok(exigerCle(p, "j-2026-11-30").classList.contains("hors-mois"));
+  assert.ok(!exigerCle(p, "j-2026-12-31").classList.contains("hors-mois"));
+  assert.ok(exigerCle(p, "j-2027-01-03"), "la grille finit un dimanche");
+  assert.equal(parCle(p, "j-2027-01-04"), null);
+  verifierAdresses(p);
+});
+
+test("calendrier : annulé et retenu visiblement distincts, avec leur état en texte", async () => {
+  const p = await ouvrirCalendrier();
+  const annule = exigerCle(p, "c-15-2026-12-15");
+  assert.ok(annule.classList.contains("evt-annule"));
+  assert.match(annule.textContent, /Annulé/);
+  const retenu = exigerCle(p, "c-16-2026-12-03");
+  assert.ok(retenu.classList.contains("evt-retenu"));
+  assert.ok(!retenu.classList.contains("evt-annule"), "retenu : pas présenté comme annulé");
+  assert.match(retenu.textContent, /Retenu/);
+  assert.ok(!exigerCle(p, "c-12-2026-12-04").classList.contains("evt-annule"));
+  await ouvrirFiche(p, "c-16-2026-12-03");
+  assert.match(parId(p, "cal-fiche").textContent, /e-mail à vérifier/);
+});
+
+test("calendrier : titres et lieux hostiles restent du texte", async () => {
+  const p = await ouvrirCalendrier();
+  const c = exigerCle(p, "c-16-2026-12-03");
+  assert.match(c.textContent, /<img src=x onerror=alert\(1\)>\[U\+202E\]fdp\.exe/);
+  assert.ok(!c.textContent.includes("\u202E"));
+  await ouvrirFiche(p, "c-16-2026-12-03");
+  const fiche = parId(p, "cal-fiche").textContent;
+  assert.match(fiche, /<b>Salle<\/b>/);
+  assert.ok(!fiche.includes("\u202E"));
+  exigerCle(p, "f-modifier").click();
+  assert.equal(parId(p, "f-titre").value, "<img src=x onerror=alert(1)>[U+202E]fdp.exe");
+  for (const balise of ["IMG", "SCRIPT", "IFRAME", "B"]) assert.ok(!p.doc.creations.includes(balise), balise);
+});
+
+test("calendrier : semaine, puis précédente, suivante, aujourd'hui et retour au mois", async () => {
+  const p = await ouvrirCalendrier();
+  const semaine = parId(p, "cal-semaine");
+  semaine.focus();
+  semaine.click();
+  await attendre();
+  exigerFocus(p, semaine, "le bouton garde le focus");
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2026-12-07").length, 1);
+  assert.equal(semaine.getAttribute("aria-pressed"), "true");
+  assert.equal(parId(p, "cal-mois").getAttribute("aria-pressed"), "false");
+  assert.equal(parId(p, "cal-periode").textContent, "Semaine du 30 nov. au 6 déc. 2026");
+  const examen = exigerCle(p, "c-12-2026-12-04");
+  assert.match(examen.textContent, /09:00 – 11:00/);
+  assert.match(examen.textContent, /Amphi A/);
+  assert.match(exigerCle(p, "c-17-2026-11-30").textContent, /Toute la journée/);
+  assert.equal(parCle(p, "c-13-2026-12-08"), null, "hors de la semaine");
+  assert.match(exigerCle(p, "j-2026-12-03").textContent, /jeu\. 3 déc\./);
+  assert.match(exigerCle(p, "j-2026-12-05").textContent, /Rien de prévu/);
+  const suivant = parId(p, "cal-suivant");
+  suivant.focus();
+  suivant.click();
+  await attendre();
+  exigerFocus(p, suivant);
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-12-07&fin=2026-12-14").length, 1);
+  assert.ok(exigerCle(p, "c-13-2026-12-08"));
+  parId(p, "cal-precedent").click();
+  await attendre();
+  parId(p, "cal-precedent").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-23&fin=2026-11-30").length, 1);
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2026-12-07").length, 2);
+  parId(p, "cal-aujourdhui").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2026-12-07").length, 3);
+  parId(p, "cal-mois").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-11-30&fin=2027-01-04").length, 2);
+  parId(p, "cal-suivant").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/evenements?debut=2026-12-28&fin=2027-02-01").length, 1);
+  assert.equal(parId(p, "cal-periode").textContent, "Janvier 2027");
+  verifierAdresses(p);
+});
+
+test("calendrier : chargement occupé, réponse périmée ignorée", async () => {
+  const p = ouvrir({ hash: "#calendrier", preparer: (api) => { api.retenir = true; } });
+  await attendre();
+  assert.equal(parId(p, "cal-grille").getAttribute("aria-busy"), "true");
+  parId(p, "cal-suivant").click();
+  await attendre();
+  p.api.liberer();                                   /* décembre répond avant janvier */
+  await attendre();
+  assert.equal(parId(p, "cal-grille").getAttribute("aria-busy"), null);
+  assert.equal(parId(p, "cal-periode").textContent, "Janvier 2027");
+  assert.equal(parCle(p, "c-12-2026-12-04"), null, "réponse de décembre arrivée trop tard");
+});
+
+test("calendrier : la fiche d'un événement mène à l'e-mail d'origine ; le focus revient", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  const fiche = parId(p, "cal-fiche");
+  assert.equal(fiche.hidden, false);
+  assert.equal(parId(p, "cal-fiche-titre").textContent, "Examen de traitement du signal");
+  exigerFocus(p, parId(p, "cal-fiche-titre"));
+  const t = fiche.textContent;
+  assert.match(t, /Vendredi 4 décembre/);
+  assert.match(t, /09:00 – 11:00/);
+  assert.match(t, /Priorité haute/);
+  assert.match(t, /Amphi A/);
+  assert.match(t, /invitation \(\.ics\)/);
+  exigerCle(p, "f-email").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/email/5").length, 1);
+  assert.equal(parId(p, "detail").hidden, false);
+  parId(p, "detail-fermer").click();
+  exigerFocus(p, exigerCle(p, "f-email"), "retour au bouton de la fiche");
+  exigerCle(p, "f-fermer").click();
+  assert.equal(fiche.hidden, true);
+  exigerFocus(p, exigerCle(p, "c-12-2026-12-04"), "retour à l'événement");
+  await ouvrirFiche(p, "c-17-2026-11-30");
+  assert.equal(parCle(p, "f-email"), null, "sans e-mail d'origine, pas de lien");
+});
+
+test("calendrier : modifier le titre et le lieu n'envoie que ces champs", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  exigerFocus(p, parId(p, "f-titre"));
+  assert.equal(parId(p, "f-titre").value, "Examen de traitement du signal");
+  assert.equal(parId(p, "f-titre").getAttribute("maxlength"), "160");
+  assert.equal(parId(p, "f-date").value, "2026-12-04");
+  assert.equal(parId(p, "f-heure").value, "09:00");
+  assert.equal(parId(p, "f-date-fin").value, "");
+  assert.equal(parId(p, "f-heure-fin").value, "11:00");
+  assert.equal(parId(p, "f-journee").checked, false);
+  assert.equal(parId(p, "f-lieu").value, "Amphi A");
+  for (const id of ["f-titre", "f-date", "f-heure", "f-date-fin", "f-heure-fin", "f-journee", "f-lieu"]) {
+    assert.ok(p.doc.trouver((n) => n.tagName === "LABEL" && n.getAttribute("for") === id), "étiquette de " + id);
+  }
+  saisir(parId(p, "f-titre"), "Examen de traitement du signal (rattrapage)");
+  saisir(parId(p, "f-lieu"), "  ");
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/evenement/12");
+  assert.equal(r.length, 1);
+  assert.deepEqual(JSON.parse(r[0].corps), { titre: "Examen de traitement du signal (rattrapage)", lieu: null });
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(r[0].entetes["content-type"], "application/json");
+  assert.match(exigerCle(p, "c-12-2026-12-04").textContent, /rattrapage/);
+  assert.equal(p.doc.getElementById("f-titre"), null, "formulaire refermé");
+  assert.match(parId(p, "cal-fiche").textContent, /modifié par vous/);
+  assert.match(parId(p, "annonce").textContent, /Événement modifié/);
+  exigerFocus(p, exigerCle(p, "f-modifier"));
+});
+
+test("calendrier : changer la date et les heures, puis passer en journée entière", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-date"), "2026-12-11");
+  saisir(parId(p, "f-heure"), "08:30");
+  saisir(parId(p, "f-heure-fin"), "10:00");
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  let r = requetes(p, "POST", "/api/evenement/12");
+  assert.deepEqual(JSON.parse(r[0].corps),
+    { debut: "2026-12-11T08:30:00+01:00", fin: "2026-12-11T10:00:00+01:00", journee: false });
+  assert.equal(parCle(p, "c-12-2026-12-04"), null);
+  assert.ok(exigerCle(p, "c-12-2026-12-11"));
+  exigerCle(p, "f-modifier").click();
+  parId(p, "f-journee").click();
+  assert.ok(!parId(p, "f-heure").peutPrendreLeFocus(), "heures masquées en journée entière");
+  saisir(parId(p, "f-date-fin"), "2026-12-12");
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  r = requetes(p, "POST", "/api/evenement/12");
+  assert.deepEqual(JSON.parse(r[1].corps),
+    { debut: "2026-12-11T00:00:00+01:00", fin: "2026-12-13T00:00:00+01:00", journee: true });
+  assert.ok(exigerCle(p, "c-12-2026-12-12"), "deux jours, fin exclue");
+  assert.match(parId(p, "cal-fiche").textContent, /toute la journée/i);
+  exigerCle(p, "f-modifier").click();
+  assert.equal(parId(p, "f-date-fin").value, "2026-12-12", "dernier jour, fin exclue retirée");
+});
+
+test("calendrier : contrôles avant envoi, message à côté du champ, focus sur le champ", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  const cas = [
+    ["f-titre", "   ", /titre/i],
+    ["f-titre", "x".repeat(161), /160/],
+    ["f-titre", "a\u0007b", /caractère/i],
+    ["f-lieu", "y".repeat(161), /160/],
+    ["f-date", "2028-01-10", /un an/],
+    ["f-date", "2026-02-31", /date/i],
+    ["f-date", "", /date/i],
+    ["f-heure", "25:00", /heure/i],
+    ["f-heure-fin", "08:00", /après le début/],
+    ["f-date-fin", "2026-12-01", /après le début/],
+  ];
+  for (const [id, valeur, message] of cas) {
+    const champ = parId(p, id);
+    const avant = champ.value;
+    saisir(champ, valeur);
+    parId(p, "f-enregistrer").click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/evenement/12").length, 0, id + " « " + valeur + " » : rien envoyé");
+    assert.equal(champ.getAttribute("aria-invalid"), "true", id);
+    assert.match(parId(p, id + "-erreur").textContent, message, id);
+    assert.ok(champ.getAttribute("aria-describedby").split(" ").includes(id + "-erreur"), id);
+    exigerFocus(p, champ, id);
+    saisir(champ, avant);
+  }
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/12").length, 0);
+  assert.match(parId(p, "annonce").textContent, /Aucune modification/);
+  assert.equal(p.doc.getElementById("f-titre"), null);
+});
+
+test("calendrier : un titre et un lieu de plus de 160 caractères (invitation .ics) n'empêchent pas de changer la date",
+  async () => {
+    const titre = "Atelier ".repeat(25).trim(), lieu = "Salle ".repeat(42).trim();
+    const p = await ouvrirCalendrier({
+      preparer: (api) => { Object.assign(api.evenements[0], { titre, lieu }); },
+    });
+    await ouvrirFiche(p, "c-12-2026-12-04");
+    exigerCle(p, "f-modifier").click();
+    saisir(parId(p, "f-date"), "2026-12-11");
+    parId(p, "f-enregistrer").click();
+    await attendre();
+    const r = requetes(p, "POST", "/api/evenement/12");
+    assert.equal(r.length, 1, "la date part seule");
+    assert.deepEqual(JSON.parse(r[0].corps),
+      { debut: "2026-12-11T09:00:00+01:00", fin: "2026-12-11T11:00:00+01:00", journee: false });
+    assert.equal(p.doc.getElementById("f-titre"), null, "formulaire refermé");
+    exigerCle(p, "f-modifier").click();
+    saisir(parId(p, "f-titre"), titre + " bis");
+    parId(p, "f-enregistrer").click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/evenement/12").length, 1, "un titre changé reste contrôlé");
+    assert.match(parId(p, "f-titre-erreur").textContent, /160/);
+  });
+
+test("calendrier : l'erreur du serveur s'affiche à côté du champ désigné, ou du formulaire", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => {
+      api.erreurs["POST /api/evenement/12"] = [400, { erreur: "Date refusée par le serveur.", champ: "debut" }];
+    },
+  });
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-heure"), "10:00");
+  const enregistrer = parId(p, "f-enregistrer");
+  enregistrer.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/12").length, 1);
+  assert.match(parId(p, "f-date-erreur").textContent, /Date refusée par le serveur/);
+  assert.equal(parId(p, "f-date").getAttribute("aria-invalid"), "true");
+  exigerFocus(p, parId(p, "f-date"));
+  assert.equal(enregistrer.getAttribute("aria-disabled"), null, "le bouton est rendu");
+  p.api.erreurs["POST /api/evenement/12"] = [500, { erreur: "Base de données indisponible." }];
+  enregistrer.click();
+  await attendre();
+  assert.match(parId(p, "f-erreur").textContent, /Base de données indisponible/);
+  assert.equal(parId(p, "f-date").getAttribute("aria-invalid"), null);
+  assert.ok(parId(p, "f-titre"), "le formulaire reste ouvert");
+});
+
+test("calendrier : Enregistrer pendant la requête n'envoie qu'une fois", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-14-2026-12-10");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-titre"), "Atelier Git avancé");
+  p.api.retenir = true;
+  parId(p, "f-enregistrer").click();
+  parId(p, "f-enregistrer").click();
+  evenement(parId(p, "f-formulaire"), "submit");
+  await attendre();
+  p.api.liberer();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/14").length, 1);
+});
+
+test("calendrier : la réponse d'une modification ne touche pas la fiche ouverte entre-temps", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => { api.erreurs["POST /api/evenement/12"] = [400, { erreur: "Titre refusé.", champ: "titre" }]; },
+  });
+  await ouvrirFiche(p, "c-12-2026-12-04");
+  exigerCle(p, "f-modifier").click();
+  saisir(parId(p, "f-titre"), "Examen reporté");
+  p.api.retenir = true;
+  parId(p, "f-enregistrer").click();
+  await attendre();
+  await ouvrirFiche(p, "c-14-2026-12-10");
+  exigerCle(p, "f-modifier").click();
+  exigerFocus(p, parId(p, "f-titre"));
+  p.api.liberer();
+  await attendre();
+  assert.equal(parId(p, "f-titre").value, "Atelier Git", "fiche de l'atelier");
+  assert.equal(parId(p, "f-titre-erreur").textContent, "", "l'erreur de l'examen n'y est pas");
+  assert.equal(parId(p, "f-titre").getAttribute("aria-invalid"), null);
+  exigerFocus(p, parId(p, "f-titre"), "le focus reste dans la fiche ouverte");
+});
+
+test("calendrier : supprimer depuis la fiche, en deux temps ; l'événement apparaît annulé", async () => {
+  const p = await ouvrirCalendrier();
+  await ouvrirFiche(p, "c-14-2026-12-10");
+  const b = exigerCle(p, "f-supprimer");
+  b.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", /supprimer/).length, 0);
+  assert.match(b.textContent, /Confirmer la suppression/);
+  b.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/evenement/14/supprimer").length, 1);
+  const c = exigerCle(p, "c-14-2026-12-10");
+  assert.ok(c.classList.contains("evt-annule"));
+  assert.match(c.textContent, /Annulé/);
+  assert.equal(parCle(p, "f-supprimer"), null, "plus de suppression");
+  assert.equal(parCle(p, "f-modifier"), null, "ni de modification");
+  exigerFocus(p, parId(p, "cal-fiche-titre"));
+  assert.match(parId(p, "annonce").textContent, /Événement supprimé/);
+});
+
+test("calendrier : Exporter (.ics) télécharge /api/calendrier.ics avec le jeton, par un Blob", async () => {
+  const p = await ouvrirCalendrier();
+  const ancres = espionnerAncres(p);
+  p.api.retenir = true;
+  const exporter = parId(p, "cal-exporter");
+  assert.match(exporter.textContent, /Exporter \(\.ics\)/);
+  exporter.click();
+  exporter.click();
+  await attendre();
+  p.api.liberer();
+  await attendre();
+  const r = requetes(p, "GET", "/api/calendrier.ics");
+  assert.equal(r.length, 1, "un seul téléchargement");
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(p.telechargements.objets.length, 1);
+  assert.equal(await p.telechargements.objets[0].text(), ICS);
+  assert.equal(ancres.length, 1);
+  assert.equal(ancres[0].download, "supmail.ics");
+  assert.equal(ancres[0].href, "blob:supmail/1");
+  assert.ok(ancres[0].clique, "lien actionné");
+  assert.ok(!p.doc.contains(ancres[0]), "lien retiré du document");
+  assert.match(parId(p, "annonce").textContent, /supmail\.ics/);
+  lancerMinuteries(p);
+  assert.deepEqual(p.telechargements.revoques, ["blob:supmail/1"]);
+  verifierAdresses(p);
+});
+
+test("calendrier : export refusé par le serveur, message et rien de téléchargé", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => { api.erreurs["GET /api/calendrier.ics"] = [500, { erreur: "Base de données indisponible." }]; },
+  });
+  const exporter = parId(p, "cal-exporter");
+  exporter.focus();
+  exporter.click();
+  await attendre();
+  assert.equal(p.telechargements.objets.length, 0);
+  assert.match(parId(p, "annonce").textContent, /Base de données indisponible/);
+  exigerFocus(p, exporter);
+  assert.equal(exporter.getAttribute("aria-disabled"), null);
+  p.api.erreurs = {};
+  p.api.panne = 403;
+  exporter.click();
+  await attendre();
+  assert.match(parId(p, "bandeau").textContent, /Rechargez la page/);
+});
+
+test("calendrier : période refusée (400), serveur arrêté, puis retour à la normale", async () => {
+  const p = await ouvrirCalendrier({
+    preparer: (api) => { api.erreurs["GET /api/evenements"] = [400, { erreur: "Période de 62 jours au plus." }]; },
+  });
+  assert.match(parId(p, "cal-grille").textContent, /Période de 62 jours au plus/);
+  p.api.erreurs = {};
+  p.api.panne = "reseau";
+  parId(p, "cal-suivant").click();
+  await attendre();
+  assert.match(parId(p, "bandeau").textContent, /ne répond pas/);
+  p.api.panne = null;
+  parId(p, "cal-precedent").click();
+  await attendre();
+  assert.ok(exigerCle(p, "c-12-2026-12-04"));
+  assert.equal(parId(p, "bandeau").hidden, true);
+});
+
+test("calendrier : mois sans événement, message", async () => {
+  const p = await ouvrirCalendrier({ preparer: (api) => { api.evenements = []; } });
+  assert.match(parId(p, "cal-grille").textContent, /Aucun événement/);
+});
+
+/* ---- Tableau de bord : résumé du jour, règles proposées ---- */
+
+test("tableau : « Résumé du jour », e-mails reçus par catégorie et échéances des 7 jours", async () => {
+  const p = await ouvrirEtAttendre();
+  const bloc = parId(p, "bloc-resume");
+  assert.equal(bloc.hidden, false);
+  assert.equal(parId(p, "titre-resume").textContent, "Résumé du jour");
+  const t = bloc.textContent;
+  assert.match(t, /Jeudi 3 décembre/);
+  assert.match(t, /5\u00a0e-mails reçus/);
+  assert.match(exigerCle(p, "r-COURS").textContent, /Cours.*2/);
+  assert.match(exigerCle(p, "r-PUBLICITE").textContent, /Publicité.*2/);
+  assert.equal(parCle(p, "r-CLUB"), null, "catégories sans e-mail omises");
+  assert.match(t, /2\u00a0échéances/);
+  const e = exigerCle(p, "re-12");
+  assert.match(e.textContent, /Examen de traitement du signal/);
+  assert.match(e.textContent, /Demain/);
+  assert.match(e.textContent, /Examen/);
+  exigerCle(p, "re-12-titre").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/email/5").length, 1);
+});
+
+test("tableau : résumé vide, et serveur sans résumé (bloc masqué)", async () => {
+  let p = await ouvrirEtAttendre({
+    preparer: (api) => { api.tableau.resume = { jour: "2026-12-03", total: 0, nouveautes: {}, echeances: [] }; },
+  });
+  assert.match(parId(p, "bloc-resume").textContent, /Aucun e-mail reçu aujourd'hui/);
+  assert.match(parId(p, "bloc-resume").textContent, /Aucune échéance/);
+  p = await ouvrirEtAttendre({ preparer: (api) => { delete api.tableau.resume; } });
+  assert.equal(parId(p, "bloc-resume").hidden, true);
+});
+
+test("tableau : règle proposée « expéditeur → catégorie », Activer puis Refuser", async () => {
+  const p = await ouvrirEtAttendre();
+  const zone = parId(p, "propositions");
+  assert.equal(zone.hidden, false);
+  const a = exigerCle(p, "p-31");
+  assert.match(a.textContent, /Règle proposée : gdg\.supcom@gmail\.com → Club/);
+  assert.match(a.textContent, /3\u00a0corrections/);
+  const b = exigerCle(p, "p-32");
+  assert.match(b.textContent, /<img src=x onerror=alert\(1\)>\[U\+202E\]@x\.tn → Publicité/);
+  assert.ok(!b.textContent.includes("\u202E"));
+  exigerCle(p, "p-31-activer").focus();
+  exigerCle(p, "p-31-activer").click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/regle/31/activer");
+  assert.equal(r.length, 1);
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(parCle(p, "p-31"), null);
+  assert.match(parId(p, "annonce").textContent, /Règle activée/);
+  exigerFocus(p, exigerCle(p, "p-32-activer"), "focus sur la proposition suivante");
+  exigerCle(p, "p-32-refuser").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/32/refuser").length, 1);
+  assert.equal(zone.hidden, true);
+  assert.match(parId(p, "annonce").textContent, /Règle refusée/);
+  exigerFocus(p, parId(p, "titre-tableau"));
+  intervalle(p).f();
+  await attendre();
+  assert.equal(zone.hidden, true, "ne revient pas à l'actualisation");
+});
+
+test("tableau : proposition en erreur, message et boutons rendus", async () => {
+  const p = await ouvrirEtAttendre({
+    preparer: (api) => { api.erreurs["POST /api/regle/31/activer"] = [404, { erreur: "Proposition introuvable." }]; },
+  });
+  exigerCle(p, "p-31-activer").click();
+  await attendre();
+  assert.match(parId(p, "annonce").textContent, /Proposition introuvable/);
+  assert.ok(parCle(p, "p-31"));
+  assert.equal(exigerCle(p, "p-31-activer").getAttribute("aria-disabled"), null);
+});
+
+/* ---- Réglages ---- */
+
+test("vues : Calendrier et Réglages dans la navigation, chacune à son adresse", async () => {
+  const p = await ouvrirEtAttendre();
+  assert.equal(parId(p, "lien-calendrier").getAttribute("href"), "#calendrier");
+  assert.equal(parId(p, "lien-reglages").getAttribute("href"), "#reglages");
+  for (const [hash, vue, lien, titre] of [["#calendrier", "vue-calendrier", "lien-calendrier", /^Calendrier/],
+    ["#reglages", "vue-reglages", "lien-reglages", /^Réglages/]]) {
+    p.location.hash = hash;
+    evenement(p.fenetre, "hashchange");
+    await attendre();
+    assert.equal(parId(p, vue).hidden, false, vue);
+    for (const autre of ["vue-tableau", "vue-emails", "vue-calendrier", "vue-reglages"]) {
+      if (autre !== vue) assert.equal(parId(p, autre).hidden, true, autre);
+    }
+    assert.equal(parId(p, lien).getAttribute("aria-current"), "page");
+    assert.equal(parId(p, "lien-tableau").getAttribute("aria-current"), null);
+    assert.match(p.doc.title, titre);
+  }
+});
+
+function ouvrirReglages(reglages) {
+  return ouvrirEtAttendre(Object.assign({ hash: "#reglages" }, reglages || {}));
+}
+
+const SEUILS = ["taille_email_max_mo", "taille_pj_max_mo", "nb_pj_max", "ratio_max", "debit_max"];
+
+test("réglages : chemins, IA, cinq seuils avec leurs limites, note « prochain démarrage »", async () => {
+  const p = await ouvrirReglages();
+  assert.equal(requetes(p, "GET", "/api/reglages").length, 1);
+  assert.equal(requetes(p, "GET", "/api/regles").length, 1);
+  assert.equal(requetes(p, "GET", "/api/alertes?page=1").length, 1);
+  assert.equal(parId(p, "r-dossier_depot").value, "C:\\SupMail\\depot");
+  assert.equal(parId(p, "r-modele_gguf").value, "");
+  assert.equal(parId(p, "r-ia_active").checked, true);
+  assert.equal(parId(p, "r-taille_email_max_mo").value, "25");
+  assert.equal(parId(p, "r-taille_email_max_mo").getAttribute("min"), "1");
+  assert.equal(parId(p, "r-taille_email_max_mo").getAttribute("max"), "100");
+  assert.match(parId(p, "r-taille_email_max_mo-aide").textContent, /entre 1 et 100/);
+  assert.match(parId(p, "r-ratio_max-aide").textContent, /entre 10 et 400/);
+  for (const cle of ["dossier_depot", "modele_gguf", "ia_active"].concat(SEUILS)) {
+    assert.ok(p.doc.trouver((n) => n.tagName === "LABEL" && n.getAttribute("for") === "r-" + cle), "étiquette " + cle);
+  }
+  const note = parId(p, "r-dossier_depot-note");
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /prendra effet au prochain démarrage/);
+  assert.equal(parId(p, "r-modele_gguf-note").hidden, true);
+  verifierAdresses(p);
+});
+
+test("réglages : limites et chemins vérifiés avant l'envoi ; seuls les réglages changés partent", async () => {
+  const p = await ouvrirReglages();
+  const email = parId(p, "r-taille_email_max_mo");
+  const enregistrer = parId(p, "r-enregistrer");
+  for (const v of ["101", "0", "2.5", "abc", "", "-3"]) {
+    saisir(email, v);
+    enregistrer.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/reglages").length, 0, "« " + v + " » refusé");
+    assert.match(parId(p, "r-taille_email_max_mo-erreur").textContent, /entre 1 et 100/, v);
+    assert.equal(email.getAttribute("aria-invalid"), "true");
+    exigerFocus(p, email);
+  }
+  saisir(email, "30");
+  const modele = parId(p, "r-modele_gguf");
+  for (const [v, m] of [["modeles/qwen.gguf", /absolu/], ["C:\\" + "a".repeat(260), /260/], ["C:\\a\u0001b", /caractère/]]) {
+    saisir(modele, v);
+    enregistrer.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/reglages").length, 0, v);
+    assert.match(parId(p, "r-modele_gguf-erreur").textContent, m, v);
+    exigerFocus(p, modele);
+  }
+  saisir(modele, "D:\\IA\\qwen2.5-3b-instruct-q4_k_m.gguf");
+  parId(p, "r-ia_active").click();
+  enregistrer.click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/reglages");
+  assert.equal(r.length, 1);
+  assert.deepEqual(JSON.parse(r[0].corps),
+    { modele_gguf: "D:\\IA\\qwen2.5-3b-instruct-q4_k_m.gguf", ia_active: false, taille_email_max_mo: 30 });
+  assert.equal(r[0].entetes["x-supmail-jeton"], JETON);
+  assert.equal(email.getAttribute("aria-invalid"), null);
+  assert.equal(parId(p, "r-taille_email_max_mo-erreur").textContent, "");
+  assert.equal(parId(p, "r-modele_gguf-note").hidden, true, "le modèle n'attend pas de redémarrage");
+  assert.match(parId(p, "annonce").textContent, /Réglages enregistrés/);
+  enregistrer.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/reglages").length, 1, "rien de changé, rien d'envoyé");
+  assert.match(parId(p, "annonce").textContent, /Aucun changement/);
+});
+
+test("réglages : chemin vidé envoyé comme null ; erreur du serveur à côté du champ", async () => {
+  const p = await ouvrirReglages({
+    preparer: (api) => {
+      api.erreurs["POST /api/reglages"] = [400, { erreur: "Seuil refusé par le serveur.", champ: "debit_max" }];
+    },
+  });
+  saisir(parId(p, "r-debit_max"), "60");
+  saisir(parId(p, "r-dossier_depot"), "");
+  parId(p, "r-enregistrer").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/reglages")[0].corps), { dossier_depot: null, debit_max: 60 });
+  assert.match(parId(p, "r-debit_max-erreur").textContent, /Seuil refusé par le serveur/);
+  exigerFocus(p, parId(p, "r-debit_max"));
+  p.api.erreurs["POST /api/reglages"] = [500, { erreur: "Base de données indisponible." }];
+  parId(p, "r-enregistrer").click();
+  await attendre();
+  assert.match(parId(p, "reglages-erreur").textContent, /Base de données indisponible/);
+});
+
+test("réglages : réglages indisponibles, le formulaire ne s'envoie pas", async () => {
+  const p = await ouvrirReglages({ preparer: (api) => { api.erreurs["GET /api/reglages"] = [500, { erreur: "Panne." }]; } });
+  assert.match(parId(p, "reglages-erreur").textContent, /Panne/);
+  parId(p, "r-enregistrer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/reglages").length, 0);
+});
+
+test("réglages : « prochain démarrage » sans « Modifié » à l'ouverture ; « Modifié » reste après un autre envoi",
+  async () => {
+    const p = await ouvrirReglages();
+    const note = parId(p, "r-dossier_depot-note");
+    assert.equal(note.hidden, false, "le dossier de dépôt est lu au démarrage");
+    assert.doesNotMatch(note.textContent, /Modifié/, "rien n'a changé");
+    const enregistrer = parId(p, "r-enregistrer");
+    saisir(parId(p, "r-dossier_depot"), "D:\\Courrier\\depot");
+    enregistrer.click();
+    await attendre();
+    assert.match(note.textContent, /Modifié : prendra effet au prochain démarrage/);
+    saisir(parId(p, "r-debit_max"), "60");
+    enregistrer.click();
+    await attendre();
+    const r = requetes(p, "POST", "/api/reglages");
+    assert.equal(r.length, 2);
+    assert.deepEqual(JSON.parse(r[1].corps), { debit_max: 60 });
+    assert.equal(note.hidden, false);
+    assert.match(note.textContent, /Modifié/, "le redémarrage est toujours attendu");
+    assert.equal(parId(p, "r-modele_gguf-note").hidden, true);
+  });
+
+test("réglages : tableau des règles (condition, valeur, catégorie, origine, utilisations, état)", async () => {
+  const p = await ouvrirReglages();
+  const r1 = exigerCle(p, "g-1").textContent;
+  for (const m of [/Expéditeur/, /scolarite@supcom\.tn/, /Administration/, /Par défaut/, /12/]) assert.match(r1, m);
+  assert.equal(exigerCle(p, "g-1-active").checked, true);
+  const r3 = exigerCle(p, "g-3").textContent;
+  assert.match(r3, /Mot-clé/);
+  assert.match(r3, /<script>alert\(1\)<\/script>\[U\+202E\]/);
+  assert.match(r3, /Manuelle/);
+  assert.ok(!r3.includes("\u202E"));
+  assert.equal(exigerCle(p, "g-3-active").checked, false);
+  assert.ok(!p.doc.creations.includes("SCRIPT"));
+});
+
+test("réglages : ajouter une règle (contrôles, doublon 409, succès)", async () => {
+  const p = await ouvrirReglages();
+  const champ = parId(p, "nr-champ"), valeur = parId(p, "nr-valeur"), cat = parId(p, "nr-categorie");
+  const ajouter = parId(p, "nr-ajouter");
+  for (const [c, v, m] of [["mot_cle", "a", /2 à 64/], ["mot_cle", "x".repeat(65), /2 à 64/],
+    ["expediteur", "pas une adresse", /adresse/], ["domaine", "supcom", /domaine/]]) {
+    choisir(champ, c);
+    saisir(valeur, v);
+    choisir(cat, "CLUB");
+    ajouter.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/regles").length, 0, c + " « " + v + " »");
+    assert.match(parId(p, "nr-valeur-erreur").textContent, m, v);
+    exigerFocus(p, valeur);
+  }
+  choisir(champ, "domaine");
+  saisir(valeur, "SUPCOM.tn");
+  ajouter.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regles").length, 1);
+  assert.match(parId(p, "nr-valeur-erreur").textContent, /existe déjà/);
+  exigerFocus(p, valeur);
+  saisir(valeur, "ieee.org");
+  choisir(cat, "");
+  ajouter.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regles").length, 1);
+  assert.match(parId(p, "nr-categorie-erreur").textContent, /catégorie/i);
+  choisir(cat, "CLUB");
+  ajouter.click();
+  await attendre();
+  const r = requetes(p, "POST", "/api/regles");
+  assert.equal(r.length, 2);
+  assert.deepEqual(JSON.parse(r[1].corps), { champ: "domaine", valeur: "ieee.org", categorie: "CLUB" });
+  assert.match(exigerCle(p, "g-40").textContent, /ieee\.org/);
+  assert.match(exigerCle(p, "g-40").textContent, /Manuelle/);
+  assert.equal(valeur.value, "", "formulaire vidé");
+  assert.match(parId(p, "annonce").textContent, /Règle ajoutée/);
+});
+
+test("réglages : modifier, désactiver et supprimer une règle", async () => {
+  const p = await ouvrirReglages();
+  exigerCle(p, "g-2-modifier").click();
+  const v = exigerCle(p, "g-2-valeur");
+  exigerFocus(p, v);
+  assert.equal(v.value, "supcom.tn");
+  saisir(v, "supcom");
+  exigerCle(p, "g-2-enregistrer").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/2").length, 0);
+  assert.match(parId(p, "g-2-erreur").textContent, /domaine/);
+  exigerFocus(p, exigerCle(p, "g-2-valeur"));
+  saisir(exigerCle(p, "g-2-valeur"), "supcom.tn");
+  choisir(exigerCle(p, "g-2-categorie"), "ADMINISTRATION");
+  evenement(exigerCle(p, "g-2-valeur"), "keydown", { key: "Enter" });
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/2")[0].corps), { categorie: "ADMINISTRATION" });
+  assert.match(exigerCle(p, "g-2").textContent, /Administration/);
+  assert.equal(parCle(p, "g-2-valeur"), null, "édition refermée");
+  exigerFocus(p, exigerCle(p, "g-2-modifier"));
+  exigerCle(p, "g-1-modifier").click();
+  evenement(exigerCle(p, "g-1-valeur"), "keydown", { key: "Escape" });
+  assert.equal(parCle(p, "g-1-valeur"), null, "Échap annule");
+  exigerFocus(p, exigerCle(p, "g-1-modifier"));
+  const active = exigerCle(p, "g-1-active");
+  active.click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/1")[0].corps), { active: false });
+  assert.equal(exigerCle(p, "g-1-active").checked, false);
+  exigerFocus(p, exigerCle(p, "g-1-active"));
+  const s = exigerCle(p, "g-3-supprimer");
+  s.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/3/supprimer").length, 0);
+  s.click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/3/supprimer").length, 1);
+  assert.equal(parCle(p, "g-3"), null);
+  assert.match(parId(p, "annonce").textContent, /Règle supprimée/);
+});
+
+test("réglages : activer une règle échoue, la case revient à son état", async () => {
+  const p = await ouvrirReglages({ preparer: (api) => { api.erreurs["POST /api/regle/3"] = [500, { erreur: "Panne." }]; } });
+  exigerCle(p, "g-3-active").click();
+  await attendre();
+  assert.equal(exigerCle(p, "g-3-active").checked, false);
+  assert.match(parId(p, "annonce").textContent, /Panne/);
+});
+
+test("réglages : journal des alertes, 50 par page, lecture seule, lien vers l'e-mail", async () => {
+  const p = await ouvrirReglages();
+  const liste = parId(p, "alertes-liste");
+  assert.equal(liste.children.length, 50);
+  assert.match(parId(p, "alertes-page").textContent, /Page 1 sur 2/);
+  assert.match(parId(p, "alertes-resume").textContent, /60\u00a0alertes/);
+  const a = exigerCle(p, "a-999").textContent;
+  assert.match(a, /Bombe de décompression : archive ZIP 1 pour 1/);
+  assert.match(a, /Élevée/);
+  assert.match(a, /Pièces jointes/);
+  assert.match(a, /<img src=x onerror=alert\(1\)>\[U\+202E\]/);
+  assert.ok(!a.includes("\u202E"));
+  assert.match(exigerCle(p, "a-998").textContent, /regle_future/);
+  assert.match(exigerCle(p, "a-995").textContent, /Trop d'e-mails en une minute/);
+  assert.equal(parCle(p, "a-995-email"), null, "alerte sans e-mail : pas de lien");
+  exigerCle(p, "a-999-email").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/email/5").length, 1);
+  parId(p, "detail-fermer").click();
+  exigerFocus(p, exigerCle(p, "a-999-email"));
+  assert.equal(parId(p, "alertes-precedente").disabled, true);
+  parId(p, "alertes-suivante").click();
+  await attendre();
+  assert.equal(requetes(p, "GET", "/api/alertes?page=2").length, 1);
+  assert.equal(liste.children.length, 10);
+  assert.equal(parId(p, "alertes-suivante").disabled, true);
+  assert.equal(requetes(p, "POST").length, 0, "lecture seule");
+});
+
+test("réglages : une règle en cours de modification garde la saisie quand le tableau se redessine", async () => {
+  const p = await ouvrirReglages();
+  exigerCle(p, "g-1-modifier").click();
+  saisir(exigerCle(p, "g-1-valeur"), "examens@supcom.tn");
+  choisir(exigerCle(p, "g-1-categorie"), "EXAMEN");
+  exigerCle(p, "g-3-active").click();
+  await attendre();
+  assert.equal(requetes(p, "POST", "/api/regle/3").length, 1);
+  assert.equal(exigerCle(p, "g-3-active").checked, true, "tableau redessiné");
+  assert.equal(exigerCle(p, "g-1-valeur").value, "examens@supcom.tn");
+  assert.equal(exigerCle(p, "g-1-categorie").value, "EXAMEN");
+  exigerCle(p, "g-1-enregistrer").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/1")[0].corps),
+    { valeur: "examens@supcom.tn", categorie: "EXAMEN" });
+  exigerCle(p, "g-1-modifier").click();
+  saisir(exigerCle(p, "g-1-valeur"), "autre@supcom.tn");
+  evenement(exigerCle(p, "g-1-valeur"), "keydown", { key: "Escape" });
+  exigerCle(p, "g-1-modifier").click();
+  assert.equal(exigerCle(p, "g-1-valeur").value, "examens@supcom.tn", "Échap oublie la saisie");
+});
+
+test("réglages : le domaine de l'école garde sa catégorie vide ; SUSPECT n'est jamais proposé", async () => {
+  const p = await ouvrirReglages();
+  const valeurs = (s) => s.options.map((o) => o.value);
+  const nouvelle = parId(p, "nr-categorie");
+  assert.ok(!valeurs(nouvelle).includes("SUSPECT"));
+  assert.ok(!valeurs(nouvelle).includes("aucune"), "expéditeur : une catégorie est exigée");
+  assert.match(exigerCle(p, "g-2").textContent, /Aucune/);
+  exigerCle(p, "g-2-modifier").click();
+  const sel = exigerCle(p, "g-2-categorie");
+  assert.equal(sel.value, "aucune");
+  assert.ok(!valeurs(sel).includes("SUSPECT"));
+  saisir(exigerCle(p, "g-2-valeur"), "supcom.rnu.tn");
+  exigerCle(p, "g-2-enregistrer").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/2")[0].corps), { valeur: "supcom.rnu.tn" });
+  assert.match(exigerCle(p, "g-2").textContent, /Aucune/);
+  exigerCle(p, "g-1-modifier").click();
+  assert.ok(!valeurs(exigerCle(p, "g-1-categorie")).includes("aucune"));
+  assert.ok(!valeurs(exigerCle(p, "g-1-categorie")).includes("SUSPECT"));
+  evenement(exigerCle(p, "g-1-valeur"), "keydown", { key: "Escape" });
+  choisir(parId(p, "nr-champ"), "domaine");
+  saisir(parId(p, "nr-valeur"), "ieee.org");
+  choisir(nouvelle, "aucune");
+  parId(p, "nr-ajouter").click();
+  await attendre();
+  assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regles")[0].corps),
+    { champ: "domaine", valeur: "ieee.org", categorie: null });
+  assert.match(exigerCle(p, "g-40").textContent, /Aucune/);
+  choisir(parId(p, "nr-champ"), "expediteur");
+  assert.ok(!valeurs(nouvelle).includes("aucune"));
+  assert.equal(nouvelle.value, "");
+});
+
+test("réglages : valeurs de règle contrôlées comme le serveur ; une valeur inchangée n'est pas recontrôlée",
+  async () => {
+    const p = await ouvrirReglages({
+      preparer: (api) => {
+        api.regles.push({ id: 4, champ: "expediteur", valeur: "élève.délégué@supcom.tn", categorie: "CLUB",
+          origine: "apprise", utilisations: 2, active: true });
+      },
+    });
+    const champ = parId(p, "nr-champ"), valeur = parId(p, "nr-valeur"), ajouter = parId(p, "nr-ajouter");
+    choisir(parId(p, "nr-categorie"), "EXAMEN");
+    for (const [c, v, m] of [["expediteur", "a".repeat(65) + "@supcom.tn", /adresse/],
+      ["expediteur", "x@" + "a".repeat(64) + ".tn", /adresse/], ["expediteur", "a b@supcom.tn", /adresse/],
+      ["domaine", "a".repeat(64) + ".tn", /domaine/], ["domaine", "-supcom.tn", /domaine/],
+      ["domaine", "supcom-.tn", /domaine/]]) {
+      choisir(champ, c);
+      saisir(valeur, v);
+      ajouter.click();
+      await attendre();
+      assert.equal(requetes(p, "POST", "/api/regles").length, 0, c + " « " + v + " »");
+      assert.match(parId(p, "nr-valeur-erreur").textContent, m, v);
+    }
+    const longue = "notifications-ne-pas-repondre@service-des-examens.etudiants.supcom.rnu.tn";
+    choisir(champ, "expediteur");
+    saisir(valeur, longue);
+    choisir(parId(p, "nr-categorie"), "EXAMEN");
+    ajouter.click();
+    await attendre();
+    assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regles")[0].corps),
+      { champ: "expediteur", valeur: longue, categorie: "EXAMEN" });
+    choisir(champ, "domaine");
+    saisir(valeur, "a".repeat(63) + ".etudiants.supcom.rnu.tn");
+    ajouter.click();
+    await attendre();
+    assert.equal(requetes(p, "POST", "/api/regles").length, 2, "étiquette de 63 caractères");
+    exigerCle(p, "g-4-modifier").click();
+    choisir(exigerCle(p, "g-4-categorie"), "ADMINISTRATION");
+    exigerCle(p, "g-4-enregistrer").click();
+    await attendre();
+    assert.deepEqual(JSON.parse(requetes(p, "POST", "/api/regle/4")[0].corps), { categorie: "ADMINISTRATION" });
+  });
+
+test("identifiants (phase 5) : seuls des entiers positifs entrent dans les adresses", async () => {
+  const p = await ouvrirEtAttendre({
+    hash: "#calendrier",
+    preparer: (api) => {
+      api.evenements.push({ id: "12/../x", email_id: "5?x", titre: "Piège", debut: "2026-12-09T09:00:00+01:00",
+        fin: null, journee: false, lieu: null, type: "examen", priorite: "basse", source: "ics", annule: false,
+        retenu: false });
+      api.regles.push({ id: -1, champ: "domaine", valeur: "piege.tn", categorie: "CLUB", origine: "manuelle",
+        utilisations: 0, active: true });
+      api.tableau.regles_proposees.push({ id: "31/../32", champ: "expediteur", valeur: "a@b.tn", categorie: "CLUB",
+        corrections: 3 });
+      api.alertes[0].email_id = "5/x";
+    },
+  });
+  p.location.hash = "#reglages";
+  evenement(p.fenetre, "hashchange");
+  await attendre();
+  assert.match(parId(p, "cal-grille").textContent, /Piège/);
+  assert.match(parId(p, "regles-liste").textContent, /piege\.tn/);
+  for (const b of p.doc.getElementsByTagName("button")) {
+    if (!b.disabled && b.getAttribute("id") !== "actualiser") {
+      b.click();
+      b.click();
+    }
+  }
+  await attendre();
+  verifierAdresses(p);
 });
 
 /* ---- Lancement ---- */

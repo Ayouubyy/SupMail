@@ -16,6 +16,8 @@
   <nav class="navigation" aria-label="Vues">
     <a id="lien-tableau" href="#tableau" aria-current="page">Tableau de bord</a>
     <a id="lien-emails" href="#emails">Tous les e-mails</a>
+    <a id="lien-calendrier" href="#calendrier">Calendrier</a>
+    <a id="lien-reglages" href="#reglages">Réglages</a>
   </nav>
   <div class="etat-maj">
     <span id="maj" class="maj">Chargement…</span>
@@ -26,12 +28,26 @@
 <main id="contenu" class="contenu" tabindex="-1">
   <div id="vue-tableau" class="vue-tableau">
     <h1 id="titre-tableau" class="visuellement-cache" tabindex="-1">Tableau de bord</h1>
+    <section id="propositions" class="bloc propositions" aria-labelledby="titre-propositions" hidden>
+      <h2 id="titre-propositions" class="visuellement-cache">Règles proposées</h2>
+      <ul id="propositions-liste" class="liste-propositions"></ul>
+    </section>
     <section class="bloc bloc-nouveautes" aria-labelledby="titre-nouveautes">
       <div class="bloc-tete">
         <h2 id="titre-nouveautes" tabindex="-1">Nouveautés</h2>
         <p id="nouveautes-depuis" class="bloc-note"></p>
       </div>
       <ul id="nouveautes-liste" class="compteurs"></ul>
+    </section>
+    <section id="bloc-resume" class="bloc bloc-resume" aria-labelledby="titre-resume" hidden>
+      <div class="bloc-tete">
+        <h2 id="titre-resume" tabindex="-1">Résumé du jour</h2>
+        <p id="resume-jour" class="bloc-note"></p>
+      </div>
+      <h3 class="resume-sous-titre">Reçus aujourd'hui</h3>
+      <ul id="resume-compteurs" class="compteurs compteurs-resume"></ul>
+      <h3 id="resume-echeances-titre" class="resume-sous-titre">Échéances à venir</h3>
+      <ul id="resume-echeances" class="liste"></ul>
     </section>
     <section class="bloc bloc-a-faire" aria-labelledby="titre-a-faire">
       <div class="bloc-tete">
@@ -86,6 +102,133 @@
       <span id="page-etat" class="page-etat"></span>
       <button id="page-suivante" class="bouton" type="button">Suivante</button>
     </nav>
+  </div>
+  <div id="vue-calendrier" class="vue-calendrier" hidden>
+    <div class="cal-tete">
+      <h1 id="titre-calendrier" tabindex="-1">Calendrier</h1>
+      <p id="cal-periode" class="cal-periode" aria-live="polite"></p>
+      <div class="cal-commandes">
+        <div class="segment" role="group" aria-label="Affichage">
+          <button id="cal-mois" class="bouton" type="button" aria-pressed="true">Mois</button>
+          <button id="cal-semaine" class="bouton" type="button" aria-pressed="false">Semaine</button>
+        </div>
+        <div class="cal-navigation" role="group" aria-label="Période">
+          <button id="cal-precedent" class="bouton" type="button">Précédent</button>
+          <button id="cal-aujourdhui" class="bouton" type="button">Aujourd'hui</button>
+          <button id="cal-suivant" class="bouton" type="button">Suivant</button>
+        </div>
+        <button id="cal-exporter" class="bouton" type="button">Exporter (.ics)</button>
+      </div>
+    </div>
+    <ul id="cal-legende" class="cal-legende" aria-label="Légende">
+      <li><span class="evt-pastille evt-examen">Examen</span></li>
+      <li><span class="evt-pastille evt-devoir">Devoir</span></li>
+      <li><span class="evt-pastille evt-atelier">Atelier</span></li>
+      <li><span class="evt-pastille evt-autre">Autre</span></li>
+      <li><span class="evt-pastille evt-annule">Annulé</span></li>
+      <li><span class="evt-pastille evt-retenu">Retenu</span> e-mail à vérifier</li>
+    </ul>
+    <div class="cal-corps">
+      <div id="cal-grille" class="cal-grille"></div>
+      <section id="cal-fiche" class="cal-fiche" aria-labelledby="cal-fiche-titre" hidden>
+        <div class="cal-fiche-tete">
+          <h2 id="cal-fiche-titre" tabindex="-1"></h2>
+          <button id="cal-fiche-fermer" class="bouton" type="button" data-cle="f-fermer">Fermer</button>
+        </div>
+        <div id="cal-fiche-contenu" class="cal-fiche-contenu"></div>
+      </section>
+    </div>
+  </div>
+  <div id="vue-reglages" class="vue-reglages" hidden>
+    <h1 id="titre-reglages" tabindex="-1">Réglages</h1>
+    <section class="bloc" aria-labelledby="titre-fonctionnement">
+      <div class="bloc-tete">
+        <h2 id="titre-fonctionnement" tabindex="-1">Fonctionnement</h2>
+        <p class="bloc-note">Dossier surveillé, modèle d'IA et seuils des contrôles de sécurité.</p>
+      </div>
+      <form id="reglages-formulaire" class="formulaire reglages-formulaire" novalidate aria-labelledby="titre-fonctionnement">
+        <fieldset id="reglages-fichiers" class="groupe-champs">
+          <legend>Fichiers</legend>
+        </fieldset>
+        <fieldset id="reglages-ia" class="groupe-champs">
+          <legend>Intelligence artificielle</legend>
+        </fieldset>
+        <fieldset id="reglages-seuils" class="groupe-champs groupe-seuils">
+          <legend>Seuils de sécurité</legend>
+          <p class="aide-champ">Au-delà, l'e-mail est mis en quarantaine ; l'original reste dans Outlook.</p>
+        </fieldset>
+        <p id="reglages-erreur" class="erreur-formulaire"></p>
+        <div class="actions">
+          <button id="r-enregistrer" class="bouton principal" type="submit" data-entite="reglages">Enregistrer</button>
+        </div>
+      </form>
+    </section>
+    <section class="bloc" aria-labelledby="titre-regles">
+      <div class="bloc-tete">
+        <h2 id="titre-regles" tabindex="-1">Règles de classement</h2>
+        <p class="bloc-note">Appliquées avant l'IA : la première règle active qui correspond donne la catégorie.</p>
+      </div>
+      <div class="table-regles-cadre">
+        <table class="table-regles">
+          <caption class="visuellement-cache">Règles de classement</caption>
+          <thead>
+            <tr>
+              <th scope="col">Condition</th>
+              <th scope="col">Valeur</th>
+              <th scope="col">Catégorie</th>
+              <th scope="col">Origine</th>
+              <th scope="col">Utilisations</th>
+              <th scope="col">Active</th>
+              <th scope="col"><span class="visuellement-cache">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="regles-liste"></tbody>
+        </table>
+      </div>
+      <form id="nouvelle-regle" class="formulaire nouvelle-regle" novalidate aria-labelledby="titre-nouvelle-regle">
+        <h3 id="titre-nouvelle-regle">Ajouter une règle</h3>
+        <div class="rangee">
+          <div class="champ">
+            <label for="nr-champ">Condition</label>
+            <select id="nr-champ" aria-describedby="nr-champ-erreur">
+              <option value="expediteur" selected>Expéditeur</option>
+              <option value="domaine">Domaine</option>
+              <option value="mot_cle">Mot-clé</option>
+            </select>
+            <p id="nr-champ-erreur" class="erreur-champ"></p>
+          </div>
+          <div class="champ">
+            <label for="nr-valeur">Valeur</label>
+            <input id="nr-valeur" type="text" spellcheck="false" autocomplete="off" aria-describedby="nr-valeur-erreur">
+            <p id="nr-valeur-erreur" class="erreur-champ"></p>
+          </div>
+          <div class="champ">
+            <label for="nr-categorie">Catégorie</label>
+            <select id="nr-categorie" aria-describedby="nr-categorie-erreur">
+              <option value="" selected>Choisir…</option>
+            </select>
+            <p id="nr-categorie-erreur" class="erreur-champ"></p>
+          </div>
+        </div>
+        <p id="nr-erreur" class="erreur-formulaire"></p>
+        <div class="actions">
+          <button id="nr-ajouter" class="bouton principal" type="submit" data-entite="nouvelle-regle">Ajouter</button>
+        </div>
+      </form>
+    </section>
+    <section class="bloc" aria-labelledby="titre-alertes">
+      <div class="bloc-tete">
+        <h2 id="titre-alertes" tabindex="-1">Journal des alertes</h2>
+        <span id="alertes-resume" class="bloc-portee"></span>
+        <p class="bloc-note">Alertes des contrôles de sécurité, des plus récentes aux plus anciennes. Lecture seule.</p>
+      </div>
+      <ul id="alertes-liste" class="liste liste-alertes"></ul>
+      <nav class="pagination" aria-label="Pages du journal">
+        <button id="alertes-precedente" class="bouton" type="button">Précédente</button>
+        <span id="alertes-page" class="page-etat"></span>
+        <button id="alertes-suivante" class="bouton" type="button">Suivante</button>
+      </nav>
+    </section>
   </div>
 </main>
 <aside id="detail" class="detail" aria-labelledby="detail-titre" hidden>

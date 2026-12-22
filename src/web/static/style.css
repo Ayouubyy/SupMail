@@ -499,30 +499,44 @@ button.lien-objet:hover {
   padding: 1rem var(--marge) 5rem;
 }
 
+/* Petit écran : les blocs dans l'ordre du document (un bloc masqué ne laisse pas de trou). */
 .vue-tableau {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "nouveautes" "a-faire" "a-verifier" "quarantaine";
   gap: 1rem;
   align-items: start;
 }
 
-.bloc-nouveautes { grid-area: nouveautes; }
-.bloc-a-faire { grid-area: a-faire; }
-.bloc-a-verifier { grid-area: a-verifier; }
-.bloc-quarantaine { grid-area: quarantaine; }
-
-/* Écran large : À vérifier, le travail du jour, occupe la colonne la plus large ; À faire et
- * Quarantaine s'empilent à côté. La dernière ligne absorbe la hauteur d'À vérifier. */
+/* Écran large : À vérifier, le travail du jour, occupe la colonne la plus large ; Résumé, À faire
+ * et Quarantaine s'empilent à côté. La dernière ligne absorbe la hauteur d'À vérifier. Les règles
+ * proposées, quand il y en a, passent en tête sur toute la largeur. */
 @media (min-width: 64rem) {
   .vue-tableau {
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto auto 1fr;
     grid-template-areas:
+      "propositions propositions"
       "nouveautes nouveautes"
+      "resume a-verifier"
       "a-faire a-verifier"
       "quarantaine a-verifier";
   }
+
+  .vue-tableau:has(> .propositions[hidden]) {
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas:
+      "nouveautes nouveautes"
+      "resume a-verifier"
+      "a-faire a-verifier"
+      "quarantaine a-verifier";
+  }
+
+  .propositions { grid-area: propositions; }
+  .bloc-nouveautes { grid-area: nouveautes; }
+  .bloc-resume { grid-area: resume; }
+  .bloc-a-faire { grid-area: a-faire; }
+  .bloc-a-verifier { grid-area: a-verifier; }
+  .bloc-quarantaine { grid-area: quarantaine; }
 }
 
 .bloc,
@@ -658,6 +672,74 @@ button.lien-objet:hover {
   grid-column: 1 / -1;
   height: 2.5rem;
   border-radius: var(--rayon-petit);
+}
+
+/* ---- Résumé du jour ---- */
+
+.bloc-resume .bloc-tete {
+  border-bottom: 0;
+  padding-bottom: 0.25rem;
+}
+
+.resume-sous-titre {
+  padding: 0.625rem 1rem 0;
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.compteurs-resume {
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  padding-bottom: 0.5rem;
+}
+
+.compteurs > .vide {
+  grid-column: 1 / -1;
+  color: var(--texte-2);
+  font-size: 0.875rem;
+}
+
+/* ---- Règles proposées ---- */
+
+.propositions {
+  border-color: var(--accent);
+  background: var(--accent-doux);
+}
+
+.liste-propositions > li + li {
+  border-top: 1px solid var(--bord-fort);
+}
+
+.proposition {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1rem;
+}
+
+.proposition-texte {
+  display: grid;
+  flex: 1 1 20rem;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.proposition-phrase {
+  overflow-wrap: anywhere;
+}
+
+.proposition-valeur {
+  font-weight: 680;
+}
+
+.proposition-note {
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+.proposition-actions {
+  margin-top: 0;
 }
 
 /* ---- Listes des blocs ---- */
@@ -1149,6 +1231,818 @@ button.lien-objet:hover {
     padding-right: 1rem;
     padding-left: 1rem;
   }
+}
+
+/* ---- Formulaires (fiche d'un événement, réglages) ---- */
+
+input[type="text"],
+input[type="date"],
+input[type="time"],
+input[type="number"] {
+  width: 100%;
+  min-height: 2.25rem;
+  margin: 0;
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid var(--bord-fort);
+  border-radius: var(--rayon-petit);
+  background: var(--surface);
+  color: var(--texte);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 150ms ease-out;
+}
+
+input[type="text"]:hover,
+input[type="date"]:hover,
+input[type="time"]:hover,
+input[type="number"]:hover {
+  border-color: var(--texte-2);
+}
+
+input[type="checkbox"] {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  cursor: pointer;
+}
+
+[aria-invalid="true"] {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
+.formulaire {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.rangee {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.875rem;
+}
+
+.champ-case {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.champ-case label {
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.champ-case .erreur-champ {
+  flex: 1 0 100%;
+}
+
+.erreur-champ,
+.erreur-formulaire {
+  color: var(--danger);
+  font-size: 0.8125rem;
+  font-weight: 560;
+}
+
+.erreur-champ:empty,
+.erreur-formulaire:empty {
+  display: none;
+}
+
+.formulaire > .actions {
+  margin-top: 0.125rem;
+}
+
+/* ---- Calendrier ---- */
+
+/* Une couleur par type, toujours doublée du nom du type en texte : fond doux, texte foncé et un
+ * repère plus vif pour la pastille. */
+.evt-examen { --evt-fond: var(--danger-doux); --evt-texte: var(--danger); --evt-vif: #d4472d; }
+.evt-devoir { --evt-fond: #fdeadb; --evt-texte: #8f4200; --evt-vif: #e5780f; }
+.evt-atelier { --evt-fond: var(--accent-doux); --evt-texte: var(--accent); --evt-vif: #3d6fd6; }
+.evt-autre { --evt-fond: var(--neutre-doux); --evt-texte: var(--texte-2); --evt-vif: #8c9098; }
+
+@media (prefers-color-scheme: dark) {
+  .evt-examen { --evt-vif: #ff7a6b; }
+  .evt-devoir { --evt-fond: #3a2512; --evt-texte: #ffb877; --evt-vif: #f0912e; }
+  .evt-atelier { --evt-vif: #7d9cf0; }
+  .evt-autre { --evt-vif: #7c838d; }
+}
+
+.vue-calendrier {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.cal-tete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.cal-tete h1 {
+  font-size: 1.25rem;
+}
+
+.cal-periode {
+  font-size: 1.0625rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-commandes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-left: auto;
+}
+
+.cal-navigation {
+  display: flex;
+  gap: 0.375rem;
+}
+
+/* Choix du mode : deux boutons accolés, celui qui est actif marqué par aria-pressed. */
+.segment {
+  display: inline-flex;
+}
+
+.segment .bouton + .bouton {
+  margin-left: -1px;
+}
+
+.segment .bouton:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.segment .bouton:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.segment .bouton[aria-pressed="true"] {
+  position: relative;
+  border-color: var(--accent);
+  background: var(--accent-doux);
+  color: var(--accent);
+}
+
+.cal-legende {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.875rem;
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+.evt-pastille {
+  display: inline-block;
+  padding: 0.0625rem 0.4375rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--evt-fond, var(--neutre-doux));
+  color: var(--evt-texte, var(--texte-2));
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.evt-pastille.evt-annule {
+  border: 1px dashed var(--bord-fort);
+  background: transparent;
+  text-decoration: line-through;
+}
+
+.cal-corps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (min-width: 64rem) {
+  .fiche-ouverte .cal-corps {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+}
+
+.cal-grille {
+  min-width: 0;
+  border: 1px solid var(--bord);
+  border-radius: var(--rayon);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.cal-grille > .vide,
+.cal-note {
+  padding: 0.75rem 1rem;
+  color: var(--texte-2);
+  font-size: 0.875rem;
+}
+
+.cal-note {
+  border-bottom: 1px solid var(--bord);
+}
+
+.cal-grille[aria-busy="true"] > .vide {
+  background: linear-gradient(90deg, var(--neutre-doux) 0%, var(--surface-2) 50%, var(--neutre-doux) 100%);
+  background-size: 200% 100%;
+  animation: chargement 1.4s ease-in-out infinite;
+}
+
+/* Mois : une semaine par rangée, du lundi au dimanche. */
+.cal-mois {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.cal-mois th {
+  padding: 0.5rem 0.5rem 0.375rem;
+  border-bottom: 1px solid var(--bord);
+  color: var(--texte-2);
+  font-size: 0.75rem;
+  font-weight: 620;
+  text-align: left;
+}
+
+.cal-mois td {
+  height: 7rem;
+  padding: 0.3125rem;
+  border: 1px solid var(--bord);
+  vertical-align: top;
+}
+
+.cal-mois tr > :first-child {
+  border-left: 0;
+}
+
+.cal-mois tr > :last-child {
+  border-right: 0;
+}
+
+.cal-mois tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cal-mois .hors-mois {
+  background: var(--surface-2);
+}
+
+.cal-mois .hors-mois .cal-num {
+  color: var(--texte-2);
+  font-weight: 450;
+}
+
+.cal-jour-tete {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.25rem;
+}
+
+.cal-num {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.625rem;
+  height: 1.625rem;
+  padding: 0 0.3125rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+
+.aujourdhui .cal-num {
+  background: var(--accent);
+  color: var(--accent-texte);
+}
+
+/* La date longue sert aux lecteurs d'écran dans la grille ; elle devient le titre du jour quand
+ * la grille passe en liste (petit écran). */
+.cal-mois .cal-date {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cal-evts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.1875rem;
+}
+
+/* Puce d'un événement : bouton qui ouvre sa fiche. */
+.evt {
+  appearance: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.3125rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.1875rem 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--evt-fond);
+  color: var(--texte);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+
+.evt:hover {
+  border-color: var(--evt-vif);
+}
+
+.evt-type {
+  color: var(--evt-texte);
+  font-weight: 700;
+}
+
+.evt-heure {
+  color: var(--texte-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.evt-titre {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.evt-lieu {
+  flex: 1 0 100%;
+  color: var(--texte-2);
+  overflow-wrap: anywhere;
+}
+
+.evt-etat {
+  color: var(--texte-2);
+  font-size: 0.6875rem;
+  font-weight: 650;
+}
+
+/* Annulé : contour en pointillés, titre barré, sans fond. */
+.evt.evt-annule {
+  border: 1px dashed var(--bord-fort);
+  background: transparent;
+  color: var(--texte-2);
+}
+
+.evt.evt-annule .evt-titre {
+  text-decoration: line-through;
+}
+
+/* Retenu (e-mail à vérifier) : hachures et contour en pointillés de la couleur du type. */
+.evt.evt-retenu,
+.evt-pastille.evt-retenu {
+  border: 1px dashed var(--alerte);
+  background: repeating-linear-gradient(135deg, var(--alerte-doux) 0 5px, var(--surface) 5px 10px);
+  color: var(--texte);
+}
+
+.evt.evt-retenu .evt-etat {
+  color: var(--alerte);
+}
+
+/* Semaine : sept colonnes sur grand écran, une liste de jours sinon. */
+.cal-semaine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cal-semaine > .cal-jour {
+  min-width: 0;
+  padding: 0.625rem 0.75rem 0.75rem;
+}
+
+.cal-semaine > .cal-jour + .cal-jour {
+  border-top: 1px solid var(--bord);
+}
+
+.cal-jour-titre {
+  margin-bottom: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.cal-semaine .aujourdhui .cal-jour-titre {
+  color: var(--accent);
+}
+
+.cal-semaine .evt {
+  padding: 0.375rem 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.cal-semaine .evt-titre {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cal-rien {
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+@media (min-width: 64rem) {
+  .cal-semaine {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  .cal-semaine > .cal-jour {
+    min-height: 16rem;
+  }
+
+  .cal-semaine > .cal-jour + .cal-jour {
+    border-top: 0;
+    border-left: 1px solid var(--bord);
+  }
+}
+
+/* Petit écran : le mois devient la liste des jours qui ont un événement (et aujourd'hui). */
+@media (max-width: 48rem) {
+  .cal-commandes {
+    margin-left: 0;
+  }
+
+  .cal-mois,
+  .cal-mois tbody,
+  .cal-mois tr,
+  .cal-mois td {
+    display: block;
+    width: auto;
+    height: auto;
+  }
+
+  .cal-mois thead,
+  .cal-mois .cal-vide:not(.aujourdhui) {
+    display: none;
+  }
+
+  /* Un filet au-dessus de chaque jour ; celui du premier passe sous le bord du cadre. */
+  .cal-mois {
+    margin-top: -1px;
+  }
+
+  .cal-mois td {
+    padding: 0.625rem 0.75rem;
+    border: 0;
+    border-top: 1px solid var(--bord);
+  }
+
+  .cal-mois .hors-mois {
+    background: transparent;
+  }
+
+  .cal-mois .cal-num {
+    display: none;
+  }
+
+  .cal-mois .cal-date {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+
+  .cal-mois .aujourdhui .cal-date {
+    color: var(--accent);
+  }
+
+  .cal-mois .evt {
+    padding: 0.375rem 0.5rem;
+    font-size: 0.8125rem;
+  }
+}
+
+/* Fiche d'un événement : à droite de la grille sur grand écran, dessous sinon. */
+.cal-fiche {
+  min-width: 0;
+  border: 1px solid var(--bord);
+  border-radius: var(--rayon);
+  background: var(--surface);
+}
+
+@media (min-width: 64rem) {
+  .cal-fiche {
+    position: sticky;
+    top: 1rem;
+  }
+}
+
+.cal-fiche-tete {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.875rem 1rem 0.75rem;
+  border-bottom: 1px solid var(--bord);
+}
+
+.cal-fiche-tete h2 {
+  font-size: 1.0625rem;
+  font-weight: 680;
+  overflow-wrap: anywhere;
+}
+
+.cal-fiche-contenu {
+  display: grid;
+  gap: 0.875rem;
+  padding: 0.875rem 1rem 1rem;
+}
+
+.cal-fiche-type {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.cal-fiche-actions {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--bord);
+}
+
+.cal-formulaire {
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--bord);
+}
+
+/* ---- Réglages ---- */
+
+.vue-reglages {
+  display: grid;
+  gap: 1rem;
+  max-width: 72rem;
+}
+
+.vue-reglages > h1 {
+  font-size: 1.25rem;
+}
+
+.reglages-formulaire {
+  gap: 1.5rem;
+  padding: 1rem;
+}
+
+.groupe-champs {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.groupe-champs legend {
+  margin-bottom: 0.625rem;
+  padding: 0;
+  font-size: 0.9375rem;
+  font-weight: 680;
+}
+
+.groupe-champs > .champ {
+  max-width: 40rem;
+}
+
+.groupe-seuils {
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 1rem 1.25rem;
+}
+
+.groupe-seuils > .aide-champ {
+  grid-column: 1 / -1;
+  margin-top: -0.375rem;
+}
+
+.groupe-seuils input {
+  max-width: 10rem;
+}
+
+.champ-chemin {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  font-size: 0.875rem !important;
+}
+
+.aide-champ {
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+.aide-champ:empty {
+  display: none;
+}
+
+.note-champ {
+  color: var(--alerte);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.champ-case .aide-champ,
+.champ-case .note-champ {
+  flex: 1 0 100%;
+}
+
+.reglages-formulaire > .actions,
+.nouvelle-regle > .actions {
+  margin-top: 0;
+}
+
+/* Règles : un tableau sur grand écran, une fiche par règle sur petit écran. */
+.table-regles-cadre {
+  overflow-x: auto;
+}
+
+.table-regles {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.table-regles th {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--bord);
+  color: var(--texte-2);
+  font-size: 0.75rem;
+  font-weight: 620;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table-regles td {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--bord);
+  vertical-align: middle;
+}
+
+.table-regles td.vide {
+  color: var(--texte-2);
+}
+
+.regle-valeur {
+  min-width: 10rem;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.regle-champ,
+.regle-origine {
+  color: var(--texte-2);
+  white-space: nowrap;
+}
+
+.regle-nombre {
+  font-variant-numeric: tabular-nums;
+}
+
+.regle-boutons {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  margin-top: 0;
+}
+
+.table-regles tr.en-edition td {
+  background: var(--surface-2);
+}
+
+.en-edition input[type="text"],
+.en-edition select {
+  min-width: 10rem;
+}
+
+.nouvelle-regle {
+  padding: 1rem;
+  background: var(--surface-2);
+  border-radius: 0 0 var(--rayon) var(--rayon);
+}
+
+.nouvelle-regle h3 {
+  font-size: 0.9375rem;
+  font-weight: 680;
+}
+
+.nouvelle-regle .rangee {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  align-items: start;
+}
+
+.nouvelle-regle select {
+  width: 100%;
+  min-height: 2.25rem;
+}
+
+@media (max-width: 48rem) {
+  .table-regles thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table-regles,
+  .table-regles tbody,
+  .table-regles tr {
+    display: block;
+  }
+
+  .table-regles tr {
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--bord);
+  }
+
+  .table-regles td {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: center;
+    justify-items: start;
+    gap: 0.75rem;
+    min-width: 0;
+    padding: 0.1875rem 0;
+    border: 0;
+  }
+
+  .table-regles td[data-entete]::before {
+    content: attr(data-entete);
+    color: var(--texte-2);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .table-regles td.regle-actions,
+  .table-regles td.vide {
+    display: block;
+    padding-top: 0.375rem;
+  }
+
+  .regle-boutons {
+    justify-content: flex-start;
+  }
+
+  .regle-champ,
+  .regle-origine {
+    white-space: normal;
+  }
+}
+
+/* Journal des alertes. */
+.alerte {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.alerte-tete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.625rem;
+}
+
+.alerte-raison {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.alerte-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.875rem;
+  color: var(--texte-2);
+  font-size: 0.8125rem;
+}
+
+.alerte-objet {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.alerte-meta .bouton {
+  margin-left: auto;
 }
 
 /* ---- Annonces (résultat des actions) ---- */
