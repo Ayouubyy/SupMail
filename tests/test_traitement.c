@@ -385,7 +385,8 @@ static void test_traitement_doublon_non_supprimable(void)
 }
 
 /* Revue : supmail.log doit rester lisible dans PowerShell 5.1 et cmd, qui ne lisent pas l'UTF-8
- * sans BOM : les lignes du journal sont en ASCII (« -> » et non « → »). */
+ * sans BOM : les lignes de l'intake sont en ASCII (« -> » et non « → »), après le BOM UTF-8 du
+ * fichier neuf (journal.h), le seul octet non ASCII permis. */
 static void test_traitement_journal_ascii(void)
 {
     Banc b;
@@ -403,8 +404,9 @@ static void test_traitement_journal_ascii(void)
     unsigned char *o = NULL;
     size_t n = 0;
     VERIFIER_EGAL_ENTIER(pf_lire_fichier(log, 1 << 20, &o, &n), SM_OK);
+    VERIFIER(n >= 3 && memcmp(o, "\xEF\xBB\xBF", 3) == 0);
     size_t non_ascii = 0;
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 3; i < n; i++)
         non_ascii += o[i] >= 0x80;
     VERIFIER_EGAL_ENTIER(non_ascii, 0);
     VERIFIER(o != NULL && strstr((const char *)o, " a.eml -> enregistre\n") != NULL);

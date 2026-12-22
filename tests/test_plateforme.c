@@ -434,16 +434,28 @@ static void test_journal_format(void)
     journal_fermer();
     journal_silencieux(0);
 
+    /* PH1-journal-fleche : un journal neuf commence par le BOM UTF-8, pour que le Bloc-notes et
+     * Get-Content de PowerShell 5.1 lisent ses lignes accentuées ; rouvert, il n'en reçoit pas
+     * un second. */
+    journal_silencieux(1);
+    VERIFIER_EGAL_ENTIER(journal_ouvrir(chemin), SM_OK);
+    journal_ecrire(J_INFO, "r\xC3\xA9glage");
+    journal_fermer();
+    journal_silencieux(0);
+
     unsigned char *o = NULL;
     size_t n = 0;
     VERIFIER_EGAL_ENTIER(pf_lire_fichier(chemin, 1000, &o, &n), SM_OK);
     const char *attendu_fin = " AVERT fichier x.eml\n";
-    VERIFIER_EGAL_ENTIER(n, 20 + strlen(attendu_fin));
-    if (n == 20 + strlen(attendu_fin)) {
-        const char *s = (const char *)o;
+    const char *seconde = " INFO r\xC3\xA9glage\n";
+    VERIFIER_EGAL_ENTIER(n, 3 + 20 + strlen(attendu_fin) + 20 + strlen(seconde));
+    if (n == 3 + 20 + strlen(attendu_fin) + 20 + strlen(seconde)) {
+        VERIFIER(memcmp(o, "\xEF\xBB\xBF", 3) == 0);
+        const char *s = (const char *)o + 3;
         VERIFIER(s[4] == '-' && s[7] == '-' && s[10] == 'T' && s[13] == ':' && s[16] == ':' && s[19] == 'Z');
         VERIFIER(s[0] == '2' && s[1] >= '0' && s[1] <= '9');
-        VERIFIER_EGAL_TEXTE(s + 20, attendu_fin);
+        VERIFIER(memcmp(s + 20, attendu_fin, strlen(attendu_fin)) == 0);
+        VERIFIER_EGAL_TEXTE(s + 20 + strlen(attendu_fin) + 20, seconde);
     }
     free(o);
     free(chemin);

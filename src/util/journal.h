@@ -1,7 +1,8 @@
 /*
  * journal.h — journal de fonctionnement de SupMail.
  *
- * Chaque ligne : "2026-11-19T13:05:00Z AVERT message".
+ * Chaque ligne : "2026-11-19T13:05:00Z AVERT message". Le fichier est en UTF-8 et commence par un
+ * BOM (écrit à sa création) ; les lignes de l'intake restent en ASCII (« -> »).
  * Règle (cahier des charges §7.5) : on n'y écrit JAMAIS d'objet, de corps,
  * d'adresse ni de nom d'expéditeur — seulement des noms de fichiers, des
  * identifiants et des codes d'erreur.
