@@ -64,7 +64,8 @@ static int lire_fuseau(const char *z, int *minutes)
     return 0;
 }
 
-int date_rfc5322(const char *valeur, int64_t *utc)
+/* *sans_fuseau : 1 si la date n'écrit pas de fuseau. */
+static int analyser(const char *valeur, int64_t *utc, int *sans_fuseau)
 {
     /* Copie de travail : commentaires retirés, virgules remplacées par des espaces. */
     char tampon[LONGUEUR_MAX];
@@ -148,6 +149,7 @@ int date_rfc5322(const char *valeur, int64_t *utc)
         s = 59;   /* seconde intercalaire */
 
     int decalage = 60;   /* sans fuseau : heure de Tunis, +0100 (PH1-date-sans-fuseau) */
+    *sans_fuseau = i >= nb;
     if (i < nb && !lire_fuseau(mots[i++], &decalage))
         return SM_ERR_FORMAT;
     if (!temps_date_valide(annee, mois, jour))
@@ -156,6 +158,19 @@ int date_rfc5322(const char *valeur, int64_t *utc)
     *utc = temps_jours_depuis_epoque(annee, mois, jour) * 86400 + h * 3600 + m * 60 + s
          - (int64_t)decalage * 60;
     return SM_OK;
+}
+
+int date_rfc5322(const char *valeur, int64_t *utc)
+{
+    int sans_fuseau;
+    return analyser(valeur, utc, &sans_fuseau);
+}
+
+int date_rfc5322_sans_fuseau(const char *valeur)
+{
+    int64_t utc;
+    int sans_fuseau = 0;
+    return analyser(valeur, &utc, &sans_fuseau) == SM_OK && sans_fuseau;
 }
 
 int date_de_received(const char *valeur, int64_t *utc)

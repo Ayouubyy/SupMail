@@ -77,6 +77,11 @@ static void test_dates_sans_fuseau(void)
     verifier_date("Thu, 19 Nov 2026 14:05:00", 1795093500);
     verifier_date("19 Nov 2026 14:05", 1795093500);
     verifier_date("Thu, 19 Nov 2026 14:05:00 (heure locale)", 1795093500);
+    /* L'empreinte cherche aussi l'ancienne lecture (UTC) de ces dates-là seulement. */
+    VERIFIER(date_rfc5322_sans_fuseau("Thu, 19 Nov 2026 14:05:00 (heure locale)"));
+    VERIFIER(!date_rfc5322_sans_fuseau("Thu, 19 Nov 2026 13:05:00 -0000"));
+    VERIFIER(!date_rfc5322_sans_fuseau("Thu, 19 Nov 2026 14:05:00 +0100"));
+    VERIFIER(!date_rfc5322_sans_fuseau("Thu, 31 Nov 2026 14:05:00"));
 }
 
 static void test_dates_invalides(void)

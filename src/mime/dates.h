@@ -14,6 +14,10 @@
  */
 int date_rfc5322(const char *valeur, int64_t *utc);
 
+/* 1 si la date se lit (date_rfc5322) et n'écrit pas de fuseau ; 0 sinon. Avant
+ * PH1-date-sans-fuseau, une telle date se lisait en UTC (empreinte_calculer_utc). */
+int date_rfc5322_sans_fuseau(const char *valeur);
+
 /* Date d'un en-tête Received: (RFC 5322 §3.6.7 : « jetons ; date »), donc le texte après le dernier
  * « ; ». SM_ERR_FORMAT s'il n'y a pas de « ; » ou si la date est illisible. */
 int date_de_received(const char *valeur, int64_t *utc);

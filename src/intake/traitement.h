@@ -27,8 +27,9 @@
  * contenu (empreinte.h) est un doublon. Avec un contenu différent, l'e-mail n'est pas écarté : il
  * est gardé sous la clé empreinte_variante, analysé entièrement et signalé (alerte
  * porte/doublon_different, moyenne). Une ligne d'avant la v3 (sans empreinte du contenu) ne peut
- * pas être comparée : doublon. Quand l'empreinte v2 est inconnue, sa forme v1 (ligne d'une base
- * d'avant la v2, empreinte_calculer_v1) est cherchée aussi.
+ * pas être comparée : doublon. Quand l'empreinte v2 est inconnue, ses anciennes formes sont
+ * cherchées aussi : la v2 d'une Date sans fuseau lue en UTC (empreinte_calculer_utc), puis la v1
+ * (ligne d'une base d'avant la v2, empreinte_calculer_v1).
  */
 #ifndef SUPMAIL_TRAITEMENT_H
 #define SUPMAIL_TRAITEMENT_H

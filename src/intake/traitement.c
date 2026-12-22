@@ -310,8 +310,8 @@ static ResultatTraitement enregistrer_analyse(ContexteIntake *ctx, const char *n
 }
 
 /*
- * 3. Doublon ? (PH1-dedup-before-security.) L'empreinte (empreinte.h), ou à défaut sa forme v1
- * (ligne d'une base d'avant la v2), est déjà connue :
+ * 3. Doublon ? (PH1-dedup-before-security.) L'empreinte (empreinte.h), ou à défaut son ancienne
+ * forme (Date sans fuseau lue en UTC, ou v1 d'une base d'avant la v2), est déjà connue :
  *   - même empreinte du contenu, ou ligne d'avant la v3 sans empreinte du contenu : doublon ;
  *   - contenu différent : copie forgée (ou e-mail réécrit) qui reprend les identifiants d'un autre.
  *     Elle n'est PAS écartée : elle prend la clé empreinte_variante (redéposée, elle redevient un
@@ -326,12 +326,18 @@ static int chercher_doublon(Stockage *s, const Email *e, char empreinte[65], con
     char connu[65];
     int64_t id = 0;
     int code = stockage_empreinte_contenu(s, e->message_id, empreinte, connu, &id);
+    /* Clé v2 inconnue : celle d'une Date sans fuseau lue en UTC (avant PH1-date-sans-fuseau), puis
+       la clé v1 d'une base d'avant la v2 (empreinte.h). */
+    char ancienne[65];
     if (code == SM_ERR_INTROUVABLE && id == 0) {
-        /* Clé v2 inconnue : la ligne d'une base d'avant la v2 porte la clé v1 (empreinte.h). */
-        char v1[65];
-        code = empreinte_calculer_v1(e, v1);
+        code = empreinte_calculer_utc(e, ancienne);
         if (code == SM_OK)
-            code = stockage_empreinte_contenu(s, e->message_id, v1, connu, &id);
+            code = stockage_empreinte_contenu(s, e->message_id, ancienne, connu, &id);
+    }
+    if (code == SM_ERR_INTROUVABLE && id == 0) {
+        code = empreinte_calculer_v1(e, ancienne);
+        if (code == SM_OK)
+            code = stockage_empreinte_contenu(s, e->message_id, ancienne, connu, &id);
     }
     if (code == SM_ERR_INTROUVABLE)
         return id > 0;               /* ligne d'avant la v3 : rien à comparer */

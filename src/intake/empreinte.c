@@ -1,6 +1,7 @@
 /* empreinte.c — empreinte canonique d'un e-mail (voir empreinte.h). */
 #include "intake/empreinte.h"
 #include "agents/ics.h"
+#include "mime/dates.h"
 #include "mime/html_texte.h"
 #include "util/arene.h"
 #include "util/erreurs.h"
@@ -136,6 +137,16 @@ static int calculer(const Email *e, int v1, char hex[65])
 int empreinte_calculer(const Email *e, char hex[65])
 {
     return calculer(e, 0, hex);
+}
+
+int empreinte_calculer_utc(const Email *e, char hex[65])
+{
+    const char *date = entetes_trouver(&e->entetes, "Date");
+    if (date == NULL || !date_rfc5322_sans_fuseau(date))
+        return SM_ERR_INTROUVABLE;
+    Email ancien = *e;   /* copie superficielle : seule la date d'envoi change */
+    ancien.date_envoi += 3600;
+    return calculer(&ancien, 0, hex);
 }
 
 int empreinte_calculer_v1(const Email *e, char hex[65])
